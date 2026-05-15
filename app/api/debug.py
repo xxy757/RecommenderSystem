@@ -1,0 +1,25 @@
+from fastapi import APIRouter
+from app.models.database import get_session
+from app.models.orm import ModelPrediction, Recommendation, TrackResult
+from sqlalchemy import func
+
+router = APIRouter()
+
+@router.get("/debug/db")
+def debug_db():
+    s = get_session()
+    try:
+        r_max = s.query(func.max(Recommendation.trade_date)).scalar()
+        p_max = s.query(func.max(ModelPrediction.trade_date)).scalar()
+        t_count = s.query(TrackResult).count()
+        r_count = s.query(Recommendation).count()
+        p_count = s.query(ModelPrediction).count()
+        r_all = s.query(Recommendation.trade_date, func.count()).group_by(Recommendation.trade_date).all()
+        p_all = s.query(ModelPrediction.trade_date, func.count()).group_by(ModelPrediction.trade_date).all()
+        return {
+            "rec_max": str(r_max), "rec_count": r_count, "rec_dates": [{"d": str(r[0]), "c": r[1]} for r in r_all],
+            "pred_max": str(p_max), "pred_count": p_count, "pred_dates": [{"d": str(r[0]), "c": r[1]} for r in p_all],
+            "track_count": t_count
+        }
+    finally:
+        s.close()

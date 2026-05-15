@@ -1,0 +1,29 @@
+# StockAdvisor MVP - Dependencies
+# Core
+python-dotenv>=1.0.0
+pandas>=2.0.0
+numpy>=1.24.0
+SQLAlchemy>=2.0.0
+
+# Data Acquisition
+akshare>=1.12.0
+
+# Machine Learning
+lightgbm>=4.0.0
+scikit-learn>=1.3.0
+
+# LLM Integration
+openai>=1.0.0
+
+# UI
+streamlit>=1.28.0
+
+# Scheduling
+APScheduler>=3.10.0
+
+# Testing
+pytest>=7.0.0
+pytest-cov>=4.0.0
+
+# Utils
+loguru>=0.7.0
