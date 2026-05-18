@@ -6,22 +6,11 @@ dist/
 build/
 
 # Environment
-.env
 .venv/
 venv/
 
-# Database
-data/
-*.db
-*.db-shm
-*.db-wal
-
 # Logs
 *.log
-
-# Models (generated artifacts)
-models/*.pkl
-models/*.csv
 
 # IDE
 .idea/
