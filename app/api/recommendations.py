@@ -24,10 +24,14 @@ def get_today_recommendations():
     """
     获取最新推荐日期的今日精选推荐。
 
-    返回:
-        - 推荐日期
-        - LLM 精选推荐列表（含理由和风险提示）
-        - 当日的市场情绪摘要
+    函数作用:
+        查询数据库中最新推荐日期的LLM推荐列表及当日市场情绪摘要。
+
+    入参:
+        无。
+
+    返回值:
+        TodayRecommendations: 包含推荐日期、推荐列表和市场情绪的响应。
     """
     with session_scope() as session:
         rec_repo = RecommendationRepository(session)
@@ -64,10 +68,16 @@ def get_today_recommendations():
 @router.get("/recommendations/date/{trade_date_str}")
 def get_recommendations_by_date(trade_date_str: str):
     """
-    获取指定日期的 LLM 推荐。
+    获取指定日期的LLM推荐。
 
-    参数:
-        trade_date_str: 交易日期，格式 YYYY-MM-DD
+    函数作用:
+        查询指定交易日期的LLM推荐列表。
+
+    入参:
+        trade_date_str: 交易日期，格式YYYY-MM-DD。
+
+    返回值:
+        List[RecommendationOut]: 推荐对象列表。
     """
     trade_date = date.fromisoformat(trade_date_str)
     with session_scope() as session:

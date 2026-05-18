@@ -19,6 +19,19 @@ def get_tracking_performance(
     start_date_str: str = Query(None, description="起始日期 YYYY-MM-DD，默认最早日期"),
     end_date_str: str = Query(None, description="截止日期 YYYY-MM-DD，默认最晚日期"),
 ):
+    """
+    获取T+1跟踪性能统计。
+
+    函数作用:
+        查询指定日期范围内的T+1跟踪结果，统计命中率、平均收益率等指标。
+
+    入参:
+        start_date_str: 起始日期（可选），格式YYYY-MM-DD，默认使用最早日期。
+        end_date_str: 截止日期（可选），格式YYYY-MM-DD，默认使用最晚日期。
+
+    返回值:
+        TrackSummary: 包含统计数据和详细记录的响应。
+    """
     with session_scope() as session:
         repo = TrackRepository(session)
         start = date.fromisoformat(start_date_str) if start_date_str else repo.get_earliest_date()

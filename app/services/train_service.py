@@ -12,18 +12,33 @@ from app.ml.trainer import run_rolling_train
 
 
 class TrainService:
-    """模型训练服务 — 负责 Step 4 的全部工作。"""
+    """
+    模型训练服务。
+
+    函数作用:
+        负责Step 4的完整工作：使用LightGBM滚动窗口训练模型，并持久化模型文件。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def train(self, trade_date: Date) -> Optional[dict]:
         """
-        使用滚动窗口训练 LightGBM 模型。
+        使用滚动窗口训练LightGBM模型。
 
-        参数:
-            trade_date: 目标预测日期（训练数据截止到 trade_date - 1）
+        函数作用:
+            使用从历史到trade_date-1的数据训练模型，验证集为最近20%的数据。
+            模型训练完成后保存到models目录。
 
-        返回:
-            训练指标字典（auc, precision, recall, n_samples 等），
-            训练被跳过时返回 None。
+        入参:
+            trade_date: 目标预测日期（训练数据截止到trade_date-1）。
+
+        返回值:
+            dict或None: 训练指标字典（包含auc、precision、recall、n_samples等），
+            训练被跳过时返回None（数据不足时）。
         """
         logger.info(f"Training model up to {trade_date}")
         metrics = run_rolling_train(trade_date)

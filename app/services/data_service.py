@@ -19,19 +19,35 @@ from app.external.akshare_client import (
 
 
 class DataService:
-    """数据获取与入库服务 — 负责 Step 1 的全部工作。"""
+    """
+    数据获取与入库服务。
+
+    函数作用:
+        负责Step 1的完整工作：从AKShare拉取数据、清洗、去重后写入数据库。
+        包括涨停板股票池、市场广度数据和前日涨停表现。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def fetch_and_save(self, trade_date: Date) -> dict:
         """
         拉取并保存指定交易日的数据。
 
-        工作内容:
-            1. 拉取涨停板股票池 → 写入 daily_limit_up
-            2. 拉取市场广度数据 → 写入 daily_sentiment
+        函数作用:
+            执行完整的数据获取与入库流程：
+            1. 拉取涨停板股票池 → 写入daily_limit_up
+            2. 拉取市场广度数据 → 写入daily_sentiment
             3. 拉取前日涨停今日表现（可选）
 
-        返回:
-            {"limit_up_count": int, "failed_tasks": list}
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            dict: 包含limit_up_count（涨停记录数）和failed_tasks（失败任务列表）。
         """
         akshare_date = trade_date.strftime("%Y%m%d")
         failed_tasks = []

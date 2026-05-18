@@ -20,9 +20,15 @@ def trigger_pipeline():
     """
     手动触发流水线（自动选择最近交易日）。
 
-    返回:
-        - 请求已接受，流水线将在后台执行
-        - 可通过 GET /api/pipeline/status 查询执行结果
+    函数作用:
+        触发完整的数据处理流水线，包括数据获取、特征工程、模型训练、
+        预测和LLM推荐。自动选择最近的有效交易日。
+
+    入参:
+        无。
+
+    返回值:
+        PipelineTriggerResponse: 包含执行状态和交易日期的响应。
     """
     today = date.today()
     if today.weekday() >= 5:
@@ -45,8 +51,14 @@ def run_pipeline_for_date(trade_date_str: str):
     """
     为指定日期执行完整流水线。
 
-    参数:
-        trade_date_str: 交易日期，格式 YYYY-MM-DD（如 2026-05-14）
+    函数作用:
+        为指定的交易日期执行完整的数据处理流水线。
+
+    入参:
+        trade_date_str: 交易日期，格式YYYY-MM-DD（如2026-05-14）。
+
+    返回值:
+        PipelineRunResult: 包含流水线执行结果的响应。
     """
     trade_date = date.fromisoformat(trade_date_str)
     result = pipeline_service.run_full_pipeline(trade_date)

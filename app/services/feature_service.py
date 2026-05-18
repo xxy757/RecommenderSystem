@@ -22,13 +22,33 @@ from app.ml.features import (
 
 
 class FeatureService:
-    """特征工程服务 — 负责 Step 2 的全部工作。"""
+    """
+    特征工程服务。
+
+    函数作用:
+        负责Step 2的完整工作：从涨停板数据计算个股特征，并写入stock_features表。
+        严格遵循无未来信息泄露原则：所有计算仅使用 <= trade_date 的数据。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def compute_and_save(self, trade_date: Date) -> int:
         """
         为指定交易日计算所有涨停个股的特征并写入数据库。
 
-        返回: 计算的特征记录数。
+        函数作用:
+            从涨停板数据提取特征，包括封板时间、封单强度、换手率、跳空幅度等，
+            并关联前一日市场情绪数据。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            int: 计算并保存的特征记录数量。
         """
         with session_scope() as session:
             limit_up_repo = LimitUpRepository(session)

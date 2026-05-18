@@ -7,6 +7,19 @@ router = APIRouter()
 
 @router.get("/debug/db")
 def debug_db():
+    """
+    数据库调试信息查询。
+
+    函数作用:
+        查询数据库中的记录统计信息，包括推荐、预测和跟踪的记录数和日期分布。
+        用于调试和监控数据状态。
+
+    入参:
+        无。
+
+    返回值:
+        dict: 包含rec_max、rec_count、rec_dates、pred_max、pred_count、pred_dates、track_count等字段。
+    """
     s = get_session()
     try:
         r_max = s.query(func.max(Recommendation.trade_date)).scalar()

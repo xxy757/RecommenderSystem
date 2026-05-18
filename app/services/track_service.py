@@ -17,19 +17,35 @@ from app.utils.trade_date import find_last_trading_day
 
 
 class TrackService:
-    """T+1 跟踪服务 — 负责 Step 7 的全部工作。"""
+    """
+    T+1跟踪服务。
+
+    函数作用:
+        负责Step 7的完整工作：计算推荐个股在T+1日的实际表现
+        （最大收益、收盘收益、涨停命中）。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def track(self, rec_date: Date) -> int:
         """
-        跟踪指定推荐日期个股的 T+1 表现。
+        跟踪指定推荐日期个股的T+1表现。
 
-        流程:
-            1. 查找 rec_date 的推荐记录
-            2. 找到下一个有涨停数据的交易日作为 track_date
-            3. 拉取 T+1 日线数据，计算收益指标
-            4. 写入 track_results 表
+        函数作用:
+            1. 查找rec_date的推荐记录
+            2. 找到下一个有涨停数据的交易日作为track_date
+            3. 拉取T+1日线数据，计算收益指标
+            4. 写入track_results表
 
-        返回: 已保存的跟踪记录数。
+        入参:
+            rec_date: 推荐日期。
+
+        返回值:
+            int: 已保存的跟踪记录数量。
         """
         with session_scope() as session:
             rec_repo = RecommendationRepository(session)
@@ -69,14 +85,23 @@ class TrackService:
 
     def _compute_tracking(self, recs, rec_date: Date, track_date: Date) -> List[Dict]:
         """
-        计算每条推荐的 T+1 跟踪指标。
+        计算每条推荐的T+1跟踪指标。
 
-        对每条推荐:
-            - 拉取 track_date 的日线数据
-            - 使用 pre_close（推荐日收盘价）作为参考价
+        函数作用:
+            对每条推荐：
+            - 拉取track_date的日线数据
+            - 使用pre_close（推荐日收盘价）作为参考价
             - max_return = (最高价 - 参考价) / 参考价 * 100
             - close_return = (收盘价 - 参考价) / 参考价 * 100
             - is_hit = 1 如果收盘涨幅 >= 9.8%（涨停），否则 0
+
+        入参:
+            recs: 推荐记录列表。
+            rec_date: 推荐日期。
+            track_date: 跟踪日期。
+
+        返回值:
+            List[Dict]: 跟踪结果列表。
         """
         results = []
 
@@ -140,7 +165,16 @@ class TrackService:
 
     def track_yesterday(self, trade_date: Date) -> int:
         """
-        流水线中的跟踪步骤：自动找到 trade_date 前一个交易日的推荐并跟踪。
+        流水线中的跟踪步骤。
+
+        函数作用:
+            自动找到trade_date前一个交易日的推荐并跟踪。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            int: 已保存的跟踪记录数量。
         """
         with session_scope() as session:
             yesterday = find_last_trading_day(session, trade_date)
@@ -148,6 +182,19 @@ class TrackService:
 
     @staticmethod
     def _safe_float(row, candidates: List[str]):
+        """
+        安全地从DataFrame行中获取浮点数值。
+
+        函数作用:
+            按优先级尝试从多个候选列名中获取浮点数值。
+
+        入参:
+            row: DataFrame行数据。
+            candidates: 候选列名列表。
+
+        返回值:
+            float或None: 找到的浮点数值或None。
+        """
         for col in candidates:
             if col in row.index and not (hasattr(row[col], '__len__') and len(row[col]) == 0):
                 try:

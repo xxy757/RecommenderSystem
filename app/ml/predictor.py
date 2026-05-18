@@ -24,9 +24,18 @@ def predict_for_date(
 ) -> Tuple[pd.DataFrame, Optional[str]]:
     """
     预测指定日期个股的涨停概率。
-    如果未指定模型，则加载最新已保存的模型。
-    返回 (DataFrame, model_version) 元组。
-    DataFrame 包含 stock_code、stock_name、limit_up_prob 列，按概率降序排列。
+
+    函数作用:
+        加载指定日期的特征数据，使用LightGBM模型预测涨停概率。
+        如果未指定模型，则自动加载最新保存的模型。
+
+    入参:
+        trade_date: 目标交易日期。
+        model: LightGBM模型对象（可选），如不指定则加载最新模型。
+
+    返回值:
+        Tuple[pd.DataFrame, str或None]: (结果DataFrame, 模型版本)元组。
+        DataFrame包含stock_code、stock_name、limit_up_prob列，按概率降序排列。
     """
     if model is None:
         model, version = load_model()

@@ -19,7 +19,18 @@ from app.config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 # ===========================================================================
 
 def _create_client() -> OpenAI:
-    """创建兼容 OpenAI 接口的 DeepSeek 客户端。"""
+    """
+    创建兼容OpenAI接口的DeepSeek客户端。
+
+    函数作用:
+        使用配置中的API密钥和基础URL创建OpenAI兼容客户端。
+
+    入参:
+        无。
+
+    返回值:
+        OpenAI: OpenAI兼容客户端实例。
+    """
     return OpenAI(
         api_key=DEEPSEEK_API_KEY,
         base_url=DEEPSEEK_BASE_URL,
@@ -28,8 +39,18 @@ def _create_client() -> OpenAI:
 
 def call_deepseek(prompt: str, max_retries: int = 3) -> str:
     """
-    调用 DeepSeek API，带指数退避重试。
-    返回原始响应文本。
+    调用DeepSeek API，生成文本响应。
+
+    函数作用:
+        向DeepSeek API发送提示词，接收LLM生成的文本响应。
+        内置指数退避重试机制，提高调用成功率。
+
+    入参:
+        prompt: 发送给LLM的提示词文本。
+        max_retries: 最大重试次数，默认为3。
+
+    返回值:
+        str: LLM生成的原始响应文本，失败时返回空字符串。
     """
     if not DEEPSEEK_API_KEY or DEEPSEEK_API_KEY == "your_deepseek_api_key_here":
         logger.warning("DeepSeek API key not configured, returning empty")
@@ -75,11 +96,18 @@ def call_deepseek(prompt: str, max_retries: int = 3) -> str:
 
 def parse_response(response_text: str) -> List[dict]:
     """
-    解析 DeepSeek 返回的 JSON 响应，转换为字典列表。
-    自动处理 markdown 代码块包裹的情况。
+    解析DeepSeek返回的JSON响应，转换为字典列表。
 
-    返回格式:
-        [{"stock_code": "...", "stock_name": "...", "rank": 1, "reason": "...", "risk": "..."}, ...]
+    函数作用:
+        解析LLM返回的JSON文本，自动处理markdown代码块包裹的情况。
+        提取股票代码、名称、排名、推荐理由和风险提示。
+
+    入参:
+        response_text: LLM返回的原始响应文本。
+
+    返回值:
+        List[dict]: 推荐结果列表，每个字典包含stock_code、stock_name、
+        rank、reason、risk等字段。
     """
     if not response_text:
         return []

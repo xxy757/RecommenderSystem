@@ -123,12 +123,34 @@ class PipelineService:
     # =====================================================================
 
     def _step0(self) -> str:
-        """Step 0: 初始化数据库"""
+        """
+        Step 0: 初始化数据库。
+
+        函数作用:
+            创建所有数据库表（如不存在）。
+
+        入参:
+            无。
+
+        返回值:
+            str: 初始化结果描述。
+        """
         init_db()
         return "Database initialized"
 
     def _step1(self, trade_date: Date) -> str:
-        """Step 1: 数据获取与入库"""
+        """
+        Step 1: 数据获取与入库。
+
+        函数作用:
+            从AKShare拉取指定日期的涨停板数据和市场情绪数据，保存到数据库。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含保存的记录数。
+        """
         result = self.data_service.fetch_and_save(trade_date)
         limit_up_count = result["limit_up_count"]
         failed = result.get("failed_tasks", [])
@@ -138,19 +160,52 @@ class PipelineService:
         return msg
 
     def _step2(self, trade_date: Date) -> str:
-        """Step 2: 特征工程"""
+        """
+        Step 2: 特征工程。
+
+        函数作用:
+            基于涨停板数据计算个股特征（封板时间、封单强度、跳空幅度等）。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含计算的特征记录数。
+        """
         count = self.feature_service.compute_and_save(trade_date)
         if count == 0:
             return "No features computed (no limit-up stocks)"
         return f"Saved {count} feature records"
 
     def _step3(self, trade_date: Date) -> str:
-        """Step 3: 标签构建"""
+        """
+        Step 3: 标签构建。
+
+        函数作用:
+            根据T+1日涨停数据，为历史特征记录打标签。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含标注的特征数。
+        """
         count = self.label_service.build_labels_for_pipeline(trade_date)
         return f"Built {count} labels"
 
     def _step4(self, trade_date: Date) -> str:
-        """Step 4: 模型训练"""
+        """
+        Step 4: 模型训练。
+
+        函数作用:
+            使用滚动窗口训练LightGBM模型，更新模型文件。
+
+        入参:
+            trade_date: 目标预测日期。
+
+        返回值:
+            str: 执行结果描述，包含训练指标（AUC、精确率、样本数）。
+        """
         metrics = self.train_service.train(trade_date)
         if metrics is None:
             return "Skipped model training (insufficient data)"
@@ -161,14 +216,36 @@ class PipelineService:
         )
 
     def _step5(self, trade_date: Date) -> str:
-        """Step 5: 预测"""
+        """
+        Step 5: 预测。
+
+        函数作用:
+            使用最新模型对当日涨停股进行涨停概率预测。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含预测记录数。
+        """
         count = self.predict_service.predict_and_save(trade_date)
         if count == 0:
             return "No predictions generated"
         return f"Saved {count} predictions"
 
     def _step6(self, trade_date: Date) -> str:
-        """Step 6: LLM 推荐"""
+        """
+        Step 6: LLM推荐。
+
+        函数作用:
+            构建提示词调用DeepSeek API，生成最终推荐结果。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含推荐股票列表。
+        """
         items = self.llm_service.recommend(trade_date)
         if not items:
             return "No LLM recommendations generated (check API key or data)"
@@ -176,22 +253,36 @@ class PipelineService:
         return f"Received {len(items)} LLM recommendations: {stock_list}"
 
     def _step7(self, trade_date: Date) -> str:
-        """Step 7: T+1 跟踪"""
+        """
+        Step 7: T+1跟踪。
+
+        函数作用:
+            计算昨日推荐的T+1日实际表现（最大收益、收盘收益）。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 执行结果描述，包含跟踪记录数。
+        """
         count = self.track_service.track_yesterday(trade_date)
         if count == 0:
             return "No tracking results (no prior recommendations)"
         return f"Saved {count} tracking results"
 
-    # =====================================================================
-    # 内部辅助
-    # =====================================================================
-
     def _run_step(self, step_name: str, func) -> dict:
         """
-        执行单个步骤并捕获异常。
+        执行单个流水线步骤并捕获异常。
 
-        返回:
-            {"step": str, "status": "success/warning/error", "message": str}
+        函数作用:
+            封装步骤执行逻辑，提供统一的异常处理和日志记录。
+
+        入参:
+            step_name: 步骤名称描述。
+            func: 要执行的函数对象。
+
+        返回值:
+            dict: 包含step、status、message的字典。
         """
         logger.info(f"=== {step_name} ===")
         try:

@@ -18,8 +18,19 @@ RETRY_DELAY = 5  # 重试间隔（秒）
 
 def _retry(func=None, *, max_retries: int = MAX_RETRIES, delay: int = RETRY_DELAY):
     """
-    带重试逻辑的装饰器；最终失败时返回空 DataFrame。
-    支持 @_retry(max_retries=3, delay=5) 和 _retry(some_func) 两种用法。
+    带重试逻辑的装饰器。
+
+    函数作用:
+        为函数添加重试机制，最终失败时返回空DataFrame。
+        支持指数退避策略，提高网络不稳定时的成功率。
+
+    入参:
+        func: 被装饰的函数（可选，支持两种调用方式）。
+        max_retries: 最大重试次数，默认为MAX_RETRIES。
+        delay: 重试间隔（秒），默认为RETRY_DELAY。
+
+    返回值:
+        装饰后的函数，结果为DataFrame类型。
     """
     def decorator(f):
         def wrapper(*args: Any, **kwargs: Any) -> pd.DataFrame:
@@ -53,7 +64,16 @@ def _retry(func=None, *, max_retries: int = MAX_RETRIES, delay: int = RETRY_DELA
 def fetch_limit_up_pool(trade_date: str) -> pd.DataFrame:
     """
     获取指定交易日的涨停板股票池。
-    trade_date 格式："YYYYMMDD"（AKShare 约定格式）。
+
+    函数作用:
+        调用AKShare接口获取东方财富的涨停板股票池数据，
+        包括股票代码、名称、封板时间、连板数等信息。
+
+    入参:
+        trade_date: 交易日期，格式为"YYYYMMDD"（AKShare约定格式）。
+
+    返回值:
+        pd.DataFrame: 涨停板股票池数据，如获取失败返回空DataFrame。
     """
 
     def _do_fetch():
@@ -71,7 +91,16 @@ def fetch_limit_up_pool(trade_date: str) -> pd.DataFrame:
 def fetch_previous_limit_up_performance(trade_date: str) -> pd.DataFrame:
     """
     获取前一交易日涨停个股的表现数据。
-    用于分析涨停的连续性 / 次日表现。
+
+    函数作用:
+        调用AKShare接口获取昨日涨停股今日表现数据，
+        用于分析涨停的连续性和次日表现。
+
+    入参:
+        trade_date: 交易日期，格式为"YYYYMMDD"。
+
+    返回值:
+        pd.DataFrame: 昨日涨停表现数据，如获取失败返回空DataFrame。
     """
 
     def _do_fetch():
@@ -89,8 +118,16 @@ def fetch_previous_limit_up_performance(trade_date: str) -> pd.DataFrame:
 def fetch_market_breadth(trade_date: str) -> pd.DataFrame:
     """
     获取指定日期的市场广度数据（涨跌家数统计）。
-    通过全市场实时行情数据计算上涨/下跌/跌停家数。
-    trade_date 格式："YYYYMMDD"。
+
+    函数作用:
+        调用AKShare接口获取全市场实时行情，计算上涨/下跌/跌停家数。
+        用于评估市场整体情绪。
+
+    入参:
+        trade_date: 交易日期，格式为"YYYYMMDD"。
+
+    返回值:
+        pd.DataFrame: 包含date、上涨家数、下跌家数、跌停家数、total等字段。
     """
     import akshare as ak
 
@@ -137,8 +174,18 @@ def fetch_market_breadth(trade_date: str) -> pd.DataFrame:
 def fetch_stock_daily(stock_code: str, trade_date: str) -> pd.DataFrame:
     """
     获取指定个股在指定交易日的日线行情数据。
-    stock_code: 如 "000001"
-    trade_date: "YYYYMMDD" (AKShare 约定格式)
+
+    函数作用:
+        调用AKShare接口获取个股日线行情，包括开盘价、最高价、最低价、
+        收盘价、涨跌幅、成交量、成交额、换手率等字段。
+        自动计算前收盘价（pre_close）。
+
+    入参:
+        stock_code: 股票代码，如"000001"。
+        trade_date: 交易日期，格式为"YYYYMMDD"（AKShare约定格式）。
+
+    返回值:
+        pd.DataFrame: 日线行情数据，如获取失败返回空DataFrame。
     """
 
     def _do_fetch():
@@ -175,11 +222,23 @@ def fetch_stock_daily(stock_code: str, trade_date: str) -> pd.DataFrame:
 
 
 # ===========================================================================
-# 内部工具函数
+# 内部工具函数 解析日期
 # ===========================================================================
 
 def _parse_akshare_date(date_str: str) -> Optional[Date]:
-    """解析 AKShare 日期字符串 'YYYY-MM-DD' 或 'YYYYMMDD' 为 datetime.date。"""
+    """
+    解析AKShare日期字符串为datetime.date对象。
+
+    函数作用:
+        将AKShare返回的日期字符串解析为标准date对象，
+        支持多种常见日期格式。
+
+    入参:
+        date_str: 日期字符串，支持格式如'YYYY-MM-DD'、'YYYYMMDD'。
+
+    返回值:
+        datetime.date或None: 解析后的日期对象，解析失败返回None。
+    """
     if not date_str or pd.isna(date_str):
         return None
     date_str = str(date_str).strip()

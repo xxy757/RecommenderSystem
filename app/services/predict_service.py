@@ -15,13 +15,32 @@ from app.ml.predictor import predict_for_date
 
 
 class PredictService:
-    """预测服务 — 负责 Step 5 的全部工作。"""
+    """
+    预测服务。
+
+    函数作用:
+        负责Step 5的完整工作：对指定日期的涨停股进行涨停概率预测并入库。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def predict_and_save(self, trade_date: Date) -> int:
         """
         对指定日期进行预测并入库。
 
-        返回: 已保存的预测记录数。
+        函数作用:
+            加载最新训练的模型，对当日涨停股票进行涨停概率预测，
+            预测结果保存到model_predictions表。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            int: 已保存的预测记录数量。
         """
         logger.info(f"Predicting for {trade_date}")
         pred_df, actual_version = predict_for_date(trade_date)

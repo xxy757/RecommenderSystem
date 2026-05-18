@@ -29,8 +29,18 @@ from app.models.orm import StockFeatures
 def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, pd.Series]:
     """
     加载带标签的特征数据用于训练。
-    时间范围：start_date <= trade_date <= end_date。
-    返回 (X, y)，其中 y = label 列。
+
+    函数作用:
+        从数据库查询指定时间范围内的带标签特征数据，
+        用于模型训练。时间范围为start_date到end_date（含）。
+
+    入参:
+        start_date: 开始日期。
+        end_date: 结束日期。
+
+    返回值:
+        Tuple[pd.DataFrame, pd.Series]: (X, y)元组，X为特征数据DataFrame，
+        y为标签Series。X的列由get_feature_columns()定义。
     """
     with session_scope() as session:
         rows = (
@@ -76,14 +86,20 @@ def train_model(
     y_val: pd.Series,
 ) -> Optional[lgb.Booster]:
     """
-    使用早停（early stopping）训练 LightGBM 二分类模型。
-    训练数据不足时返回 None。
+    使用早停（early stopping）训练LightGBM二分类模型。
 
-    参数:
-        X_train: 训练特征
-        y_train: 训练标签
-        X_val: 验证特征
-        y_val: 验证标签
+    函数作用:
+        使用LightGBM训练二分类模型，支持早停策略防止过拟合。
+        自动计算类别权重处理数据不平衡问题。
+
+    入参:
+        X_train: 训练特征数据。
+        y_train: 训练标签。
+        X_val: 验证特征数据（可选）。
+        y_val: 验证标签（可选）。
+
+    返回值:
+        lgb.Booster或None: 训练好的模型对象，训练数据不足时返回None。
     """
     if X_train is None or X_train.empty:
         logger.warning("Empty training data, cannot train model")
@@ -149,7 +165,25 @@ def train_model(
 
 
 def evaluate_model(model: lgb.Booster, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
-    """评估模型并返回包含各项指标的字典。"""
+    """
+    评估模型并返回各项评估指标。
+
+    函数作用:
+        使用测试集评估模型性能，计算AUC、准确率、精确率、召回率等指标。
+
+    入参:
+        model: 训练好的LightGBM模型。
+        X_test: 测试特征数据。
+        y_test: 测试标签。
+
+    返回值:
+        dict: 包含以下评估指标的字典：
+        - auc: AUC分数
+        - accuracy: 准确率
+        - precision: 精确率
+        - recall: 召回率
+        - n_samples: 测试样本数
+    """
     if X_test.empty:
         return {}
 
@@ -171,7 +205,20 @@ def evaluate_model(model: lgb.Booster, X_test: pd.DataFrame, y_test: pd.Series) 
 # ===========================================================================
 
 def save_model(model: lgb.Booster, version: str) -> Path:
-    """保存模型 pickle 文件和特征重要性 CSV。"""
+    """
+    保存模型到指定目录。
+
+    函数作用:
+        将训练好的LightGBM模型保存为pickle文件，
+        同时导出特征重要性到CSV文件。
+
+    入参:
+        model: 训练好的LightGBM模型。
+        version: 模型版本标识（如日期字符串"20240501"）。
+
+    返回值:
+        Path: 模型文件的保存路径。
+    """
     model_path = MODEL_DIR / f"model_{version}.pkl"
     importance_path = MODEL_DIR / f"importance_{version}.csv"
 
@@ -192,8 +239,17 @@ def save_model(model: lgb.Booster, version: str) -> Path:
 
 def load_model(model_path: Optional[Path] = None) -> Tuple[Optional[lgb.Booster], Optional[str]]:
     """
-    从 MODEL_DIR 加载最新模型，或加载指定路径的模型。
-    找不到模型时返回 (None, None)。
+    从MODEL_DIR加载模型。
+
+    函数作用:
+        加载已保存的LightGBM模型。如果未指定路径，则自动加载最新版本的模型。
+
+    入参:
+        model_path: 模型文件路径（可选），如不指定则加载最新模型。
+
+    返回值:
+        Tuple[lgb.Booster或None, str或None]: (模型对象, 版本字符串)元组，
+        找不到模型时返回(None, None)。
     """
     if model_path:
         path = model_path
@@ -217,9 +273,21 @@ def load_model(model_path: Optional[Path] = None) -> Tuple[Optional[lgb.Booster]
 
 def run_rolling_train(test_date: Date) -> dict:
     """
-    使用滚动窗口训练模型，窗口截止到 (test_date - 1)。
-    数据划分：窗口数据的后 20% 作为验证集。
-    返回指标字典；训练被跳过时返回空字典。
+    使用滚动窗口训练模型。
+
+    函数作用:
+        执行完整的滚动窗口训练流程：
+        1. 加载指定时间窗口的带标签数据（截止到test_date-1）
+        2. 按时间顺序划分训练集和验证集（后20%为验证集）
+        3. 训练LightGBM模型
+        4. 评估模型性能
+        5. 保存模型和特征重要性
+
+    入参:
+        test_date: 测试/预测目标日期。
+
+    返回值:
+        dict: 包含评估指标的字典，训练被跳过时返回空字典。
     """
     train_start = test_date - timedelta(days=TRAIN_WINDOW_DAYS)
     train_end = test_date - timedelta(days=1)

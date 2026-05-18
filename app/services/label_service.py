@@ -17,13 +17,33 @@ from app.config import TRAIN_WINDOW_DAYS
 
 
 class LabelService:
-    """标签构建服务 — 负责 Step 3 的全部工作。"""
+    """
+    标签构建服务。
+
+    函数作用:
+        负责Step 3的完整工作：在T+1数据可用后为历史特征打标签。
+        Label = 1表示该股票在T+1日涨停，否则为0。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def compute_for_date(self, trade_date: Date) -> int:
         """
-        为 trade_date 的所有特征记录打标签：检查 T+1 日是否涨停。
-        仅对 T+1 数据可用的特征进行标注。
-        返回已标注的特征数。
+        为trade_date的所有特征记录打标签。
+
+        函数作用:
+            检查T+1日是否涨停，为指定日期的特征记录标注标签。
+            仅对T+1数据可用的特征进行标注。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            int: 已标注的特征记录数量。
         """
         with session_scope() as session:
             limit_up_repo = LimitUpRepository(session)
@@ -59,8 +79,17 @@ class LabelService:
     def compute_batch(self, start_date: Date, end_date: Date) -> int:
         """
         为一段日期范围内的特征批量打标签。
-        适用于历史数据回填标签。
-        返回已标注的特征总数。
+
+        函数作用:
+            遍历指定日期范围，为每一天的特征记录打标签。
+            适用于历史数据回填标签。
+
+        入参:
+            start_date: 开始日期。
+            end_date: 结束日期。
+
+        返回值:
+            int: 已标注的特征记录总数。
         """
         total = 0
         current = start_date
@@ -77,11 +106,17 @@ class LabelService:
     def build_labels_for_pipeline(self, trade_date: Date) -> int:
         """
         流水线中的标签构建步骤。
-        自动判断需要回填的日期范围：
-        - 如果存在较早的未标注数据，回填范围扩展到训练窗口天数
-        - 否则仅回填最近 10 天
 
-        返回已标注的特征总数。
+        函数作用:
+            自动判断需要回填的日期范围：
+            - 如果存在较早的未标注数据，回填范围扩展到训练窗口天数（默认180天）
+            - 否则仅回填最近10天
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            int: 已标注的特征记录总数。
         """
         with session_scope() as session:
             feature_repo = FeatureRepository(session)

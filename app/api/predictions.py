@@ -20,11 +20,18 @@ def get_top_predictions(
     top_n: int = Query(20, description="返回前 N 名", ge=1, le=50),
 ):
     """
-    获取模型预测概率最高的 Top N 候选股。
+    获取模型预测概率最高的Top N候选股。
 
-    参数:
-        trade_date_str: 交易日期，不传默认使用最新日期
-        top_n: 返回数量，默认 20，最大 50
+    函数作用:
+        查询指定日期模型预测概率最高的候选股票列表。
+        用于展示ML模型的选股结果，供LLM推荐参考。
+
+    入参:
+        trade_date_str: 交易日期（可选），格式YYYY-MM-DD，不传默认使用最新日期。
+        top_n: 返回数量，默认为20，最大50。
+
+    返回值:
+        PredictionList: 包含交易日期、总数和预测列表的响应。
     """
     with session_scope() as session:
         repo = PredictionRepository(session)

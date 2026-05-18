@@ -19,18 +19,38 @@ from app.config import is_llm_available
 
 
 class LLMService:
-    """LLM 推荐服务 — 负责 Step 6 的全部工作。"""
+    """
+    LLM推荐服务。
+
+    函数作用:
+        负责Step 6的完整工作：构建提示词、调用DeepSeek、解析响应、
+        关联模型概率、入库。
+
+    入参:
+        无。
+
+    返回值:
+        无直接返回值，通过实例方法返回操作结果。
+    """
 
     def recommend(self, trade_date: Date, top_n: int = 20) -> List[dict]:
         """
-        完整的推荐流水线：
-        1. 构建提示词（市场概况 + 候选股列表）
-        2. 调用 DeepSeek API
-        3. 解析 JSON 响应
-        4. 关联模型预测概率
-        5. 写入 recommendations 表
+        完整的LLM推荐流水线。
 
-        返回: 推荐结果列表 [{"stock_code": ..., "stock_name": ..., ...}, ...]
+        函数作用:
+            1. 构建提示词（市场概况 + 候选股列表）
+            2. 调用DeepSeek API
+            3. 解析JSON响应
+            4. 关联模型预测概率
+            5. 写入recommendations表
+
+        入参:
+            trade_date: 目标交易日期。
+            top_n: 发送给LLM的候选股票数量，默认为20。
+
+        返回值:
+            List[dict]: 推荐结果列表，每个字典包含stock_code、stock_name、rank、
+            reason、risk、model_prob等字段。
         """
         if not is_llm_available():
             logger.info("DeepSeek API key not configured, skipping LLM recommend")
@@ -68,7 +88,19 @@ class LLMService:
     # =====================================================================
 
     def _build_prompt(self, trade_date: Date, top_n: int = 20) -> str:
-        """构建完整的 LLM 提示词，包含市场概况和候选股列表。"""
+        """
+        构建完整的LLM提示词。
+
+        函数作用:
+            组合市场概况摘要和候选股列表，生成结构化的中文提示词。
+
+        入参:
+            trade_date: 目标交易日期。
+            top_n: 候选股票数量。
+
+        返回值:
+            str: 完整的LLM提示词文本。
+        """
         market = self._get_market_overview(trade_date)
         candidates_text = self._get_candidates_text(trade_date, top_n)
 
@@ -105,7 +137,18 @@ class LLMService:
 """
 
     def _get_market_overview(self, trade_date: Date) -> str:
-        """构建中文市场概况摘要。"""
+        """
+        构建中文市场概况摘要。
+
+        函数作用:
+            从数据库查询市场情绪数据，生成可读的市场概况描述。
+
+        入参:
+            trade_date: 目标交易日期。
+
+        返回值:
+            str: 市场概况描述文本。
+        """
         with session_scope() as session:
             sentiment_repo = SentimentRepository(session)
             sentiment = sentiment_repo.get_by_date(trade_date)
@@ -143,7 +186,19 @@ class LLMService:
             )
 
     def _get_candidates_text(self, trade_date: Date, top_n: int) -> str:
-        """获取候选股文本描述。"""
+        """
+        获取候选股文本描述。
+
+        函数作用:
+            从数据库查询模型预测概率最高的股票，生成候选股列表文本。
+
+        入参:
+            trade_date: 目标交易日期。
+            top_n: 返回的候选股票数量。
+
+        返回值:
+            str: 候选股列表文本。
+        """
         with session_scope() as session:
             repo = PredictionRepository(session)
             top = repo.get_top_by_date(trade_date, top_n)
@@ -160,7 +215,19 @@ class LLMService:
             return "\n".join(lines)
 
     def _attach_model_probs(self, items: List[dict], trade_date: Date) -> List[dict]:
-        """从数据库查询模型概率，关联到推荐条目上。"""
+        """
+        从数据库查询模型概率，关联到推荐条目上。
+
+        函数作用:
+            根据推荐股票代码查询对应的模型预测概率，填充到推荐结果中。
+
+        入参:
+            items: 推荐结果列表。
+            trade_date: 目标交易日期。
+
+        返回值:
+            List[dict]: 关联了模型概率的推荐结果列表。
+        """
         if not items:
             return items
 
