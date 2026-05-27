@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.models.database import get_session
+from app.repository import session_scope
 from app.models.orm import ModelPrediction, Recommendation, TrackResult
 from sqlalchemy import func
 
@@ -20,19 +20,16 @@ def debug_db():
     返回值:
         dict: 包含rec_max、rec_count、rec_dates、pred_max、pred_count、pred_dates、track_count等字段。
     """
-    s = get_session()
-    try:
-        r_max = s.query(func.max(Recommendation.trade_date)).scalar()
-        p_max = s.query(func.max(ModelPrediction.trade_date)).scalar()
-        t_count = s.query(TrackResult).count()
-        r_count = s.query(Recommendation).count()
-        p_count = s.query(ModelPrediction).count()
-        r_all = s.query(Recommendation.trade_date, func.count()).group_by(Recommendation.trade_date).all()
-        p_all = s.query(ModelPrediction.trade_date, func.count()).group_by(ModelPrediction.trade_date).all()
+    with session_scope() as session:
+        r_max = session.query(func.max(Recommendation.trade_date)).scalar()
+        p_max = session.query(func.max(ModelPrediction.trade_date)).scalar()
+        t_count = session.query(TrackResult).count()
+        r_count = session.query(Recommendation).count()
+        p_count = session.query(ModelPrediction).count()
+        r_all = session.query(Recommendation.trade_date, func.count()).group_by(Recommendation.trade_date).all()
+        p_all = session.query(ModelPrediction.trade_date, func.count()).group_by(ModelPrediction.trade_date).all()
         return {
             "rec_max": str(r_max), "rec_count": r_count, "rec_dates": [{"d": str(r[0]), "c": r[1]} for r in r_all],
             "pred_max": str(p_max), "pred_count": p_count, "pred_dates": [{"d": str(r[0]), "c": r[1]} for r in p_all],
             "track_count": t_count
         }
-    finally:
-        s.close()

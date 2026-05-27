@@ -115,6 +115,14 @@ class RecommendationRepository:
             .scalar()
         )
 
+    def get_all_dates(self) -> List[Date]:
+        return (
+            self.session.query(Recommendation.trade_date)
+            .distinct()
+            .order_by(Recommendation.trade_date.desc())
+            .all()
+        )
+
     def get_count(self) -> int:
         """
         获取表中总记录数。

@@ -5,11 +5,12 @@
 
 from datetime import date, timedelta
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from loguru import logger
 
 from app.schemas.responses import PipelineTriggerResponse, PipelineRunResult
 from app.services.pipeline_service import PipelineService
+from app.utils.trade_date import validate_pipeline_date, get_effective_trade_date
 
 router = APIRouter()
 pipeline_service = PipelineService()
@@ -30,13 +31,9 @@ def trigger_pipeline():
     返回值:
         PipelineTriggerResponse: 包含执行状态和交易日期的响应。
     """
-    today = date.today()
-    if today.weekday() >= 5:
-        trade_date = today - timedelta(days=today.weekday() - 4)
-    else:
-        trade_date = today
+    trade_date = get_effective_trade_date()
+    logger.info(f"自动选择交易日: {trade_date}")
 
-    # 同步执行流水线（适合单次手动触发）
     result = pipeline_service.run_full_pipeline(trade_date)
     logger.info(f"Pipeline result: overall_status={result['overall_status']}")
 
@@ -61,6 +58,13 @@ def run_pipeline_for_date(trade_date_str: str):
         PipelineRunResult: 包含流水线执行结果的响应。
     """
     trade_date = date.fromisoformat(trade_date_str)
+
+    is_valid, msg = validate_pipeline_date(trade_date)
+    if not is_valid:
+        raise HTTPException(status_code=400, detail=msg)
+    if msg:
+        logger.warning(f"Pipeline date warning for {trade_date}: {msg}")
+
     result = pipeline_service.run_full_pipeline(trade_date)
     logger.info(f"Pipeline result for {trade_date}: overall_status={result['overall_status']}")
     return PipelineRunResult(**result)

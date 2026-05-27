@@ -7,7 +7,7 @@ Usage:
 
 import argparse
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
 from app.config import LOG_LEVEL, LOG_FILE
 from app.utils.logging_config import setup_logging
@@ -27,18 +27,22 @@ def main():
     )
     args = parser.parse_args()
 
+    from app.utils.trade_date import validate_pipeline_date, get_effective_trade_date
+
     # ---- 确定目标交易日 ----
     if args.date:
         trade_date = datetime.strptime(args.date, "%Y-%m-%d").date()
-        logger.info(f"使用指定交易日: {trade_date}")
+
+        is_valid, msg = validate_pipeline_date(trade_date)
+        if not is_valid:
+            logger.error(msg)
+            sys.exit(1)
+        if msg:
+            logger.warning(msg)
     else:
-        today = date.today()
-        if today.weekday() >= 5:
-            days_back = today.weekday() - 4
-            trade_date = today - timedelta(days=days_back)
-        else:
-            trade_date = today
-        logger.info(f"自动选择交易日: {trade_date}")
+        trade_date = get_effective_trade_date()
+
+    logger.info(f"交易日: {trade_date}")
 
     # ---- 执行流水线 ----
     service = PipelineService()

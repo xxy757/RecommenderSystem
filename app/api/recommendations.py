@@ -11,12 +11,22 @@ from sqlalchemy import func
 from app.repository import session_scope
 from app.repository.recommendation_repo import RecommendationRepository
 from app.repository.sentiment_repo import SentimentRepository
+from typing import List
+
 from app.schemas.responses import (
     RecommendationOut,
     TodayRecommendations,
 )
 
 router = APIRouter()
+
+
+@router.get("/recommendations/dates", response_model=List[str])
+def get_recommendation_dates():
+    with session_scope() as session:
+        rec_repo = RecommendationRepository(session)
+        rows = rec_repo.get_all_dates()
+        return [str(r[0]) for r in rows]
 
 
 @router.get("/recommendations/today", response_model=TodayRecommendations)
@@ -65,7 +75,7 @@ def get_today_recommendations():
     )
 
 
-@router.get("/recommendations/date/{trade_date_str}")
+@router.get("/recommendations/date/{trade_date_str}", response_model=List[RecommendationOut])
 def get_recommendations_by_date(trade_date_str: str):
     """
     获取指定日期的LLM推荐。
