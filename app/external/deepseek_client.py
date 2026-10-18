@@ -71,9 +71,19 @@ def call_deepseek(prompt: str, max_retries: int = 3) -> str:
                     {"role": "user", "content": prompt},
                 ],
                 temperature=0.3,
-                max_tokens=2000,
+                max_tokens=8192,
             )
             text = response.choices[0].message.content
+            # 推理模型（如 deepseek-v4-pro）会先产出 reasoning_content：max_tokens 耗尽在
+            # 推理阶段时 content 为空串、finish_reason=length。显式报错而非静默返回空串。
+            if not text:
+                finish = response.choices[0].finish_reason
+                if finish == "length":
+                    raise ValueError(
+                        "DeepSeek returned empty content with finish_reason=length: "
+                        "max_tokens exhausted during reasoning phase, raise max_tokens or use non-reasoning model (deepseek-chat)"
+                    )
+                logger.warning(f"DeepSeek returned empty content (finish_reason={finish})")
             logger.info(f"DeepSeek response received ({len(text)} chars)")
             return text
         except Exception as e:
