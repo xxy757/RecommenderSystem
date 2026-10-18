@@ -61,8 +61,8 @@ class LimitUpRepository:
 
         count = 0
         for _, row in df.iterrows():
-            stock_code = str(row.get("代码", row.get("stock_code", ""))).strip()
-            stock_name = str(row.get("名称", row.get("stock_name", ""))).strip()
+            stock_code = self._safe_str(row, ["代码", "stock_code"])
+            stock_name = self._safe_str(row, ["名称", "stock_name"]) or ""
 
             if not stock_code:
                 continue
