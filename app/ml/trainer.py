@@ -16,7 +16,7 @@ import lightgbm as lgb
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_auc_score, accuracy_score, precision_score, recall_score
 
-from app.ml.features import get_feature_columns
+from app.ml.features import get_feature_columns, coerce_numeric_frame
 from app.config import TRAIN_WINDOW_DAYS, MIN_TRAIN_SAMPLES, EARLY_STOPPING_ROUNDS, MODEL_DIR
 from app.repository import session_scope
 from app.models.orm import StockFeatures
@@ -68,7 +68,7 @@ def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, 
             records.append(d)
 
         df = pd.DataFrame(records)
-        X = df[feature_cols].fillna(0)
+        X = coerce_numeric_frame(df[feature_cols])
         y = df["label"].astype(int)
 
         logger.info(f"Loaded {len(X)} samples from {start_date} to {end_date}")
@@ -104,6 +104,11 @@ def train_model(
     if X_train is None or X_train.empty:
         logger.warning("Empty training data, cannot train model")
         return None
+
+    # 入口统一数值化：外部传入的 DataFrame 也可能有 object dtype 列（整列 NULL 等）
+    X_train = coerce_numeric_frame(X_train)
+    if X_val is not None and len(X_val) > 0:
+        X_val = coerce_numeric_frame(X_val)
 
     if len(X_train) < MIN_TRAIN_SAMPLES:
         logger.warning(

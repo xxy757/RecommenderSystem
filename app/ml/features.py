@@ -6,10 +6,29 @@ ML 特征定义模块。
 from datetime import date as Date
 from typing import Optional, List
 
+import pandas as pd
+
 
 # ---------------------------------------------------------------------------
 # 特征列定义（模型训练/推理统一使用）
 # ---------------------------------------------------------------------------
+def coerce_numeric_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    将特征 DataFrame 强制转为 float 数值型。
+
+    函数作用:
+        整列 NULL 的特征列 dtype 为 object（pandas 推断），fillna 只填值不改
+        dtype，LightGBM 会以 "pandas dtypes must be int, float or bool" 拒收。
+        本函数在所有 DB→DataFrame 装配点和模型入口统一数值化：无法解析的值
+        coerced 为 NaN 后填 0。
+
+    入参:
+        df: 特征 DataFrame。
+
+    返回值:
+        pd.DataFrame: 全列为 float64 的 DataFrame。
+    """
+    return df.apply(pd.to_numeric, errors="coerce").fillna(0).astype(float)
 def get_feature_columns() -> List[str]:
     """
     返回用于模型训练的特征列名列表。

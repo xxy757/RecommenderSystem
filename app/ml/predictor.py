@@ -12,7 +12,7 @@ from loguru import logger
 
 import lightgbm as lgb
 
-from app.ml.features import get_feature_columns
+from app.ml.features import get_feature_columns, coerce_numeric_frame
 from app.ml.trainer import load_model
 from app.repository import session_scope
 from app.models.orm import StockFeatures
@@ -71,7 +71,7 @@ def predict_for_date(
                 "stock_name": f.stock_name,
             })
 
-        X = pd.DataFrame(X_list, columns=feature_cols).fillna(0)
+        X = coerce_numeric_frame(pd.DataFrame(X_list, columns=feature_cols))
         probs = model.predict(X)
 
         result = pd.DataFrame(meta)

@@ -192,3 +192,47 @@ def test_predict_for_date_no_model(session, fake_scope, monkeypatch):
     df, version = predict_for_date(date(2025, 1, 3))
     assert df.empty
     assert version is None
+
+
+# ---------------------------------------------------------------------------
+# 全空特征列（回归：akshare 新数据字段缺失导致 dtype=object，LightGBM 拒收）
+# ---------------------------------------------------------------------------
+
+_ALL_NONE_COLS = ["board_time_minutes", "gap_pct", "day_range_pct", "prev_market_sent_idx"]
+
+
+def test_train_model_with_all_null_feature_columns():
+    """特征列整列为 NULL 时训练不应崩溃（回归：pandas dtypes must be int, float or bool）。"""
+    X, y = _make_xy(40)
+    for c in _ALL_NONE_COLS:
+        X[c] = None
+    split = int(len(X) * 0.8)
+    model = train_model(X.iloc[:split], y.iloc[:split], X.iloc[split:], y.iloc[split:])
+    assert model is not None
+
+
+def test_predict_for_date_with_all_null_features(session, fake_scope, monkeypatch):
+    """DB 特征全为 NULL 时预测不应崩溃，正常返回概率。"""
+    from datetime import date
+    from app.ml.predictor import predict_for_date
+
+    monkeypatch.setattr("app.ml.predictor.session_scope", fake_scope)
+    session.add_all([
+        StockFeatures(
+            trade_date=date(2025, 1, 4), stock_code="300001", stock_name="无特征甲",
+            board_time_minutes=None, seal_strength=None, is_first_board=None,
+            board_height=None, turnover_rate=None, gap_pct=None, day_range_pct=None,
+            prev_limit_up_count=None, prev_blink_rate=None, prev_market_sent_idx=None,
+        ),
+        StockFeatures(
+            trade_date=date(2025, 1, 4), stock_code="300002", stock_name="无特征乙",
+            board_time_minutes=None, seal_strength=None, is_first_board=None,
+            board_height=None, turnover_rate=None, gap_pct=None, day_range_pct=None,
+            prev_limit_up_count=None, prev_blink_rate=None, prev_market_sent_idx=None,
+        ),
+    ])
+    session.flush()
+
+    df, _ = predict_for_date(date(2025, 1, 4), model=_create_mock_model())
+    assert len(df) == 2
+    assert all(0 <= p <= 1 for p in df["limit_up_prob"])
