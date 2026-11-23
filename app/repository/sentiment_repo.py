@@ -115,25 +115,37 @@ class SentimentRepository:
             .first()
         )
 
-    def get_previous(self, trade_date: Date) -> Optional[DailySentiment]:
+    def get_previous(
+        self,
+        trade_date: Date,
+        max_age_days: int = 14,
+    ) -> Optional[DailySentiment]:
         """
         获取trade_date之前最近一个交易日的市场情绪。
 
         函数作用:
             查询指定日期之前最近的市场情绪数据，用于特征计算。
+            如果最近一条记录距 trade_date 超过 max_age_days，视为数据缺失
+            返回 None：特征宁可为空，也不能拿一个月前的情绪冒充上一交易日。
 
         入参:
             trade_date: 参考交易日期。
+            max_age_days: 允许的最大回溯天数，默认14天（覆盖春节/国庆长假）。
 
         返回值:
-            DailySentiment或None: 最近的非当日情绪记录，如不存在则返回None。
+            DailySentiment或None: 最近的非当日情绪记录，过期或不存在时返回None。
         """
-        return (
+        row = (
             self.session.query(DailySentiment)
             .filter(DailySentiment.trade_date < trade_date)
             .order_by(DailySentiment.trade_date.desc())
             .first()
         )
+        if row is None:
+            return None
+        if (trade_date - row.trade_date).days > max_age_days:
+            return None
+        return row
 
     def get_count(self) -> int:
         """

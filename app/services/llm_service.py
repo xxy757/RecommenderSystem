@@ -13,7 +13,7 @@ from app.repository import session_scope
 from app.repository.prediction_repo import PredictionRepository
 from app.repository.recommendation_repo import RecommendationRepository
 from app.repository.sentiment_repo import SentimentRepository
-from app.models.orm import ModelPrediction, DailySentiment
+from app.models.orm import ModelPrediction, DailySentiment, StockFeatures, DailyLimitUp
 from app.external.deepseek_client import call_deepseek, parse_response
 from app.config import is_llm_available
 
@@ -133,7 +133,7 @@ class LLMService:
 2. 关注连板龙头，但也警惕高位风险
 3. 结合市场整体情绪，弱市时降低风险偏好
 4. 考虑板块联动效应，选择热门板块中的强势股
-5. 模型评分仅作参考，请基于你的专业判断做最终决策
+5. 模型评分仅作参考，不得按评分原样排序；必须结合上面的封板时间、封单强度、换手率、连板高度和板块明细独立判断
 """
 
     def _get_market_overview(self, trade_date: Date) -> str:
@@ -190,14 +190,16 @@ class LLMService:
         获取候选股文本描述。
 
         函数作用:
-            从数据库查询模型预测概率最高的股票，生成候选股列表文本。
+            从数据库查询模型预测概率最高的股票，并把封板时间、封单强度、
+            换手率、连板高度、板块等原始特征一并交给 LLM。只给模型评分
+            会让 LLM 机械照抄排序，无法按提示词里的选股原则独立判断。
 
         入参:
             trade_date: 目标交易日期。
             top_n: 返回的候选股票数量。
 
         返回值:
-            str: 候选股列表文本。
+            str: 候选股列表文本（含特征明细）。
         """
         with session_scope() as session:
             repo = PredictionRepository(session)
@@ -206,11 +208,49 @@ class LLMService:
             if not top:
                 return "   暂无模型预测数据。"
 
+            codes = [r.stock_code for r in top]
+            features = {
+                f.stock_code: f
+                for f in session.query(StockFeatures)
+                .filter(
+                    StockFeatures.trade_date == trade_date,
+                    StockFeatures.stock_code.in_(codes),
+                )
+                .all()
+            }
+            sectors = {
+                row.stock_code: row.sector
+                for row in session.query(DailyLimitUp)
+                .filter(
+                    DailyLimitUp.trade_date == trade_date,
+                    DailyLimitUp.stock_code.in_(codes),
+                )
+                .all()
+            }
+
+            def _fmt(value, spec: str, suffix: str = "") -> str:
+                return "N/A" if value is None else f"{value:{spec}}{suffix}"
+
             lines = []
-            for i, r in enumerate(top):
+            for r in top:
+                f = features.get(r.stock_code)
+                if f is None:
+                    detail = "特征缺失"
+                else:
+                    seal = (
+                        "N/A" if f.seal_strength is None
+                        else f"{f.seal_strength * 100:.2f}%"
+                    )
+                    detail = (
+                        f"封板{_fmt(f.board_time_minutes, 'd')}分钟, "
+                        f"封单/流通{seal}, "
+                        f"{_fmt(f.board_height, 'd')}板, "
+                        f"换手{_fmt(f.turnover_rate, '.1f')}%"
+                    )
                 lines.append(
                     f"  {r.stock_code} {r.stock_name} "
-                    f"(模型评分: {r.limit_up_prob:.3f})"
+                    f"(模型评分: {r.limit_up_prob:.3f}; {detail}; "
+                    f"板块: {sectors.get(r.stock_code) or 'N/A'})"
                 )
             return "\n".join(lines)
 

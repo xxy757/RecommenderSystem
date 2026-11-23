@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from app.models.orm import DailySentiment, ModelPrediction
+from app.models.orm import DailySentiment, ModelPrediction, StockFeatures, DailyLimitUp
 from app.repository.sentiment_repo import SentimentRepository
 from app.repository.prediction_repo import PredictionRepository
 from app.external.deepseek_client import parse_response, call_deepseek
@@ -101,6 +101,31 @@ def test_build_prompt_contains_market_and_candidates(session, fake_scope, monkey
     assert "000001" in prompt
     assert "3~5" in prompt
     assert "JSON" in prompt
+
+
+def test_candidates_text_includes_feature_details(session, fake_scope, monkeypatch):
+    """候选股必须带封板时间/封单强度/换手/板块，LLM 才有独立判断依据。"""
+    monkeypatch.setattr("app.services.llm_service.session_scope", fake_scope)
+    d = date(2025, 1, 3)
+
+    PredictionRepository(session).save_predictions(
+        [{"stock_code": "000001", "stock_name": "平安银行", "limit_up_prob": 0.75}], d,
+    )
+    session.add(StockFeatures(
+        trade_date=d, stock_code="000001", stock_name="平安银行",
+        board_time_minutes=0, seal_strength=0.03, is_first_board=1,
+        board_height=1, turnover_rate=5.5,
+    ))
+    session.add(DailyLimitUp(
+        trade_date=d, stock_code="000001", stock_name="平安银行", sector="银行",
+    ))
+    session.flush()
+
+    text = LLMService()._get_candidates_text(d, 20)
+    assert "封板0分钟" in text
+    assert "封单/流通3.00%" in text
+    assert "换手5.5%" in text
+    assert "板块: 银行" in text
 
 
 def test_attach_model_probs(session, fake_scope, monkeypatch):

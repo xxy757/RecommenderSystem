@@ -4,10 +4,11 @@ from datetime import date
 
 import pandas as pd
 
-from app.models.orm import DailyLimitUp, DailySentiment, StockFeatures
+from app.models.orm import DailyLimitUp, DailySentiment, Recommendation, StockFeatures
 from app.repository.limit_up_repo import LimitUpRepository
 from app.repository.sentiment_repo import SentimentRepository
 from app.repository.feature_repo import FeatureRepository
+from app.repository.recommendation_repo import RecommendationRepository
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +48,22 @@ def test_limit_up_repo_save_with_data(session):
     assert row.limit_up_rank == 1
     assert row.seal_amount == 5000.0
     assert row.turn_over == 5.5
+
+
+def test_limit_up_repo_maps_akshare_seal_column(session):
+    """AKShare 列名是「封板资金」，必须映射到 seal_amount（回归：封单强度恒为0）。"""
+    repo = LimitUpRepository(session)
+    df = pd.DataFrame([{
+        "代码": "000001", "名称": "平安银行", "首次封板时间": "092501",
+        "连板数": 1, "封板资金": 123456789.0, "流通市值": 9876543210.0,
+    }])
+
+    assert repo.save_from_dataframe(df, date(2025, 1, 3)) == 1
+    row = session.query(DailyLimitUp).filter_by(
+        trade_date=date(2025, 1, 3), stock_code="000001"
+    ).first()
+    assert row.seal_amount == 123456789.0
+    assert row.float_market_cap == 9876543210.0
 
 
 def test_limit_up_repo_save_idempotent(session):
@@ -151,6 +168,16 @@ def test_sentiment_get_previous(session):
     assert repo.get_previous(date(2025, 1, 2)) is None
 
 
+def test_sentiment_get_previous_rejects_stale_row(session):
+    """最近一条情绪超过 14 天时视为缺失，不能拿旧数据冒充上一交易日。"""
+    repo = SentimentRepository(session)
+    repo.upsert(trade_date=date(2025, 1, 1), limit_up_count=40)
+
+    assert repo.get_previous(date(2025, 1, 20)) is None
+    # 14 天内仍可回退
+    assert repo.get_previous(date(2025, 1, 15)).trade_date == date(2025, 1, 1)
+
+
 # ---------------------------------------------------------------------------
 # FeatureRepository
 # ---------------------------------------------------------------------------
@@ -213,3 +240,25 @@ def test_feature_repo_get_unlabeled(session):
 
     unlabeled = repo.get_unlabeled(date(2025, 1, 10))
     assert [f.trade_date for f in unlabeled] == [date(2025, 1, 3)]
+
+
+# ---------------------------------------------------------------------------
+# RecommendationRepository
+# ---------------------------------------------------------------------------
+
+def test_recommendation_save_replaces_existing_date(session):
+    """重跑同一天时整体替换，旧推荐不能残留（回归：重复 rank/陈旧股票）。"""
+    repo = RecommendationRepository(session)
+    d = date(2025, 1, 3)
+
+    repo.save_recommendations(
+        [{"stock_code": "000001", "stock_name": "旧1", "rank": 1},
+         {"stock_code": "000002", "stock_name": "旧2", "rank": 2}], d,
+    )
+    repo.save_recommendations(
+        [{"stock_code": "000003", "stock_name": "新1", "rank": 1}], d,
+    )
+
+    rows = session.query(Recommendation).filter_by(trade_date=d).all()
+    assert len(rows) == 1
+    assert rows[0].stock_code == "000003"

@@ -47,7 +47,9 @@ class RecommendationRepository:
         批量保存推荐结果。
 
         函数作用:
-            将LLM生成的推荐结果批量写入数据库，使用upsert策略保证幂等性。
+            先删除该交易日已有的推荐，再写入本次结果。重跑同一天时推荐
+            列表必须整体替换——否则新旧两批混在一起会出现重复排名和已
+            淘汰的股票。
 
         入参:
             items: 推荐结果字典列表，每个字典包含:
@@ -62,6 +64,7 @@ class RecommendationRepository:
         返回值:
             int: 写入的记录数量。
         """
+        self.session.query(Recommendation).filter_by(trade_date=trade_date).delete()
         count = 0
         for item in items:
             values = {

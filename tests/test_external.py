@@ -141,13 +141,43 @@ def test_data_service_fetch_and_save(session, fake_scope, monkeypatch):
         lambda d: pd.DataFrame(),
     )
 
-    result = DataService().fetch_and_save(date(2025, 1, 3))
+    today = date.today()
+    result = DataService().fetch_and_save(today)
     assert result["limit_up_count"] == 2
     assert result["failed_tasks"] == []
 
     # 双表验证
     assert session.query(DailyLimitUp).filter_by(
-        trade_date=date(2025, 1, 3)).count() == 2
-    sentiment = SentimentRepository(session).get_by_date(date(2025, 1, 3))
+        trade_date=today).count() == 2
+    sentiment = SentimentRepository(session).get_by_date(today)
     assert sentiment.up_count == 2000
     assert sentiment.max_board_height == 3  # 连板数最大值
+
+
+def test_data_service_skips_realtime_breadth_for_history(session, fake_scope, monkeypatch):
+    """历史日期不能写入运行时刻的实时广度（跨日污染）。"""
+    from app.services.data_service import DataService
+
+    monkeypatch.setattr("app.services.data_service.session_scope", fake_scope)
+    monkeypatch.setattr(
+        "app.services.data_service.fetch_limit_up_pool",
+        lambda d: pd.DataFrame([{"代码": "000001", "名称": "平安银行", "首次封板时间": "10:00:00", "连板数": 1}]),
+    )
+    monkeypatch.setattr(
+        "app.services.data_service.fetch_previous_limit_up_performance",
+        lambda d: pd.DataFrame(),
+    )
+    called = {"breadth": False}
+
+    def _breadth(d):
+        called["breadth"] = True
+        return pd.DataFrame([{"上涨家数": 2000, "下跌家数": 1500, "跌停家数": 5}])
+
+    monkeypatch.setattr("app.services.data_service.fetch_market_breadth", _breadth)
+
+    target = date(2025, 1, 3)
+    DataService().fetch_and_save(target)
+    assert called["breadth"] is False
+    sentiment = SentimentRepository(session).get_by_date(target)
+    assert sentiment.up_count is None
+    assert sentiment.limit_up_count == 1

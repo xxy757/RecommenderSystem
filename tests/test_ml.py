@@ -21,7 +21,7 @@ def _make_xy(n=100, seed=42):
     """构造合成训练数据：特征值与标签弱相关，保证可学习。"""
     rng = np.random.RandomState(seed)
     cols = get_feature_columns()
-    X = pd.DataFrame(rng.rand(n, len(cols)) * [240, 1, 1, 5, 20, 10, 10, 80, 0.3, 1], columns=cols)
+    X = pd.DataFrame(rng.rand(n, len(cols)) * [240, 1, 1, 5, 20, 80, 0.3], columns=cols)
     # 标签与封板时间负相关（封板越早越可能连板）
     y = pd.Series((X["board_time_minutes"] < 120).astype(int))
     return X, y
@@ -124,9 +124,9 @@ def _create_mock_model():
     import lightgbm as lgb
 
     X = np.array([
-        [10, 0.1, 1, 1, 5, 3, 5, 50, 0.1, 0.5],
-        [60, 0.3, 0, 2, 10, 2, 4, 40, 0.2, 0.3],
-        [30, 0.05, 1, 3, 8, 5, 7, 60, 0.05, 0.7],
+        [10, 0.1, 1, 1, 5, 50, 0.1],
+        [60, 0.3, 0, 2, 10, 40, 0.2],
+        [30, 0.05, 1, 3, 8, 60, 0.05],
     ])
     y = np.array([1, 0, 1])
     return lgb.train({"objective": "binary", "verbosity": -1}, lgb.Dataset(X, label=y), num_boost_round=10)
@@ -198,7 +198,7 @@ def test_predict_for_date_no_model(session, fake_scope, monkeypatch):
 # 全空特征列（回归：akshare 新数据字段缺失导致 dtype=object，LightGBM 拒收）
 # ---------------------------------------------------------------------------
 
-_ALL_NONE_COLS = ["board_time_minutes", "gap_pct", "day_range_pct", "prev_market_sent_idx"]
+_ALL_NONE_COLS = ["board_time_minutes", "seal_strength", "prev_limit_up_count", "prev_blink_rate"]
 
 
 def test_train_model_with_all_null_feature_columns():

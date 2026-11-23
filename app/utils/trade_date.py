@@ -34,12 +34,14 @@ def find_last_trading_day(session: Session, reference_date: date, max_backtrack:
     return reference_date - timedelta(days=1)
 
 
-def get_next_trading_day(session: Session, reference_date: date, max_lookahead: int = 20) -> Optional[date]:
+def get_next_trading_day(session: Session, reference_date: date, max_lookahead: int = 10) -> Optional[date]:
     """
     查找 reference_date 之后的下一个可用交易日。
     在 daily_limit_up 表中搜索，最多前瞻 max_lookahead 个日历日。
 
-    从 10 天扩展到 20 天，覆盖春节/国庆等最长假期场景。
+    默认 10 天：足够跨越春节/国庆长假，但不会把数据缺口另一端（例如缺了
+    9 个交易日后的日期）误当成 T+1。超出窗口返回 None，标签保持未标注，
+    而不是用几周后的行情打标。
     """
     for offset in range(1, max_lookahead + 1):
         candidate = reference_date + timedelta(days=offset)

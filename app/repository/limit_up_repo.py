@@ -73,7 +73,7 @@ class LimitUpRepository:
                 "stock_name": stock_name,
                 "limit_up_time": self._safe_str(row, ["首次封板时间", "limit_up_time"]),
                 "limit_up_rank": self._safe_int(row, ["连板数", "limit_up_rank"]),
-                "seal_amount": self._safe_float(row, ["封单金额", "seal_amount"]),
+                "seal_amount": self._safe_float(row, ["封单金额", "封板资金", "seal_amount"]),
                 "turn_over": self._safe_float(row, ["换手率", "turn_over"]),
                 "float_market_cap": self._safe_float(row, ["流通市值", "float_market_cap"]),
                 "sector": self._safe_str(row, ["所属行业", "sector"]),

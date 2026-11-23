@@ -30,6 +30,16 @@ def test_get_next_trading_day_not_found(session):
     assert get_next_trading_day(session, date(2025, 12, 31)) is None
 
 
+def test_get_next_trading_day_rejects_distant_gap(session):
+    """数据缺口另一端的日期不能被当成 T+1（回归：10-21 用 11-03 打标）。"""
+    session.add(DailyLimitUp(
+        trade_date=date(2025, 1, 20),
+        stock_code="000001", stock_name="test",
+    ))
+    session.flush()
+    assert get_next_trading_day(session, date(2025, 1, 3)) is None
+
+
 def test_find_last_trading_day(session):
     """验证回溯查找最近交易日（周一回溯到上周五）。"""
     session.add(DailyLimitUp(

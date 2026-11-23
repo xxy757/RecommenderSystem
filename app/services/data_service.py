@@ -86,26 +86,33 @@ class DataService:
                 logger.warning(f"No limit-up data for {trade_date}")
 
             # ---- 2. 拉取市场广度（涨跌家数） ----
+            # stock_zh_a_spot_em 只有实时快照：历史日期拿不到当日广度，
+            # 硬拉会把“运行时刻”的涨跌家数写进历史日期，制造跨日污染。
             up_count = None
             down_count = None
             limit_down_count = None
 
-            try:
-                breadth_df = fetch_market_breadth(akshare_date)
-                if not breadth_df.empty:
-                    for col, val in [("上涨家数", "up"), ("下跌家数", "down"), ("跌停家数", "limit_down")]:
-                        if col in breadth_df.columns:
-                            v = pd.to_numeric(breadth_df[col].iloc[0], errors="coerce")
-                            if not pd.isna(v):
-                                if val == "up":
-                                    up_count = int(v)
-                                elif val == "down":
-                                    down_count = int(v)
-                                elif val == "limit_down":
-                                    limit_down_count = int(v)
-            except Exception as e:
-                logger.warning(f"Failed to fetch market breadth: {e}")
-                failed_tasks.append("market_breadth")
+            if trade_date == Date.today():
+                try:
+                    breadth_df = fetch_market_breadth(akshare_date)
+                    if not breadth_df.empty:
+                        for col, val in [("上涨家数", "up"), ("下跌家数", "down"), ("跌停家数", "limit_down")]:
+                            if col in breadth_df.columns:
+                                v = pd.to_numeric(breadth_df[col].iloc[0], errors="coerce")
+                                if not pd.isna(v):
+                                    if val == "up":
+                                        up_count = int(v)
+                                    elif val == "down":
+                                        down_count = int(v)
+                                    elif val == "limit_down":
+                                        limit_down_count = int(v)
+                except Exception as e:
+                    logger.warning(f"Failed to fetch market breadth: {e}")
+                    failed_tasks.append("market_breadth")
+            else:
+                logger.info(
+                    f"Historical date {trade_date}: skipping realtime breadth snapshot"
+                )
 
             # ---- 3. 保存市场情绪 ----
             sentiment_repo.upsert(
