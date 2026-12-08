@@ -8,7 +8,7 @@ import pytest
 
 from app.ml.features import get_feature_columns
 from app.ml.trainer import (
-    train_model, evaluate_model, save_model, load_model,
+    train_model, evaluate_model, save_model, load_model, split_by_trade_date,
 )
 from app.models.orm import StockFeatures
 
@@ -60,7 +60,29 @@ def test_evaluate_model():
     assert "auc" in metrics
     assert "accuracy" in metrics
     assert "precision" in metrics
+    assert "precision_at_3" in metrics
+    assert "precision_at_5" in metrics
+    assert 0.0 <= metrics["precision_at_3"] <= 1.0
+    assert 0.0 <= metrics["precision_at_5"] <= 1.0
     assert metrics["n_samples"] > 0
+
+
+def test_split_by_trade_date_no_cross_day_leakage():
+    """验证按交易日边界切分时，同一交易日的所有样本不会同时落入训练集和验证集。"""
+    X, y = _make_xy(50)
+    # 构造 5 个交易日，每天 10 条样本
+    dates = pd.Series([date(2026, 5, d) for d in [1, 2, 3, 4, 5] for _ in range(10)])
+
+    X_train, y_train, X_val, y_val, val_dates = split_by_trade_date(X, y, dates, train_ratio=0.8)
+
+    assert len(X_train) == 40
+    assert len(X_val) == 10
+    assert set(val_dates.unique()) == {date(2026, 5, 5)}
+
+    model = train_model(X_train, y_train, X_val, y_val)
+    metrics = evaluate_model(model, X_val, y_val, trade_dates=val_dates)
+    assert "precision_at_3" in metrics
+    assert "precision_at_5" in metrics
 
 
 def test_evaluate_model_empty():

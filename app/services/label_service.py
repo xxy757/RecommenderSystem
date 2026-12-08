@@ -133,5 +133,5 @@ class LabelService:
             backfill_days = 10
 
         label_start = trade_date - timedelta(days=backfill_days)
-        label_end = trade_date - timedelta(days=1)
+        label_end = trade_date
         return self.compute_batch(label_start, label_end)

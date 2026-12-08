@@ -64,6 +64,13 @@ class FeatureService:
             # 获取前一交易日的市场情绪（无未来泄露：trade_date < current）
             prev_sentiment = sentiment_repo.get_previous(trade_date)
 
+            # 统计当日各板块涨停家数（板块强度 sector_strength：无未来信息泄露，仅用当日涨停池聚合）
+            sector_counts = {}
+            for r in rows:
+                sec = (r.sector or "").strip()
+                if sec:
+                    sector_counts[sec] = sector_counts.get(sec, 0) + 1
+
             records = []
             for r in rows:
                 bt_min = compute_board_time_minutes(r.limit_up_time)
@@ -79,6 +86,9 @@ class FeatureService:
                 if r.high_price and r.low_price and r.pre_close and r.pre_close > 0:
                     day_range_pct = round((r.high_price - r.low_price) / r.pre_close * 100, 2)
 
+                sec = (r.sector or "").strip()
+                sec_strength = float(sector_counts[sec]) if sec in sector_counts else None
+
                 records.append({
                     "trade_date": trade_date,
                     "stock_code": r.stock_code,
@@ -89,7 +99,7 @@ class FeatureService:
                     "board_height": r.limit_up_rank,
                     "turnover_rate": r.turn_over,
                     "volume_ratio": None,
-                    "sector_strength": None,
+                    "sector_strength": sec_strength,
                     "gap_pct": gap_pct,
                     "day_range_pct": day_range_pct,
                     "prev_limit_up_count": prev_sentiment.limit_up_count if prev_sentiment else None,

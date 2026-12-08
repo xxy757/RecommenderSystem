@@ -13,7 +13,29 @@ from app.repository.track_repo import TrackRepository
 from app.repository.recommendation_repo import RecommendationRepository
 from app.repository.limit_up_repo import LimitUpRepository
 from app.external.akshare_client import fetch_stock_daily
-from app.utils.trade_date import find_last_trading_day
+from app.utils.trade_date import find_last_trading_day, get_next_trading_day
+
+
+def get_limit_up_threshold(stock_code: str, stock_name: str = "") -> float:
+    """
+    根据股票代码和名称返回对应的涨停判定阈值（百分比）。
+
+    规则：
+    - ST / *ST 股：4.8%（对应 5% 涨停限制）
+    - 科创板（688/689 开头）、创业板（300/301 开头）：19.6%（对应 20% 涨停限制）
+    - 北交所（8/4/92 开头）：29.4%（对应 30% 涨停限制）
+    - 主板及其他：9.8%（对应 10% 涨停限制）
+    """
+    name_upper = (stock_name or "").strip().upper()
+    if name_upper.startswith(("ST", "*ST", "SST", "S*ST")):
+        return 4.8
+
+    code = (stock_code or "").strip()
+    if code.startswith(("300", "301", "688", "689")):
+        return 19.6
+    if code.startswith(("8", "4", "92")):
+        return 29.4
+    return 9.8
 
 
 class TrackService:
@@ -58,23 +80,23 @@ class TrackService:
                 return 0
 
             # 2. 找 T+1 跟踪日（下一个有数据的交易日）
-            track_date = None
-            for offset in range(1, 15):
-                candidate = Date(rec_date.year, rec_date.month, rec_date.day)
-                from datetime import timedelta
-                candidate = candidate + timedelta(days=offset)
-                if limit_up_repo.has_data(candidate):
-                    track_date = candidate
-                    break
-
+            track_date = get_next_trading_day(session, rec_date)
             if track_date is None:
                 logger.warning(f"No track_date found after {rec_date}")
                 return 0
 
             logger.info(f"Tracking: rec_date={rec_date}, track_date={track_date}")
 
+            # 获取 T+1 日本地涨停池（当日线接口不可用时兜底判定 is_hit 及收盘价）
+            limit_up_rows = {
+                row.stock_code: row
+                for row in limit_up_repo.get_by_date(track_date)
+            }
+
             # 3. 计算跟踪指标
-            results = self._compute_tracking(recs, rec_date, track_date)
+            results = self._compute_tracking(
+                recs, rec_date, track_date, limit_up_rows=limit_up_rows
+            )
 
             # 4. 保存结果
             track_repo = TrackRepository(session)
@@ -83,7 +105,13 @@ class TrackService:
 
         return count
 
-    def _compute_tracking(self, recs, rec_date: Date, track_date: Date) -> List[Dict]:
+    def _compute_tracking(
+        self,
+        recs,
+        rec_date: Date,
+        track_date: Date,
+        limit_up_rows: dict = None,
+    ) -> List[Dict]:
         """
         计算每条推荐的T+1跟踪指标。
 
@@ -93,34 +121,35 @@ class TrackService:
             - 使用pre_close（推荐日收盘价）作为参考价
             - max_return = (最高价 - 参考价) / 参考价 * 100
             - close_return = (收盘价 - 参考价) / 参考价 * 100
-            - is_hit = 1 如果收盘涨幅 >= 9.8%（涨停），否则 0
-
-        入参:
-            recs: 推荐记录列表。
-            rec_date: 推荐日期。
-            track_date: 跟踪日期。
-
-        返回值:
-            List[Dict]: 跟踪结果列表。
+            - is_hit = 1 如果收盘涨幅 >= 对应板块涨停阈值（或存在于当日涨停池），否则 0
+            - 若外部日线接口返回空，但传入了本地涨停池 limit_up_rows，则使用本地涨停池兜底判定 is_hit
         """
         results = []
 
         for rec in recs:
             track_date_str = track_date.strftime("%Y%m%d")
             df = fetch_stock_daily(rec.stock_code, track_date_str)
+            threshold = get_limit_up_threshold(rec.stock_code, rec.stock_name)
 
             if df.empty:
+                # 若传入了本地涨停池字典，可用本地涨停池精确判定是否命中涨停
+                lu_row = limit_up_rows.get(rec.stock_code) if limit_up_rows is not None else None
+                fallback_hit = (1 if lu_row is not None else 0) if limit_up_rows is not None else None
+                fallback_ret = (
+                    round(10.0 if threshold == 9.8 else (20.0 if threshold == 19.6 else (5.0 if threshold == 4.8 else 30.0)), 2)
+                    if lu_row is not None else None
+                )
                 results.append({
                     "rec_date": rec_date,
                     "track_date": track_date,
                     "stock_code": rec.stock_code,
                     "stock_name": rec.stock_name,
-                    "open_price": None,
-                    "high_price": None,
-                    "close_price": None,
-                    "max_return": None,
-                    "close_return": None,
-                    "is_hit": None,
+                    "open_price": lu_row.open_price if lu_row else None,
+                    "high_price": lu_row.high_price if lu_row else None,
+                    "close_price": lu_row.close_price if lu_row else None,
+                    "max_return": fallback_ret,
+                    "close_return": fallback_ret,
+                    "is_hit": fallback_hit,
                     "rec_rank": rec.rank,
                 })
                 continue
@@ -140,7 +169,9 @@ class TrackService:
                     max_ret = round((high_p - pre_close) / pre_close * 100, 2)
                 if close_p is not None:
                     close_ret = round((close_p - pre_close) / pre_close * 100, 2)
-                    is_hit = 1 if close_ret >= 9.8 else 0
+                    is_hit = 1 if close_ret >= threshold else 0
+            elif limit_up_rows is not None:
+                is_hit = 1 if rec.stock_code in limit_up_rows else 0
 
             results.append({
                 "rec_date": rec_date,

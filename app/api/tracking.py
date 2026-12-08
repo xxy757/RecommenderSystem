@@ -56,7 +56,8 @@ def get_tracking_performance(
             )
 
         total = len(results)
-        hits = sum(1 for r in results if r.is_hit == 1)
+        evaluated = [r for r in results if r.is_hit is not None]
+        hits = sum(1 for r in evaluated if r.is_hit == 1)
         valid_max = [r for r in results if r.max_return is not None]
         valid_close = [r for r in results if r.close_return is not None]
         avg_max_ret = sum(r.max_return for r in valid_max) / len(valid_max) if valid_max else 0.0
@@ -66,7 +67,7 @@ def get_tracking_performance(
         return TrackSummary(
             total=total,
             hits=hits,
-            hit_rate=hits / total if total > 0 else 0.0,
+            hit_rate=hits / len(evaluated) if evaluated else 0.0,
             avg_max_return=round(avg_max_ret, 2),
             avg_close_return=round(avg_close_ret, 2),
             start_date=start,

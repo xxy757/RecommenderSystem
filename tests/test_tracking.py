@@ -123,3 +123,37 @@ def test_compute_tracking_handles_empty_daily(session, fake_scope, monkeypatch):
     assert len(results) == 1
     assert results[0]["max_return"] is None
     assert results[0]["is_hit"] is None
+
+
+def test_board_specific_hit_thresholds(session, fake_scope, monkeypatch):
+    """验证不同板块的涨停判定阈值：创业板(20%)、主板(10%)、ST股(5%)。"""
+    monkeypatch.setattr("app.services.track_service.session_scope", fake_scope)
+
+    # 300xxx 涨 15%（未满 20%，未命中）；300xxx 涨 20%（命中）；ST 股涨 5%（命中）
+    daily_map = {
+        "300001": _daily_df(open_=10.0, high=11.5, close=11.5, pre_close=10.0),   # +15%
+        "300002": _daily_df(open_=10.0, high=12.0, close=12.0, pre_close=10.0),   # +20%
+        "600001": _daily_df(open_=10.0, high=10.5, close=10.5, pre_close=10.0),   # +5% (ST)
+    }
+    monkeypatch.setattr(
+        "app.services.track_service.fetch_stock_daily",
+        lambda code, dt: daily_map[code],
+    )
+
+    RecommendationRepository(session).save_recommendations(
+        [
+            {"stock_code": "300001", "stock_name": "创业未封", "rank": 1},
+            {"stock_code": "300002", "stock_name": "创业封板", "rank": 2},
+            {"stock_code": "600001", "stock_name": "ST测试", "rank": 3},
+        ],
+        date(2025, 1, 3),
+    )
+    session.flush()
+
+    results = TrackService()._compute_tracking(
+        session.query(Recommendation).order_by(Recommendation.rank).all(),
+        date(2025, 1, 3), date(2025, 1, 6),
+    )
+    assert results[0]["is_hit"] == 0  # 300001 +15% < 19.6%
+    assert results[1]["is_hit"] == 1  # 300002 +20% >= 19.6%
+    assert results[2]["is_hit"] == 1  # ST +5% >= 4.8%

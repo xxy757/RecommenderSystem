@@ -68,6 +68,12 @@ class TrackRepository:
         返回值:
             int: 写入的记录数量。
         """
+        # 清理该 rec_date 下历史残留的其他 track_date 记录，防止补拉历史数据后同一推荐日出现两套跟踪结果
+        self.session.query(TrackResult).filter(
+            TrackResult.rec_date == rec_date,
+            TrackResult.track_date != track_date,
+        ).delete()
+
         count = 0
         for r in results:
             values = {

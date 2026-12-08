@@ -26,7 +26,11 @@ from app.models.orm import StockFeatures
 # 数据加载
 # ===========================================================================
 
-def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, pd.Series]:
+def load_training_data(
+    start_date: Date,
+    end_date: Date,
+    return_dates: bool = False,
+):
     """
     加载带标签的特征数据用于训练。
 
@@ -37,10 +41,11 @@ def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, 
     入参:
         start_date: 开始日期。
         end_date: 结束日期。
+        return_dates: 是否同时返回每条样本对应的 trade_date Series。
 
     返回值:
-        Tuple[pd.DataFrame, pd.Series]: (X, y)元组，X为特征数据DataFrame，
-        y为标签Series。X的列由get_feature_columns()定义。
+        默认返回 Tuple[pd.DataFrame, pd.Series]: (X, y)元组；
+        当 return_dates=True 时返回 (X, y, trade_dates)。
     """
     with session_scope() as session:
         rows = (
@@ -50,12 +55,14 @@ def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, 
                 StockFeatures.trade_date <= end_date,
                 StockFeatures.label.isnot(None),
             )
-            .order_by(StockFeatures.trade_date)
+            .order_by(StockFeatures.trade_date, StockFeatures.stock_code)
             .all()
         )
 
         if not rows:
             logger.warning(f"No labeled data in [{start_date}, {end_date}]")
+            if return_dates:
+                return pd.DataFrame(), pd.Series(dtype=int), pd.Series(dtype=object)
             return pd.DataFrame(), pd.Series(dtype=int)
 
         feature_cols = get_feature_columns()
@@ -65,14 +72,71 @@ def load_training_data(start_date: Date, end_date: Date) -> Tuple[pd.DataFrame, 
             for col in feature_cols:
                 d[col] = getattr(r, col, None)
             d["label"] = r.label
+            d["trade_date"] = r.trade_date
             records.append(d)
 
         df = pd.DataFrame(records)
         X = coerce_numeric_frame(df[feature_cols])
         y = df["label"].astype(int)
+        trade_dates = df["trade_date"]
 
-        logger.info(f"Loaded {len(X)} samples from {start_date} to {end_date}")
+        logger.info(
+            f"Loaded {len(X)} samples across {trade_dates.nunique()} trading days "
+            f"from {start_date} to {end_date}"
+        )
+        if return_dates:
+            return X, y, trade_dates
         return X, y
+
+
+def split_by_trade_date(
+    X: pd.DataFrame,
+    y: pd.Series,
+    trade_dates: Optional[pd.Series] = None,
+    train_ratio: float = 0.8,
+) -> Tuple[pd.DataFrame, pd.Series, pd.DataFrame, pd.Series, Optional[pd.Series]]:
+    """
+    按交易日（trade_date）边界切分训练集与验证集，防止同日横截面样本同时出现在训练和验证集。
+
+    函数作用:
+        如果提供了 trade_dates 且包含至少 2 个不同交易日，则按唯一交易日排序后
+        以 train_ratio 切分交易日集合，确保同一交易日的所有股票完整落在训练集或验证集；
+        若只有 1 个交易日或未提供 trade_dates，则退化为按样本顺序切分。
+
+    入参:
+        X: 特征 DataFrame。
+        y: 标签 Series。
+        trade_dates: 每条样本对应的交易日 Series（可选）。
+        train_ratio: 训练集比例，默认 0.8。
+
+    返回值:
+        Tuple[X_train, y_train, X_val, y_val, val_dates]
+    """
+    if trade_dates is not None and len(trade_dates) == len(X):
+        unique_dates = sorted(pd.Series(trade_dates).dropna().unique())
+        if len(unique_dates) >= 2:
+            n_train_days = max(1, min(int(len(unique_dates) * train_ratio), len(unique_dates) - 1))
+            cutoff_date = unique_dates[n_train_days - 1]
+            train_mask = (trade_dates <= cutoff_date).values
+            val_mask = ~train_mask
+            if train_mask.sum() >= MIN_TRAIN_SAMPLES and val_mask.sum() > 0:
+                return (
+                    X.iloc[train_mask].reset_index(drop=True),
+                    y.iloc[train_mask].reset_index(drop=True),
+                    X.iloc[val_mask].reset_index(drop=True),
+                    y.iloc[val_mask].reset_index(drop=True),
+                    trade_dates.iloc[val_mask].reset_index(drop=True),
+                )
+
+    split_idx = int(len(X) * train_ratio)
+    val_dates = trade_dates.iloc[split_idx:].reset_index(drop=True) if trade_dates is not None else None
+    return (
+        X.iloc[:split_idx].reset_index(drop=True),
+        y.iloc[:split_idx].reset_index(drop=True),
+        X.iloc[split_idx:].reset_index(drop=True),
+        y.iloc[split_idx:].reset_index(drop=True),
+        val_dates,
+    )
 
 
 # ===========================================================================
@@ -138,11 +202,15 @@ def train_model(
         valid_sets = None
         valid_names = None
 
+    # 当训练样本量较小时（如单元测试几十条样本），自动下调 min_data_in_leaf 以免无法分裂；
+    # 生产环境（几百至上千条样本）使用 min_data_in_leaf=25 配合 num_leaves=15 抑制过拟合。
+    min_leaf = min(25, max(5, len(X_train) // 4))
+
     params = {
         "objective": "binary",
         "metric": "auc",
         "boosting_type": "gbdt",
-        "num_leaves": 31,
+        "num_leaves": 15,
         "learning_rate": 0.05,
         "feature_fraction": 0.8,
         "bagging_fraction": 0.8,
@@ -150,7 +218,7 @@ def train_model(
         "verbosity": -1,
         "scale_pos_weight": scale_pos_weight,
         "random_state": 42,
-        "min_data_in_leaf": 5,
+        "min_data_in_leaf": min_leaf,
     }
 
     callbacks = []
@@ -169,17 +237,61 @@ def train_model(
     return model
 
 
-def evaluate_model(model: lgb.Booster, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
+def _compute_precision_at_k(
+    y_true: pd.Series,
+    y_score: np.ndarray,
+    k: int,
+    trade_dates: Optional[pd.Series] = None,
+) -> float:
+    """
+    计算 Precision@K（Top-K 精确率）。
+
+    函数作用:
+        如果提供了 trade_dates，则按每个交易日独立取预测概率最高的 Top-K 只股票
+        计算命中率，再对所有交易日求平均（与线上每日推荐 Top-K 口径严格一致）；
+        若未提供 trade_dates，则在整体测试集上取预测概率最高的 Top-K 计算命中率。
+    """
+    if len(y_true) == 0 or k <= 0:
+        return 0.0
+
+    df_eval = pd.DataFrame({
+        "y_true": np.asarray(y_true, dtype=int),
+        "y_score": np.asarray(y_score, dtype=float),
+    })
+
+    if trade_dates is not None and len(trade_dates) == len(df_eval):
+        df_eval["trade_date"] = pd.Series(trade_dates).values
+        daily_precisions = []
+        for _, grp in df_eval.groupby("trade_date"):
+            if grp.empty:
+                continue
+            top_k = grp.sort_values("y_score", ascending=False).head(k)
+            daily_precisions.append(float(top_k["y_true"].mean()))
+        if daily_precisions:
+            return float(np.mean(daily_precisions))
+
+    top_k = df_eval.sort_values("y_score", ascending=False).head(k)
+    return float(top_k["y_true"].mean())
+
+
+def evaluate_model(
+    model: lgb.Booster,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    trade_dates: Optional[pd.Series] = None,
+) -> dict:
     """
     评估模型并返回各项评估指标。
 
     函数作用:
-        使用测试集评估模型性能，计算AUC、准确率、精确率、召回率等指标。
+        使用测试集评估模型性能，计算AUC、准确率、精确率、召回率以及
+        Precision@3、Precision@5 等排序头部指标。
 
     入参:
         model: 训练好的LightGBM模型。
         X_test: 测试特征数据。
         y_test: 测试标签。
+        trade_dates: 测试样本对应的交易日 Series（可选，用于按日计算 Precision@K）。
 
     返回值:
         dict: 包含以下评估指标的字典：
@@ -187,11 +299,14 @@ def evaluate_model(model: lgb.Booster, X_test: pd.DataFrame, y_test: pd.Series) 
         - accuracy: 准确率
         - precision: 精确率
         - recall: 召回率
+        - precision_at_3: Top-3 精确率
+        - precision_at_5: Top-5 精确率
         - n_samples: 测试样本数
     """
     if X_test.empty:
         return {}
 
+    X_test = coerce_numeric_frame(X_test)
     y_pred_proba = model.predict(X_test)
     y_pred = (y_pred_proba >= 0.5).astype(int)
 
@@ -200,6 +315,8 @@ def evaluate_model(model: lgb.Booster, X_test: pd.DataFrame, y_test: pd.Series) 
         "accuracy": accuracy_score(y_test, y_pred),
         "precision": precision_score(y_test, y_pred, zero_division=0),
         "recall": recall_score(y_test, y_pred, zero_division=0),
+        "precision_at_3": _compute_precision_at_k(y_test, y_pred_proba, 3, trade_dates),
+        "precision_at_5": _compute_precision_at_k(y_test, y_pred_proba, 5, trade_dates),
         "n_samples": len(y_test),
     }
     return metrics
@@ -297,21 +414,21 @@ def run_rolling_train(test_date: Date) -> dict:
     train_start = test_date - timedelta(days=TRAIN_WINDOW_DAYS)
     train_end = test_date - timedelta(days=1)
 
-    X, y = load_training_data(train_start, train_end)
+    X, y, trade_dates = load_training_data(train_start, train_end, return_dates=True)
     if X.empty or len(X) < MIN_TRAIN_SAMPLES:
         logger.warning(f"Not enough data for rolling train at {test_date}")
         return {}
 
-    # 按时间顺序划分：验证集取最后 20%
-    split_idx = int(len(X) * 0.8)
-    X_train, X_val = X.iloc[:split_idx], X.iloc[split_idx:]
-    y_train, y_val = y.iloc[:split_idx], y.iloc[split_idx:]
+    # 按交易日边界划分：验证集取最后 20% 的交易日，避免同日横截面样本泄漏
+    X_train, y_train, X_val, y_val, val_dates = split_by_trade_date(
+        X, y, trade_dates, train_ratio=0.8
+    )
 
     model = train_model(X_train, y_train, X_val, y_val)
     if model is None:
         return {}
 
-    metrics = evaluate_model(model, X_val, y_val)
+    metrics = evaluate_model(model, X_val, y_val, trade_dates=val_dates)
 
     version = test_date.strftime("%Y%m%d")
     save_model(model, version)

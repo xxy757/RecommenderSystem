@@ -242,6 +242,28 @@ def test_feature_repo_get_unlabeled(session):
     assert [f.trade_date for f in unlabeled] == [date(2025, 1, 3)]
 
 
+def test_feature_repo_save_preserves_existing_label(session):
+    """验证重算特征（传入 label=None）时不会把已打好的 label 洗成 NULL。"""
+    repo = FeatureRepository(session)
+    d = date(2025, 1, 2)
+    repo.save_from_dicts([_feature_dict(d, "000001")])
+
+    row = repo.get_by_date(d)[0]
+    row.label = 1
+    session.flush()
+
+    # 重跑特征工程，传入 label=None 并更新 turnover_rate
+    updated_dict = _feature_dict(d, "000001")
+    updated_dict["turnover_rate"] = 12.3
+    updated_dict["label"] = None
+    repo.save_from_dicts([updated_dict])
+    session.expire_all()
+
+    refreshed = repo.get_by_date(d)[0]
+    assert refreshed.turnover_rate == 12.3
+    assert refreshed.label == 1
+
+
 # ---------------------------------------------------------------------------
 # RecommendationRepository
 # ---------------------------------------------------------------------------

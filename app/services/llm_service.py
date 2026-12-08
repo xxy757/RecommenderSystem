@@ -130,10 +130,10 @@ class LLMService:
 
 ## 选股原则
 1. 优先选择封板时间早、封单强度大的个股
-2. 关注连板龙头，但也警惕高位风险
+2. 关注连板龙头，但也警惕高位分歧风险與一字板次日买不进或炸板大面的风险
 3. 结合市场整体情绪，弱市时降低风险偏好
-4. 考虑板块联动效应，选择热门板块中的强势股
-5. 模型评分仅作参考，不得按评分原样排序；必须结合上面的封板时间、封单强度、换手率、连板高度和板块明细独立判断
+4. 重点考虑板块联动效应，优先选择当日涨停家数多（主线热门板块）中的前排龙头股
+5. 高度重视模型评分 Top-5 的高胜率候选股，在此基础上结合封板时间、封单强度、换手率、连板高度和板块梯队热度综合优中选优
 """
 
     def _get_market_overview(self, trade_date: Date) -> str:
@@ -176,6 +176,23 @@ class LLMService:
             total = (sentiment.up_count or 0) + (sentiment.down_count or 0)
             up_ratio = f"{(sentiment.up_count or 0) / total * 100:.1f}%" if total > 0 else "N/A"
 
+            # 统计当日涨停最集中的 Top 5 热门板块
+            limit_up_rows = (
+                session.query(DailyLimitUp)
+                .filter(DailyLimitUp.trade_date == trade_date)
+                .all()
+            )
+            sector_counts = {}
+            for r in limit_up_rows:
+                sec = (r.sector or "").strip()
+                if sec:
+                    sector_counts[sec] = sector_counts.get(sec, 0) + 1
+            top_sectors = sorted(sector_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+            hot_sectors_line = (
+                f"  主线热门板块: {', '.join(f'{s}({c}家涨停)' for s, c in top_sectors)}\n"
+                if top_sectors else ""
+            )
+
             return (
                 f"日期: {trade_date}\n"
                 f"市场情绪:\n"
@@ -183,6 +200,7 @@ class LLMService:
                 f"  涨停: {_fmt(sentiment.limit_up_count)}, 跌停: {_fmt(sentiment.limit_down_count)}\n"
                 f"  炸板率: {_fmt(sentiment.blink_rate, is_pct=True)}\n"
                 f"  最高连板: {_fmt(sentiment.max_board_height, '板')}\n"
+                f"{hot_sectors_line}"
             )
 
     def _get_candidates_text(self, trade_date: Date, top_n: int) -> str:
@@ -218,14 +236,21 @@ class LLMService:
                 )
                 .all()
             }
+            all_lu = (
+                session.query(DailyLimitUp)
+                .filter(DailyLimitUp.trade_date == trade_date)
+                .all()
+            )
+            sector_counts = {}
+            for row in all_lu:
+                sec = (row.sector or "").strip()
+                if sec:
+                    sector_counts[sec] = sector_counts.get(sec, 0) + 1
+
             sectors = {
                 row.stock_code: row.sector
-                for row in session.query(DailyLimitUp)
-                .filter(
-                    DailyLimitUp.trade_date == trade_date,
-                    DailyLimitUp.stock_code.in_(codes),
-                )
-                .all()
+                for row in all_lu
+                if row.stock_code in codes
             }
 
             def _fmt(value, spec: str, suffix: str = "") -> str:
@@ -241,16 +266,20 @@ class LLMService:
                         "N/A" if f.seal_strength is None
                         else f"{f.seal_strength * 100:.2f}%"
                     )
+                    one_word_tag = " [竞价/秒板]" if f.board_time_minutes == 0 else ""
                     detail = (
-                        f"封板{_fmt(f.board_time_minutes, 'd')}分钟, "
+                        f"封板{_fmt(f.board_time_minutes, 'd')}分钟{one_word_tag}, "
                         f"封单/流通{seal}, "
                         f"{_fmt(f.board_height, 'd')}板, "
                         f"换手{_fmt(f.turnover_rate, '.1f')}%"
                     )
+                sec_name = sectors.get(r.stock_code) or "N/A"
+                sec_cnt = sector_counts.get(sec_name.strip()) if sec_name != "N/A" else None
+                sec_display = f"{sec_name}({sec_cnt}家涨停)" if sec_cnt else sec_name
                 lines.append(
                     f"  {r.stock_code} {r.stock_name} "
                     f"(模型评分: {r.limit_up_prob:.3f}; {detail}; "
-                    f"板块: {sectors.get(r.stock_code) or 'N/A'})"
+                    f"板块: {sec_display})"
                 )
             return "\n".join(lines)
 

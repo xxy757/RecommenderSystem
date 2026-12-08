@@ -88,8 +88,10 @@ class FeatureRepository:
                 "prev_limit_up_count": row.get("prev_limit_up_count"),
                 "prev_blink_rate": row.get("prev_blink_rate"),
                 "prev_market_sent_idx": row.get("prev_market_sent_idx"),
-                "label": row.get("label"),
             }
+            # 仅当显式提供非 None 的 label 时才写入/更新 label，避免重算特征时将已有标签洗成 NULL
+            if row.get("label") is not None:
+                values["label"] = row["label"]
             upsert(self.session, StockFeatures, values, ["trade_date", "stock_code"])
             count += 1
         return count

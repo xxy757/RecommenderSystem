@@ -44,8 +44,10 @@ class TrainService:
         metrics = run_rolling_train(trade_date)
         if metrics:
             logger.info(
-                f"Model trained: AUC={metrics.get('auc', 'N/A'):.4f}, "
-                f"precision={metrics.get('precision', 'N/A'):.4f}, "
+                f"Model trained: AUC={metrics.get('auc', 0):.4f}, "
+                f"precision={metrics.get('precision', 0):.4f}, "
+                f"P@3={metrics.get('precision_at_3', 0):.4f}, "
+                f"P@5={metrics.get('precision_at_5', 0):.4f}, "
                 f"samples={metrics.get('n_samples', 0)}"
             )
             return metrics
