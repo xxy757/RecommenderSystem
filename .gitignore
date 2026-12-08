@@ -8,6 +8,15 @@ build/
 # Environment
 .venv/
 venv/
+.env
+.env.*
+!.env.example
+
+# Runtime data & ML artifacts
+data/*.db*
+app/data/*.db*
+models/*.pkl
+models/*.csv
 
 # Logs
 *.log

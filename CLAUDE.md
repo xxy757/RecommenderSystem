@@ -4,23 +4,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-StockAdvisor is an AI-powered A-share short-term stock recommendation system. It combines LightGBM ML predictions with DeepSeek LLM analysis to generate daily buy recommendations (3-5 picks) with natural-language reasoning. **Monitoring/recommendation only — does NOT place orders.**
+StockAdvisor is evolving from an A-share short-term recommendation tool into a **personal stock data hub + full-market / sentiment / sector monitoring system** with the ML+LLM recommender as a sub-module (**monitoring/analysis only — does NOT place orders**).
+
+Target C/S architecture (decided 2026-12-09):
+- **Remote Server (Domestic 2C2G Cloud VPS)**: Go real-time ingestion & WebSocket/REST gateway + Python post-market ML/LLM worker (`app/`).
+- **macOS Client**: Lightweight Tauri v2 desktop app (Streamlit web UI has been retired).
+- Detailed phased roadmap: `docs/TODO/00-README.md`.
 
 ## Commands
 
 ```bash
-# Install dependencies
+# Install Python dependencies (post-market ML/LLM worker & legacy FastAPI)
 pip install -r requirements.txt
 
-# Run the full pipeline (CLI)
+# Run the full post-market pipeline (CLI)
 python run_pipeline.py                            # Auto-detect latest trading day
 python run_pipeline.py --date 2026-05-14          # Specific date
 
 # Start FastAPI backend (API docs at http://localhost:8000/docs)
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-
-# Start Streamlit dashboard (http://localhost:8501)
-streamlit run streamlit_app.py --server.port 8501
 
 # Start daily scheduler (runs pipeline at 15:45 on weekdays)
 python scheduler.py
@@ -30,16 +32,16 @@ python pull_history.py
 
 # Run tests (uses separate test DB: data/test_stock_advisor.db)
 pytest tests/ -v
-pytest tests/test_train_model.py                  # Single test file
+pytest tests/test_ml.py                           # Single test file
 ```
 
 ## Architecture
 
-The project follows a **layered architecture** with strict separation:
+The Python `app/` codebase follows a **layered architecture** with strict separation (the legacy Streamlit UI `streamlit_app.py` has been retired):
 
 ```
-Streamlit UI (streamlit_app.py)
-    │  HTTP REST calls to localhost:8000
+macOS Desktop Client (Tauri v2, planned)
+    │  HTTPS / WSS
     ▼
 app/api/          — FastAPI route handlers, Pydantic schema validation
 app/services/     — Business logic orchestration (PipelineService runs 8 steps)
