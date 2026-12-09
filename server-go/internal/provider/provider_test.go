@@ -1,0 +1,117 @@
+package provider
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"github.com/stockadvisor/server-go/internal/model"
+)
+
+func TestTencentProviderParseAndFetch(t *testing.T) {
+	sampleUTF8 := `v_sz000001="51~平安银行~000001~12.19~12.18~12.16~1408085~705748~702337~12.19~587~12.18~1200~12.17~300~12.16~400~12.15~500~12.20~4656~12.21~800~12.22~900~12.23~100~12.24~200~~20261208161500~0.01~0.08~12.35~12.08~12.19/1408085/1720920000~1408085~172092~0.73~5.1~0~12.35~12.08~2.22~2365.55~2365.58~0.55~13.40~10.96~1.15";` + "\n"
+	gbkBytes, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(sampleUTF8))
+	if err != nil {
+		t.Fatalf("encode gbk: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(gbkBytes)
+	}))
+	defer srv.Close()
+
+	tp := NewTencentProvider(srv.URL)
+	quotes, err := tp.FetchQuotes(context.Background(), []string{"000001"})
+	if err != nil {
+		t.Fatalf("FetchQuotes: %v", err)
+	}
+	if len(quotes) != 1 {
+		t.Fatalf("got %d quotes, want 1", len(quotes))
+	}
+	q := quotes[0]
+	if q.Code != "000001" || q.Name != "平安银行" || q.PreClose != 12.18 {
+		t.Errorf("unexpected basic fields: %+v", q)
+	}
+	if q.LimitUpPrice != 13.40 || q.LimitDownPrice != 10.96 || q.VolumeRatio != 1.15 {
+		t.Errorf("unexpected limit/vr fields: up=%v down=%v vr=%v", q.LimitUpPrice, q.LimitDownPrice, q.VolumeRatio)
+	}
+	if q.Bids[0].Price != 12.19 || q.Bids[0].VolumeLots != 587 || q.Asks[0].Price != 12.20 || q.Asks[0].VolumeLots != 4656 {
+		t.Errorf("unexpected 5-level order book: bids=%+v asks=%+v", q.Bids[0], q.Asks[0])
+	}
+	if q.AmountYuan != 1720920000 {
+		t.Errorf("AmountYuan = %v, want 1720920000", q.AmountYuan)
+	}
+}
+
+func TestEastMoneyProviderPoolsSectorsTicksAndBreaker(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/getTopicZTPool", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"tc":1,"pool":[{"c":"000721","m":0,"n":"西安饮食","p":6860,"zdp":9.94,"amount":59687687,"ltsz":3514791712.88,"hs":1.7,"lbc":2,"fbt":92500,"lbt":92500,"fund":120874572,"zbc":0,"hybk":"酒店餐饮","zttj":{"days":5,"ct":3}}]}}`))
+	})
+	mux.HandleFunc("/getTopicZBPool", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"tc":1,"pool":[{"c":"603838","m":1,"n":"四通股份","p":14210,"ztp":15570,"zdp":0.42,"amount":387061136,"ltsz":4547427360.0,"hs":8.19,"fbt":92500,"zbc":2,"hybk":"家居用品","zttj":{"days":3,"ct":2}}]}}`))
+	})
+	mux.HandleFunc("/api/qt/clist/get", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"total":1,"diff":[{"f2":811.69,"f3":6.32,"f4":48.27,"f8":2.66,"f12":"BK1074","f14":"托育服务","f62":49728058.0,"f66":38812114.0,"f69":5.69,"f104":6,"f105":0,"f128":"鸿合科技","f140":"002955","f136":10.01}]}}`))
+	})
+	mux.HandleFunc("/api/qt/stock/details/get", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"code":"000721","details":["14:56:48,6.86,5,1,1","15:00:00,6.86,899,59,1","15:00:03,6.85,1000,10,2"]}}`))
+	})
+	mux.HandleFunc("/getAllStockChanges", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"allstock":[{"tm":150000,"c":"002164","m":0,"n":"宁波东力","t":4,"i":"25.080000,516800,25.08000,0.100000"}]}}`))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	em := NewEastMoneyProvider(srv.URL, srv.URL, 1*time.Millisecond)
+	ctx := context.Background()
+
+	zt, err := em.FetchLimitPool(ctx, "2026-12-08", model.PoolLimitUp)
+	if err != nil || len(zt) != 1 || zt[0].Price != 6.86 || zt[0].FirstBoardTime != "09:25:00" || zt[0].BoardHeight != 2 {
+		t.Fatalf("unexpected ZT pool: err=%v items=%+v", err, zt)
+	}
+
+	zb, err := em.FetchLimitPool(ctx, "2026-12-08", model.PoolBroken)
+	if err != nil || len(zb) != 1 || zb[0].LimitPrice != 15.57 || zb[0].OpenCount != 2 {
+		t.Fatalf("unexpected ZB pool: err=%v items=%+v", err, zb)
+	}
+
+	sectors, err := em.FetchSectors(ctx, model.SectorConcept)
+	if err != nil || len(sectors) != 1 || sectors[0].Code != "BK1074" || sectors[0].MainNetInflow != 49728058.0 {
+		t.Fatalf("unexpected concept sectors: err=%v items=%+v", err, sectors)
+	}
+
+	ticks, err := em.FetchStockTicks(ctx, "000721", "2026-12-08", 50, 500000)
+	if err != nil || len(ticks) != 3 {
+		t.Fatalf("unexpected ticks: err=%v ticks=%+v", err, ticks)
+	}
+	if ticks[0].IsLargeOrder || !ticks[1].IsLargeOrder || ticks[1].Side != "B" || ticks[2].Side != "S" {
+		t.Errorf("large order / side tagging wrong: %+v", ticks)
+	}
+
+	alerts, err := em.FetchIntradayAlerts(ctx, 10)
+	if err != nil || len(alerts) != 1 || alerts[0].EventName != "封涨停板" || alerts[0].EventTime != "15:00:00" {
+		t.Fatalf("unexpected alerts: err=%v alerts=%+v", err, alerts)
+	}
+
+	// Verify circuit breaker trips on repeated upstream failures.
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer failSrv.Close()
+	failEM := NewEastMoneyProvider(failSrv.URL, failSrv.URL, 1*time.Millisecond)
+	for i := 0; i < 3; i++ {
+		_, _ = failEM.FetchSectors(ctx, model.SectorIndustry)
+	}
+	if _, err := failEM.FetchSectors(ctx, model.SectorIndustry); err != ErrCircuitOpen {
+		t.Errorf("expected ErrCircuitOpen after 3 consecutive failures, got %v", err)
+	}
+	if h := failEM.Health(); h.Status != "circuit_open" {
+		t.Errorf("expected health status circuit_open, got %s", h.Status)
+	}
+}

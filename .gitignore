@@ -17,6 +17,7 @@ data/*.db*
 app/data/*.db*
 models/*.pkl
 models/*.csv
+server-go/bin/
 
 # Logs
 *.log

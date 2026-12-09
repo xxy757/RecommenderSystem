@@ -4,7 +4,7 @@
 
 ---
 
-## [ ] HUB-1 Go 服务端骨架与网关基建
+## [x] HUB-1 Go 服务端骨架与网关基建
 
 - 【位置】新建 `server-go/`（独立 `go.mod`）
 - 【整改】
@@ -13,7 +13,7 @@
   3. 提供 `/health`（进程内存/goroutine/各数据源健康灯：正常/延迟/降级）
 - 【验收】编译单二进制启动后 RSS 内存 `< 30MB`；`/health` 返回 200，业务接口无 Token 返回 401
 
-## [ ] HUB-2 A 股交易日历与单调度中心
+## [x] HUB-2 A 股交易日历与单调度中心
 
 - 【位置】`server-go/internal/scheduler/`；同时停用 `scheduler.py` 与 `app/main.py:51-66` 的重复内置调度
 - 【整改】
@@ -25,7 +25,7 @@
      - **非交易时段/节假日**：采集完全休眠，仅响应客户端历史查询
 - 【验收】单测覆盖工作日/周末/节假日/午休边界切换；全系统只保留 Go 唯一调度源
 
-## [ ] HUB-3 可插拔多数据源 Provider 抽象（防国内云 IP 封控）
+## [~] HUB-3 可插拔多数据源 Provider 抽象（防国内云 IP 封控）
 
 - 【位置】`server-go/internal/provider/`
 - 【问题】国内云服务器公网 IP 高频访问东财网页接口极易触发限流断连；原有 `akshare_client.py` 单源同步阻塞且 `time.sleep(5)`
@@ -35,7 +35,7 @@
   - 预留 `Provider` 插件位，未来接入券商 miniQMT 或付费 L2 无需改动上层存储与客户端
 - 【验收】模拟单一源超时/限流时自动降级并在 `/health` 标红，不阻塞其他采集协程
 
-## [ ] HUB-4 L1 全市场宏观层 & L2 板块/情绪/异动层（并修复旧口径 4 大硬伤）
+## [x] HUB-4 L1 全市场宏观层 & L2 板块/情绪/异动层（并修复旧口径 4 大硬伤）
 
 - 【位置】`server-go/internal/collector/` + `server-go/internal/engine/`
 - 【整改】
@@ -51,7 +51,7 @@
      - 盘中异动流：接入东财大笔买入/大笔卖出/火箭发射/封涨停/打开涨停/高台跳水事件流
 - 【验收】盘中实测全市场一轮刷新耗时 `< 3s`；情绪/板块口径与主流看盘软件误差在可解释范围内
 
-## [ ] HUB-5 L3 涨停焦点全量数据层（核心差异化能力）
+## [x] HUB-5 L3 涨停焦点全量数据层（核心差异化能力）
 
 - 【位置】`server-go/internal/focus/`
 - 【范围约束】**只抓焦点池全量明细，绝不扫全市场 5400 股逐笔**（完美匹配 2C2G 带宽与磁盘）：
@@ -62,7 +62,7 @@
   3. **盘后归档**：收盘后将当日涨停/炸板焦点池的完整分笔与盘口轨迹压缩归档，既支持复盘回放，也为后续 ML 特征（封单稳定度、回封大单强度等）提供高价值底座
 - 【验收】150 只焦点股盘中运行 4 小时，Go 内存峰值 `< 100MB`，单日归档体积 `< 20MB`
 
-## [ ] HUB-6 冷热分离存储与查询/推送 API
+## [x] HUB-6 冷热分离存储与查询/推送 API
 
 - 【位置】`server-go/internal/storage/`、`server-go/internal/api/`
 - 【整改】
@@ -75,7 +75,7 @@
      - WebSocket：`/ws/v1/stream`（支持订阅频道：`market_overview`、`sentiment`、`sectors`、`alerts`、`focus:<stock_code>`）
 - 【验收】2C2G 环境压测并发读写无 `SQLITE_BUSY`；客户端断线重连后可无缝补齐当日曲线
 
-## [ ] HUB-7 Python 盘后 ML/LLM Worker 协作边界
+## [x] HUB-7 Python 盘后 ML/LLM Worker 协作边界
 
 - 【位置】`server-go/internal/worker/` + `run_pipeline.py`
 - 【整改】

@@ -41,7 +41,7 @@
 - 【裁定】采用**远程 Server 托管**模式：DeepSeek API Key 仅存放于 2C2G 远程云服务器的 `.env`，**绝不进入 macOS 客户端代码或二进制**；客户端仅保存连接远程 Server 的 Bearer Token（存 macOS Keychain）。
 - 【验收】macOS 客户端产物中无任何 DeepSeek Key；服务端无 key 时非 LLM 监控功能照常运行
 
-## [ ] SEC-6 远程服务端鉴权与 CORS 收口（新增，远程部署前置）
+## [x] SEC-6 远程服务端鉴权与 CORS 收口（新增，远程部署前置）
 
 - 【位置】新 Go 网关中间件 + 现有 `app/main.py:104-110`、`app/api/pipeline.py`、`app/api/debug.py`
 - 【问题】现有 FastAPI 的 `allow_origins=["*"]`，且 `/api/pipeline/run`、`/api/debug/db` 无任何鉴权——放国内云服务器会被扫描触发流水线或盗刷 LLM 额度
