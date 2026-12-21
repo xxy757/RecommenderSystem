@@ -23,3 +23,24 @@ func TestSharedPath(t *testing.T) {
 		t.Fatal(first, got)
 	}
 }
+
+func TestSentimentConfigDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("HUB_SENTIMENT_VERSION", "")
+	t.Setenv("HUB_SENTIMENT_ST_SCOPE", "")
+	cfg := Load()
+	if cfg.SentimentVersion != "market.sentiment.v2" || cfg.SentimentSTScope != "include_st" {
+		t.Fatalf("defaults wrong: %+v", cfg)
+	}
+	t.Setenv("HUB_SENTIMENT_VERSION", "market.sentiment.v1")
+	t.Setenv("HUB_SENTIMENT_ST_SCOPE", "exclude_st")
+	cfg = Load()
+	if cfg.SentimentVersion != "market.sentiment.v1" || cfg.SentimentSTScope != "exclude_st" {
+		t.Fatalf("overrides wrong: %+v", cfg)
+	}
+	t.Setenv("HUB_SENTIMENT_VERSION", "unknown")
+	t.Setenv("HUB_SENTIMENT_ST_SCOPE", "unknown")
+	cfg = Load()
+	if cfg.SentimentVersion != "market.sentiment.v2" || cfg.SentimentSTScope != "include_st" {
+		t.Fatalf("invalid values must fall back: %+v", cfg)
+	}
+}

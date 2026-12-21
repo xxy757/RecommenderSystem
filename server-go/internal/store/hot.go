@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/stockadvisor/server-go/internal/model"
-	"github.com/stockadvisor/server-go/internal/provider"
 )
 
 const (
@@ -40,6 +39,8 @@ type HotStore struct {
 	watchlist         map[string]struct{}
 	focus             map[string]*model.FocusStockState
 	rolling           map[string]model.FocusWindow
+	computedOverview  model.MarketOverview
+	hasOverview       bool
 	updatedAt         time.Time
 }
 
@@ -78,6 +79,8 @@ func (h *HotStore) ResetForNewDay(tradeDate string) {
 	h.poolMeta = make(map[model.PoolType]model.PoolQuality)
 	h.poolKnown = make(map[model.PoolType]bool)
 	h.intradaySentiment = nil
+	h.computedOverview = model.MarketOverview{}
+	h.hasOverview = false
 	h.alerts = nil
 	h.alertSeen = make(map[string]struct{}, maxHotAlerts)
 	h.pools = make(map[model.PoolType][]model.LimitPoolItem)
@@ -113,7 +116,7 @@ func (h *HotStore) SetWatchlist(codes []string) {
 	h.rebuildFocusLocked()
 }
 
-func (h *HotStore) SetUniverse(stocks []provider.UniverseStock) {
+func (h *HotStore) SetUniverse(stocks []model.UniverseStock) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	codes := make([]string, 0, len(stocks))
@@ -176,8 +179,8 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 		}
 
 		if prev, existed := h.quotes[q.Code]; existed && prev.Price > 0 && q.Price > 0 {
-			wasLU := provider.IsAtLimitUp(prev)
-			isLU := provider.IsAtLimitUp(q)
+			wasLU := model.IsAtLimitUp(prev)
+			isLU := model.IsAtLimitUp(q)
 			deltaAmt := q.AmountYuan - prev.AmountYuan
 
 			if !wasLU && isLU {
@@ -226,7 +229,7 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 					EventType:  "delta_large_order",
 					EventName:  dir,
 					Detail:     fmt.Sprintf("增量 %.0f万 @ %.2f (%.2f%%)", deltaAmt/10000, q.Price, q.PctChange),
-					AmountYuan: provider.Round2(deltaAmt),
+					AmountYuan: model.Round2(deltaAmt),
 					PctChange:  q.PctChange,
 					Source:     "delta",
 					CreatedAt:  now,
@@ -239,7 +242,7 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 			qCopy := q
 			fs.Quote = &qCopy
 			fs.Name = q.Name
-			fs.Bid1SealYuan = provider.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
+			fs.Bid1SealYuan = model.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
 			if q.FloatMarketCapYuan > 0 {
 				fs.SealFloatRatio = math.Round(fs.Bid1SealYuan/q.FloatMarketCapYuan*10000) / 10000
 			}
@@ -367,27 +370,97 @@ func (h *HotStore) appendAlertsLocked(events []model.AlertEvent) []model.AlertEv
 	return added
 }
 
-// RecordSentimentMinute appends or replaces the current minute's sentiment point.
+func emptyOverviewLocked(h *HotStore) model.MarketOverview {
+	return model.MarketOverview{
+		TradeDate:           h.tradeDate,
+		Phase:               h.phase,
+		UpdatedAt:           h.updatedAt,
+		FormulaVersion:      "market.sentiment.v2",
+		SentimentStage:      "unavailable",
+		SentimentStageLabel: "暂无数据",
+		SentimentQuality:    "missing",
+		SentimentSTScope:    "include_st",
+		SentimentComponents: &model.SentimentComponents{},
+		Distribution:        emptyDistribution(),
+	}
+}
+
+func emptyDistribution() []model.DistributionBucket {
+	return []model.DistributionBucket{
+		{Label: "跌停"},
+		{Label: "<-7%"},
+		{Label: "-7~-5%"},
+		{Label: "-5~-3%"},
+		{Label: "-3~0%"},
+		{Label: "平"},
+		{Label: "0~3%"},
+		{Label: "3~5%"},
+		{Label: "5~7%"},
+		{Label: ">7%"},
+		{Label: "涨停"},
+	}
+}
+
+func sentimentPointFromOverview(ov model.MarketOverview, timeLabel string) model.SentimentPoint {
+	pt := model.SentimentPoint{
+		TradeDate:               ov.TradeDate,
+		TimeLabel:               timeLabel,
+		UpCount:                 ov.UpCount,
+		DownCount:               ov.DownCount,
+		LimitUpCount:            ov.LimitUpCount,
+		LimitDownCount:          ov.LimitDownCount,
+		BrokenCount:             ov.BrokenCount,
+		BlinkRate:               ov.BlinkRate,
+		MaxBoardHeight:          ov.MaxBoardHeight,
+		PrevZTAvgPct:            ov.PrevZTAvgPct,
+		TotalAmountYi:           ov.TotalAmountYi,
+		SentimentScore:          cloneFloatPtr(ov.SentimentScore),
+		FormulaVersion:          ov.FormulaVersion,
+		SentimentStage:          ov.SentimentStage,
+		SentimentStageLabel:     ov.SentimentStageLabel,
+		SentimentQuality:        ov.SentimentQuality,
+		SentimentSTScope:        ov.SentimentSTScope,
+		SentimentMissingReasons: append([]string(nil), ov.SentimentMissingReasons...),
+		SnapshotID:              ov.SnapshotID,
+	}
+	if ov.SentimentComponents != nil {
+		comp := *ov.SentimentComponents
+		comp.BreadthScore = cloneFloatPtr(comp.BreadthScore)
+		comp.LimitStrengthScore = cloneFloatPtr(comp.LimitStrengthScore)
+		comp.SealSuccessScore = cloneFloatPtr(comp.SealSuccessScore)
+		comp.PrevZTPremiumScore = cloneFloatPtr(comp.PrevZTPremiumScore)
+		pt.SentimentComponents = &comp
+	}
+	return pt
+}
+
+// RecordSentimentPoint appends or replaces the current minute's computed sentiment point.
+func (h *HotStore) RecordSentimentPoint(pt model.SentimentPoint) model.SentimentPoint {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := len(h.intradaySentiment); n > 0 && h.intradaySentiment[n-1].TimeLabel == pt.TimeLabel {
+		h.intradaySentiment[n-1] = pt
+	} else {
+		h.intradaySentiment = append(h.intradaySentiment, pt)
+		if len(h.intradaySentiment) > maxIntradayPoints {
+			h.intradaySentiment = h.intradaySentiment[len(h.intradaySentiment)-maxIntradayPoints:]
+		}
+	}
+	return pt
+}
+
+// RecordSentimentMinute builds a point from the stored computed overview and records it.
 func (h *HotStore) RecordSentimentMinute(timeLabel string) model.SentimentPoint {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
-	ov := h.computeOverviewLocked()
-	pt := model.SentimentPoint{
-		TradeDate:      h.tradeDate,
-		TimeLabel:      timeLabel,
-		UpCount:        ov.UpCount,
-		DownCount:      ov.DownCount,
-		LimitUpCount:   ov.LimitUpCount,
-		LimitDownCount: ov.LimitDownCount,
-		BrokenCount:    ov.BrokenCount,
-		BlinkRate:      ov.BlinkRate,
-		MaxBoardHeight: ov.MaxBoardHeight,
-		PrevZTAvgPct:   ov.PrevZTAvgPct,
-		TotalAmountYi:  ov.TotalAmountYi,
-		SentimentScore: ov.SentimentScore,
+	ov := h.computedOverview
+	if !h.hasOverview {
+		ov = emptyOverviewLocked(h)
 	}
-
+	pt := sentimentPointFromOverview(ov, timeLabel)
+	if pt.TradeDate == "" {
+		pt.TradeDate = h.tradeDate
+	}
 	if n := len(h.intradaySentiment); n > 0 && h.intradaySentiment[n-1].TimeLabel == timeLabel {
 		h.intradaySentiment[n-1] = pt
 	} else {
@@ -416,7 +489,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 		if q.Name != "" {
 			fs.Name = q.Name
 		}
-		fs.Bid1SealYuan = provider.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
+		fs.Bid1SealYuan = model.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
 		if q.FloatMarketCapYuan > 0 {
 			fs.SealFloatRatio = math.Round(fs.Bid1SealYuan/q.FloatMarketCapYuan*10000) / 10000
 		}
@@ -429,7 +502,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 			Bid1AmountYuan: fs.Bid1SealYuan,
 			Ask1Price:      q.Asks[0].Price,
 			Ask1VolumeLots: q.Asks[0].VolumeLots,
-			IsSealed:       provider.IsAtLimitUp(*q),
+			IsSealed:       model.IsAtLimitUp(*q),
 		}
 		fs.SealHistory = append(fs.SealHistory, sp)
 		if len(fs.SealHistory) > maxFocusSealPts {
@@ -452,9 +525,9 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 				}
 			}
 		}
-		fs.LargeBuyYuan = provider.Round2(largeBuy)
-		fs.LargeSellYuan = provider.Round2(largeSell)
-		fs.NetLargeYuan = provider.Round2(largeBuy - largeSell)
+		fs.LargeBuyYuan = model.Round2(largeBuy)
+		fs.LargeSellYuan = model.Round2(largeSell)
+		fs.NetLargeYuan = model.Round2(largeBuy - largeSell)
 		fs.LargeOrderCnt = largeCnt
 		if len(ticks) > maxFocusTicks {
 			fs.RecentTicks = append([]model.FocusTick(nil), ticks[len(ticks)-maxFocusTicks:]...)
@@ -507,12 +580,12 @@ func (h *HotStore) rebuildFocusLocked() {
 	}
 	// Also detect live limit-up / broken stocks directly from L1 quotes before EastMoney pool updates.
 	for code, q := range h.quotes {
-		if provider.IsAtLimitUp(q) {
+		if model.IsAtLimitUp(q) {
 			addTag(code, "limit_up")
 			if metaName[code] == "" {
 				metaName[code] = q.Name
 			}
-		} else if provider.TouchedLimitUpButBroken(q) {
+		} else if model.TouchedLimitUpButBroken(q) {
 			addTag(code, "broken")
 			if metaName[code] == "" {
 				metaName[code] = q.Name
@@ -554,7 +627,7 @@ func (h *HotStore) rebuildFocusLocked() {
 			if fs.Name == "" {
 				fs.Name = q.Name
 			}
-			fs.Bid1SealYuan = provider.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
+			fs.Bid1SealYuan = model.Round2(q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100)
 			if q.FloatMarketCapYuan > 0 {
 				fs.SealFloatRatio = math.Round(fs.Bid1SealYuan/q.FloatMarketCapYuan*10000) / 10000
 			}
@@ -564,45 +637,39 @@ func (h *HotStore) rebuildFocusLocked() {
 	h.focus = next
 }
 
-// Overview computes the live macro market summary from hot state.
+// Overview returns the last pure-computed market overview stored in hot state.
+// Before an explicit computation it returns a raw projection whose sentiment is explicitly
+// unavailable (nil score), never a fabricated 60.0 default.
 func (h *HotStore) Overview() model.MarketOverview {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.computeOverviewLocked()
+	if !h.hasOverview {
+		return h.rawOverviewLocked()
+	}
+	return cloneOverview(h.computedOverview)
 }
 
-func (h *HotStore) computeOverviewLocked() model.MarketOverview {
-	buckets := []model.DistributionBucket{
-		{Label: "跌停"},
-		{Label: "<-7%"},
-		{Label: "-7~-5%"},
-		{Label: "-5~-3%"},
-		{Label: "-3~0%"},
-		{Label: "平"},
-		{Label: "0~3%"},
-		{Label: "3~5%"},
-		{Label: "5~7%"},
-		{Label: ">7%"},
-		{Label: "涨停"},
-	}
-
-	var up, down, flat, luFromQuotes, ldFromQuotes, brokenFromQuotes int
+func (h *HotStore) rawOverviewLocked() model.MarketOverview {
+	indicesCopy := make([]model.IndexQuote, len(h.indices))
+	copy(indicesCopy, h.indices)
+	buckets := emptyDistribution()
+	var up, down, flat, luQuotes, ldQuotes, brQuotes int
 	var totalAmountYuan float64
 	for _, q := range h.quotes {
 		if q.Price <= 0 {
 			continue
 		}
 		totalAmountYuan += q.AmountYuan
-		isLU := provider.IsAtLimitUp(q)
-		isLD := provider.IsAtLimitDown(q)
+		isLU := model.IsAtLimitUp(q)
+		isLD := model.IsAtLimitDown(q)
 		if isLU {
-			luFromQuotes++
+			luQuotes++
 		}
 		if isLD {
-			ldFromQuotes++
+			ldQuotes++
 		}
-		if provider.TouchedLimitUpButBroken(q) {
-			brokenFromQuotes++
+		if model.TouchedLimitUpButBroken(q) {
+			brQuotes++
 		}
 		switch {
 		case q.PctChange > 0.001:
@@ -612,7 +679,6 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 		default:
 			flat++
 		}
-
 		switch {
 		case isLD:
 			buckets[0].Count++
@@ -638,66 +704,60 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 			buckets[9].Count++
 		}
 	}
-
-	// Prefer authoritative EastMoney pools once observed; a valid empty pool must not fall back.
 	luCount := len(h.pools[model.PoolLimitUp])
 	if !h.poolKnown[model.PoolLimitUp] {
-		luCount = luFromQuotes
+		luCount = luQuotes
 	}
-	brokenCount := len(h.pools[model.PoolBroken])
+	brCount := len(h.pools[model.PoolBroken])
 	if !h.poolKnown[model.PoolBroken] {
-		brokenCount = brokenFromQuotes
+		brCount = brQuotes
 	}
 	ldCount := len(h.pools[model.PoolLimitDown])
 	if !h.poolKnown[model.PoolLimitDown] {
-		ldCount = ldFromQuotes
+		ldCount = ldQuotes
 	}
-
 	var maxBoard int
 	for _, item := range h.pools[model.PoolLimitUp] {
 		if item.BoardHeight > maxBoard {
 			maxBoard = item.BoardHeight
 		}
 	}
-
-	var prevZTAvg float64
+	var prevAvg float64
 	if prevPool := h.pools[model.PoolPrevLimitUp]; len(prevPool) > 0 {
 		var sum float64
 		for _, item := range prevPool {
 			sum += item.PctChange
 		}
-		prevZTAvg = provider.Round2(sum / float64(len(prevPool)))
+		prevAvg = model.Round2(sum / float64(len(prevPool)))
 	}
-
-	var blinkRate float64
-	if luCount+brokenCount > 0 {
-		blinkRate = math.Round(float64(brokenCount)/float64(luCount+brokenCount)*10000) / 10000
+	blinkRate := 0.0
+	if luCount+brCount > 0 {
+		blinkRate = math.Round(float64(brCount)/float64(luCount+brCount)*10000) / 10000
 	}
-
-	// Composite sentiment score [0, 100] combining breadth, limit-up ratio, low blink rate, and prev-ZT premium.
-	score := computeSentimentScore(up, down, luCount, ldCount, blinkRate, prevZTAvg)
-
-	indicesCopy := make([]model.IndexQuote, len(h.indices))
-	copy(indicesCopy, h.indices)
-
 	ov := model.MarketOverview{
-		TradeDate:      h.tradeDate,
-		Phase:          h.phase,
-		UpdatedAt:      h.updatedAt,
-		Indices:        indicesCopy,
-		TotalStocks:    up + down + flat,
-		UpCount:        up,
-		DownCount:      down,
-		FlatCount:      flat,
-		LimitUpCount:   luCount,
-		LimitDownCount: ldCount,
-		BrokenCount:    brokenCount,
-		BlinkRate:      blinkRate,
-		MaxBoardHeight: maxBoard,
-		PrevZTAvgPct:   prevZTAvg,
-		TotalAmountYi:  provider.Round2(totalAmountYuan / 1e8),
-		SentimentScore: score,
-		Distribution:   buckets,
+		TradeDate:           h.tradeDate,
+		Phase:               h.phase,
+		UpdatedAt:           h.updatedAt,
+		Indices:             indicesCopy,
+		TotalStocks:         up + down + flat,
+		UpCount:             up,
+		DownCount:           down,
+		FlatCount:           flat,
+		LimitUpCount:        luCount,
+		LimitDownCount:      ldCount,
+		BrokenCount:         brCount,
+		BlinkRate:           blinkRate,
+		MaxBoardHeight:      maxBoard,
+		PrevZTAvgPct:        prevAvg,
+		TotalAmountYi:       model.Round2(totalAmountYuan / 1e8),
+		SentimentScore:      nil,
+		FormulaVersion:      "market.sentiment.v2",
+		SentimentStage:      "unavailable",
+		SentimentStageLabel: "暂无数据",
+		SentimentQuality:    "missing",
+		SentimentSTScope:    "include_st",
+		SentimentComponents: &model.SentimentComponents{},
+		Distribution:        buckets,
 	}
 	if h.quoteQuality != nil {
 		q := *h.quoteQuality
@@ -713,20 +773,102 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 	return ov
 }
 
-func computeSentimentScore(up, down, lu, ld int, blinkRate, prevZTAvg float64) float64 {
-	breadthScore := 50.0
-	if up+down > 0 {
-		breadthScore = float64(up) / float64(up+down) * 100.0
-	}
-	limitScore := 50.0
-	if lu+ld > 0 {
-		limitScore = float64(lu) / float64(lu+ld) * 100.0
-	}
-	sealScore := (1.0 - blinkRate) * 100.0
-	prevScore := math.Max(0, math.Min(100, 50.0+prevZTAvg*8.0))
+// SetComputedOverview stores the pure-computed overview for the current hot state.
+func (h *HotStore) SetComputedOverview(ov model.MarketOverview) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.computedOverview = cloneOverview(ov)
+	h.hasOverview = true
+}
 
-	composite := 0.35*breadthScore + 0.25*limitScore + 0.20*sealScore + 0.20*prevScore
-	return provider.Round2(math.Max(0, math.Min(100, composite)))
+// OverviewInputs snapshots raw hot state values for pure indicator computation.
+func (h *HotStore) OverviewInputs(stScope, snapshotID string) model.OverviewInputs {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if stScope == "" {
+		stScope = "include_st"
+	}
+	indices := append([]model.IndexQuote(nil), h.indices...)
+	quotes := make([]model.StockQuote, 0, len(h.quotes))
+	codes := make([]string, 0, len(h.quotes))
+	for code := range h.quotes {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	for _, code := range codes {
+		quotes = append(quotes, cloneQuote(h.quotes[code]))
+	}
+	pools := make(map[model.PoolType][]model.LimitPoolItem, len(h.pools))
+	for pt, items := range h.pools {
+		cp := make([]model.LimitPoolItem, len(items))
+		copy(cp, items)
+		pools[pt] = cp
+	}
+	poolKnown := make(map[model.PoolType]bool, len(h.poolKnown))
+	for pt, known := range h.poolKnown {
+		poolKnown[pt] = known
+	}
+	var quoteQuality *model.QuoteQuality
+	if h.quoteQuality != nil {
+		q := *h.quoteQuality
+		q.Missing = append([]string(nil), h.quoteQuality.Missing...)
+		quoteQuality = &q
+	}
+	var poolQuality map[string]model.PoolQuality
+	if len(h.poolMeta) > 0 {
+		poolQuality = make(map[string]model.PoolQuality, len(h.poolMeta))
+		for pt, meta := range h.poolMeta {
+			poolQuality[string(pt)] = meta
+		}
+	}
+	return model.OverviewInputs{
+		TradeDate:    h.tradeDate,
+		Phase:        h.phase,
+		UpdatedAt:    h.updatedAt,
+		Indices:      indices,
+		Quotes:       quotes,
+		Pools:        pools,
+		PoolKnown:    poolKnown,
+		QuoteQuality: quoteQuality,
+		PoolQuality:  poolQuality,
+		STScope:      stScope,
+		SnapshotID:   snapshotID,
+	}
+}
+
+func cloneQuote(q model.StockQuote) model.StockQuote {
+	cp := q
+	cp.MainNetInflow = cloneFloatPtr(q.MainNetInflow)
+	cp.SuperLargeInflow = cloneFloatPtr(q.SuperLargeInflow)
+	return cp
+}
+
+func cloneOverview(ov model.MarketOverview) model.MarketOverview {
+	cp := ov
+	cp.Indices = append([]model.IndexQuote(nil), ov.Indices...)
+	cp.Distribution = append([]model.DistributionBucket(nil), ov.Distribution...)
+	cp.SentimentScore = cloneFloatPtr(ov.SentimentScore)
+	cp.SentimentMissingReasons = append([]string(nil), ov.SentimentMissingReasons...)
+	if ov.SentimentComponents != nil {
+		comp := *ov.SentimentComponents
+		comp.BreadthScore = cloneFloatPtr(comp.BreadthScore)
+		comp.LimitStrengthScore = cloneFloatPtr(comp.LimitStrengthScore)
+		comp.SealSuccessScore = cloneFloatPtr(comp.SealSuccessScore)
+		comp.PrevZTPremiumScore = cloneFloatPtr(comp.PrevZTPremiumScore)
+		cp.SentimentComponents = &comp
+	}
+	if ov.QuoteQuality != nil {
+		q := *ov.QuoteQuality
+		q.Missing = append([]string(nil), ov.QuoteQuality.Missing...)
+		cp.QuoteQuality = &q
+	}
+	if len(ov.PoolQuality) > 0 {
+		cp.PoolQuality = make(map[string]model.PoolQuality, len(ov.PoolQuality))
+		for k, v := range ov.PoolQuality {
+			cp.PoolQuality[k] = v
+		}
+	}
+	return cp
 }
 
 func (h *HotStore) Sectors(kind model.SectorKind, limit int) []model.SectorInfo {

@@ -21,16 +21,9 @@ type QuoteProvider interface {
 	FetchIndices(ctx context.Context) ([]model.IndexQuote, error)
 }
 
-// UniverseStock holds minimal universe identity plus optional money-flow fields.
-type UniverseStock struct {
-	Code                  string
-	Market                string
-	Name                  string
-	MainNetInflow         float64
-	SuperLargeInflow      float64
-	MainNetInflowKnown    bool
-	SuperLargeInflowKnown bool
-}
+// UniverseStock is retained as a type alias for callers in the provider package.
+// The value struct itself lives in model so persistence stays provider-independent.
+type UniverseStock = model.UniverseStock
 
 // HubDataProvider fetches market universe, sectors, pools, intraday alerts, and focus ticks.
 type HubDataProvider interface {

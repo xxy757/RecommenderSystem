@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/stockadvisor/server-go/internal/calendar"
+	"github.com/stockadvisor/server-go/internal/indicators"
 	"github.com/stockadvisor/server-go/internal/model"
 	"github.com/stockadvisor/server-go/internal/provider"
 	"github.com/stockadvisor/server-go/internal/store"
@@ -32,12 +34,14 @@ type Collector struct {
 	bus                 Broadcaster
 	largeOrderThreshold float64
 
-	Rules         store.FocusRules
-	Now           func() time.Time
-	Universe      func(context.Context) ([]provider.UniverseStock, error)
-	universeMu    sync.Mutex
-	focusCursorMu sync.Mutex
-	focusCursor   int
+	Rules            store.FocusRules
+	SentimentVersion string
+	SentimentSTScope string
+	Now              func() time.Time
+	Universe         func(context.Context) ([]provider.UniverseStock, error)
+	universeMu       sync.Mutex
+	focusCursorMu    sync.Mutex
+	focusCursor      int
 }
 
 // NewCollector wires providers, hot/cold stores, calendar, and optional WS broadcaster.
@@ -81,12 +85,105 @@ func (c *Collector) emit(channel string, payload any) {
 
 func (c *Collector) StartDay(ctx context.Context, day string) {
 	c.hot.ResetForNewDay(day)
-	active, err := c.cold.Rolling(ctx, c.cal, day, c.Rules)
+	signals, bars, adjustments, err := c.cold.LoadRollingInputs(ctx, c.cal, day, c.Rules)
+	if err != nil {
+		slog.Error("load rolling inputs failed", "err", err)
+		return
+	}
+	active, err := indicators.EvaluateRolling(c.cal, day, c.Rules, signals, bars, adjustments)
 	if err != nil {
 		slog.Error("restore focus failed", "err", err)
 		return
 	}
 	c.hot.RestoreRolling(day, active)
+}
+
+func (c *Collector) sentimentVersion() string {
+	if v := strings.TrimSpace(c.SentimentVersion); v != "" {
+		return v
+	}
+	return indicators.DefaultSentimentVersion
+}
+
+func (c *Collector) sentimentSTScope() string {
+	if s := strings.TrimSpace(c.SentimentSTScope); s != "" {
+		return s
+	}
+	return indicators.STScopeInclude
+}
+
+func (c *Collector) overviewInputs() model.OverviewInputs {
+	day := c.hot.TradeDate()
+	scope := c.sentimentSTScope()
+	base := c.hot.OverviewInputs(scope, "")
+	raw, err := json.Marshal(base)
+	snapshotID := ""
+	if err == nil {
+		snapshotID = store.MakeSnapshotID("market_overview", day, string(raw))
+	}
+	return c.hot.OverviewInputs(scope, snapshotID)
+}
+
+func (c *Collector) refreshComputedOverview() (model.MarketOverview, model.OverviewInputs) {
+	inputs := c.overviewInputs()
+	ov := indicators.BuildOverview(inputs, c.sentimentVersion())
+	c.hot.SetComputedOverview(ov)
+	return ov, inputs
+}
+
+func versionedOverviews(inputs model.OverviewInputs) map[string]model.MarketOverview {
+	return map[string]model.MarketOverview{
+		indicators.VersionSentimentV1: indicators.BuildOverview(inputs, indicators.VersionSentimentV1),
+		indicators.VersionSentimentV2: indicators.BuildOverview(inputs, indicators.VersionSentimentV2),
+	}
+}
+
+func sentimentPointFromOverview(ov model.MarketOverview, timeLabel string) model.SentimentPoint {
+	pt := model.SentimentPoint{
+		TradeDate:               ov.TradeDate,
+		TimeLabel:               timeLabel,
+		UpCount:                 ov.UpCount,
+		DownCount:               ov.DownCount,
+		LimitUpCount:            ov.LimitUpCount,
+		LimitDownCount:          ov.LimitDownCount,
+		BrokenCount:             ov.BrokenCount,
+		BlinkRate:               ov.BlinkRate,
+		MaxBoardHeight:          ov.MaxBoardHeight,
+		PrevZTAvgPct:            ov.PrevZTAvgPct,
+		TotalAmountYi:           ov.TotalAmountYi,
+		SentimentScore:          ov.SentimentScore,
+		FormulaVersion:          ov.FormulaVersion,
+		SentimentStage:          ov.SentimentStage,
+		SentimentStageLabel:     ov.SentimentStageLabel,
+		SentimentQuality:        ov.SentimentQuality,
+		SentimentSTScope:        ov.SentimentSTScope,
+		SentimentMissingReasons: append([]string(nil), ov.SentimentMissingReasons...),
+		SnapshotID:              ov.SnapshotID,
+	}
+	if ov.SentimentComponents != nil {
+		comp := *ov.SentimentComponents
+		pt.SentimentComponents = &comp
+	}
+	return pt
+}
+
+func (c *Collector) persistVersioned1m(ctx context.Context, inputs model.OverviewInputs, timeLabel string) {
+	for version, ov := range versionedOverviews(inputs) {
+		ov.TradeDate = inputs.TradeDate
+		pt := sentimentPointFromOverview(ov, timeLabel)
+		if err := c.cold.UpsertVersionedSentiment1m(ctx, pt); err != nil {
+			slog.Warn("persist versioned 1m sentiment failed", "version", version, "err", err)
+		}
+	}
+}
+
+func (c *Collector) persistVersionedDaily(ctx context.Context, inputs model.OverviewInputs) {
+	for version, ov := range versionedOverviews(inputs) {
+		ov.TradeDate = inputs.TradeDate
+		if err := c.cold.UpsertVersionedSentimentDaily(ctx, ov); err != nil {
+			slog.Warn("persist versioned daily sentiment failed", "version", version, "err", err)
+		}
+	}
 }
 
 func (c *Collector) touches(ctx context.Context) {
@@ -147,7 +244,7 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 	c.recordQuoteQuality(day, codes, quotes, nil, time.Now())
 	deltaAlerts := c.hot.UpdateQuotes(quotes, c.largeOrderThreshold*6)
 	c.touches(ctx)
-	ov := c.hot.Overview()
+	ov, _ := c.refreshComputedOverview()
 	c.emit("market_overview", ov)
 	if len(deltaAlerts) > 0 {
 		c.emit("alerts", deltaAlerts)
@@ -342,12 +439,14 @@ func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
 		slog.Warn("fetch intraday alerts failed", "err", err)
 	}
 
-	// Record minute-level sentiment curve in both hot RingBuffer and cold SQLite table.
+	// Record minute-level sentiment curve in hot RingBuffer, legacy cold table, and versioned indicator tables.
+	_, inputs := c.refreshComputedOverview()
 	nowLabel := time.Now().In(calendar.ShanghaiLoc).Format("15:04")
 	pt := c.hot.RecordSentimentMinute(nowLabel)
 	if err := c.cold.UpsertIntradaySentiment(ctx, pt); err != nil {
 		slog.Warn("persist 1m sentiment failed", "err", err)
 	}
+	c.persistVersioned1m(ctx, inputs, nowLabel)
 	c.emit("sentiment", pt)
 }
 
@@ -520,7 +619,9 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 	if publishErr == nil {
 		c.StartDay(ctx, tradeDate)
 	}
-	ov := c.hot.Overview()
+	inputs := c.overviewInputs()
+	ov := indicators.BuildOverview(inputs, c.sentimentVersion())
+	c.hot.SetComputedOverview(ov)
 	ov.TradeDate = tradeDate
 
 	if err := c.cold.UpsertIndicesDaily(ctx, tradeDate, ov.Indices); err != nil {
@@ -529,6 +630,7 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 	if err := c.cold.UpsertSentimentDaily(ctx, ov); err != nil {
 		slog.Warn("archive sentiment failed", "err", err)
 	}
+	c.persistVersionedDaily(ctx, inputs)
 
 	industries := c.hot.Sectors(model.SectorIndustry, 0)
 	if err := c.cold.UpsertSectorsDaily(ctx, tradeDate, industries); err != nil {

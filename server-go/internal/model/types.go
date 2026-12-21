@@ -55,6 +55,17 @@ type IndexQuote struct {
 	QuoteTime  string  `json:"quote_time"`
 }
 
+// UniverseStock holds minimal universe identity plus optional money-flow fields.
+type UniverseStock struct {
+	Code                  string
+	Market                string
+	Name                  string
+	MainNetInflow         float64
+	SuperLargeInflow      float64
+	MainNetInflowKnown    bool
+	SuperLargeInflowKnown bool
+}
+
 // DistributionBucket summarizes stock count within a pct_change bucket.
 type DistributionBucket struct {
 	Label string `json:"label"`
@@ -63,25 +74,33 @@ type DistributionBucket struct {
 
 // MarketOverview is the live or archived macro summary of the whole A-share market.
 type MarketOverview struct {
-	TradeDate      string                 `json:"trade_date"`
-	Phase          string                 `json:"phase"`
-	UpdatedAt      time.Time              `json:"updated_at"`
-	Indices        []IndexQuote           `json:"indices"`
-	TotalStocks    int                    `json:"total_stocks"`
-	UpCount        int                    `json:"up_count"`
-	DownCount      int                    `json:"down_count"`
-	FlatCount      int                    `json:"flat_count"`
-	LimitUpCount   int                    `json:"limit_up_count"`
-	LimitDownCount int                    `json:"limit_down_count"`
-	BrokenCount    int                    `json:"broken_count"`
-	BlinkRate      float64                `json:"blink_rate"`
-	MaxBoardHeight int                    `json:"max_board_height"`
-	PrevZTAvgPct   float64                `json:"prev_zt_avg_pct"`
-	TotalAmountYi  float64                `json:"total_amount_yi"` // 亿元
-	SentimentScore float64                `json:"sentiment_score"` // 0-100 composite score
-	Distribution   []DistributionBucket   `json:"distribution"`
-	QuoteQuality   *QuoteQuality          `json:"quote_quality,omitempty"`
-	PoolQuality    map[string]PoolQuality `json:"pool_quality,omitempty"`
+	TradeDate               string                 `json:"trade_date"`
+	Phase                   string                 `json:"phase"`
+	UpdatedAt               time.Time              `json:"updated_at"`
+	Indices                 []IndexQuote           `json:"indices"`
+	TotalStocks             int                    `json:"total_stocks"`
+	UpCount                 int                    `json:"up_count"`
+	DownCount               int                    `json:"down_count"`
+	FlatCount               int                    `json:"flat_count"`
+	LimitUpCount            int                    `json:"limit_up_count"`
+	LimitDownCount          int                    `json:"limit_down_count"`
+	BrokenCount             int                    `json:"broken_count"`
+	BlinkRate               float64                `json:"blink_rate"`
+	MaxBoardHeight          int                    `json:"max_board_height"`
+	PrevZTAvgPct            float64                `json:"prev_zt_avg_pct"`
+	TotalAmountYi           float64                `json:"total_amount_yi"` // 亿元
+	SentimentScore          *float64               `json:"sentiment_score"` // 0-100 composite score, null when unavailable
+	FormulaVersion          string                 `json:"formula_version,omitempty"`
+	SentimentStage          string                 `json:"sentiment_stage,omitempty"`
+	SentimentStageLabel     string                 `json:"sentiment_stage_label,omitempty"`
+	SentimentQuality        string                 `json:"sentiment_quality,omitempty"`
+	SentimentSTScope        string                 `json:"sentiment_st_scope,omitempty"`
+	SentimentComponents     *SentimentComponents   `json:"sentiment_components,omitempty"`
+	SentimentMissingReasons []string               `json:"sentiment_missing_reasons,omitempty"`
+	SnapshotID              string                 `json:"snapshot_id,omitempty"`
+	Distribution            []DistributionBucket   `json:"distribution"`
+	QuoteQuality            *QuoteQuality          `json:"quote_quality,omitempty"`
+	PoolQuality             map[string]PoolQuality `json:"pool_quality,omitempty"`
 }
 
 // QuoteQuality records one quote request's coverage and freshness.
@@ -106,18 +125,26 @@ type PoolQuality struct {
 
 // SentimentPoint represents one minute-level or daily sentiment observation.
 type SentimentPoint struct {
-	TradeDate      string  `json:"trade_date"`
-	TimeLabel      string  `json:"time_label"` // "HH:MM" for intraday, "YYYY-MM-DD" for daily
-	UpCount        int     `json:"up_count"`
-	DownCount      int     `json:"down_count"`
-	LimitUpCount   int     `json:"limit_up_count"`
-	LimitDownCount int     `json:"limit_down_count"`
-	BrokenCount    int     `json:"broken_count"`
-	BlinkRate      float64 `json:"blink_rate"`
-	MaxBoardHeight int     `json:"max_board_height"`
-	PrevZTAvgPct   float64 `json:"prev_zt_avg_pct"`
-	TotalAmountYi  float64 `json:"total_amount_yi"`
-	SentimentScore float64 `json:"sentiment_score"`
+	TradeDate               string               `json:"trade_date"`
+	TimeLabel               string               `json:"time_label"` // "HH:MM" for intraday, "YYYY-MM-DD" for daily
+	UpCount                 int                  `json:"up_count"`
+	DownCount               int                  `json:"down_count"`
+	LimitUpCount            int                  `json:"limit_up_count"`
+	LimitDownCount          int                  `json:"limit_down_count"`
+	BrokenCount             int                  `json:"broken_count"`
+	BlinkRate               float64              `json:"blink_rate"`
+	MaxBoardHeight          int                  `json:"max_board_height"`
+	PrevZTAvgPct            float64              `json:"prev_zt_avg_pct"`
+	TotalAmountYi           float64              `json:"total_amount_yi"`
+	SentimentScore          *float64             `json:"sentiment_score"`
+	FormulaVersion          string               `json:"formula_version,omitempty"`
+	SentimentStage          string               `json:"sentiment_stage,omitempty"`
+	SentimentStageLabel     string               `json:"sentiment_stage_label,omitempty"`
+	SentimentQuality        string               `json:"sentiment_quality,omitempty"`
+	SentimentSTScope        string               `json:"sentiment_st_scope,omitempty"`
+	SentimentComponents     *SentimentComponents `json:"sentiment_components,omitempty"`
+	SentimentMissingReasons []string             `json:"sentiment_missing_reasons,omitempty"`
+	SnapshotID              string               `json:"snapshot_id,omitempty"`
 }
 
 // SectorKind distinguishes industry boards from concept/theme boards.

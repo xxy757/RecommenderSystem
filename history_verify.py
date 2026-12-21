@@ -12,8 +12,15 @@ from history_build import pool_rows
 from history_source import KINDS, ROOT, SH, dump_file, midnight
 
 
-def verify(root=ROOT):
+def verify(root=ROOT, rules=None):
     root = Path(root)
+    cfg = history_build.resolve_focus_rules(rules)
+    warmup = max(cfg.short_days, cfg.long_days, 1)
+    gain_rules = [
+        (cfg.short_days, 1 + cfg.short_gain / 100.0),
+        (cfg.long_days, 1 + cfg.long_gain / 100.0),
+    ]
+    compare_from = max(20, 2 * warmup)
     resolved = history_build.resolve_current(root)
     raw_root = Path(resolved["raw_root"])
     db = duckdb.connect(str(resolved["duckdb"]), read_only=True)
@@ -72,16 +79,16 @@ def verify(root=ROOT):
                 ratios[t].append(close * (1 + a + b) / (prev[t] - d + p))
             else:
                 ratios[t] = []
-            if n >= 10:
-                for k, m in ((5, 1.2), (10, 1.3)):
+            if n >= warmup:
+                for k, m in gain_rules:
                     if len(ratios[t]) >= k and prod(ratios[t][-k:]) >= m - 1e-11:
                         latest[t] = n
-        if n >= 10:
+        if n >= warmup:
             for tag in KINDS[:2]:
                 for r in pool_rows(raw_root, tag, day):
                     latest[r["ticker"]] = n
-        if n >= 20:
-            active = {t: days[s] for t, s in latest.items() if n - s <= 10}
+        if n >= compare_from:
+            active = {t: days[s] for t, s in latest.items() if n - s <= cfg.hold_days}
             if active != got[day]:
                 mismatches += 1
                 print(day, len(active), len(got[day]))

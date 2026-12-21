@@ -27,6 +27,8 @@ type Config struct {
 	HiThinkKey                     string
 	WorkerTimeoutMin               int
 	EastMoneyMinIntervalMs         int
+	SentimentVersion               string
+	SentimentSTScope               string
 }
 
 // Load reads optional .env files (project root or CWD) and environment variables.
@@ -73,6 +75,27 @@ func Load() Config {
 		HiThinkKey:             os.Getenv("HITHINK_API_KEY"),
 		WorkerTimeoutMin:       getEnvInt("HUB_WORKER_TIMEOUT_MIN", 20),
 		EastMoneyMinIntervalMs: getEnvInt("HUB_EM_MIN_INTERVAL_MS", 800),
+		SentimentVersion:       sentimentVersion(),
+		SentimentSTScope:       sentimentSTScope(),
+	}
+}
+
+func sentimentVersion() string {
+	v := getEnv("HUB_SENTIMENT_VERSION", "market.sentiment.v2")
+	switch v {
+	case "market.sentiment.v1", "market.sentiment.v2":
+		return v
+	default:
+		return "market.sentiment.v2"
+	}
+}
+
+func sentimentSTScope() string {
+	switch getEnv("HUB_SENTIMENT_ST_SCOPE", "include_st") {
+	case "exclude_st":
+		return "exclude_st"
+	default:
+		return "include_st"
 	}
 }
 

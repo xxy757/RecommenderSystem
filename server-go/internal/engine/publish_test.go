@@ -321,3 +321,78 @@ func TestUnknownMoneyFlowJSONIsNull(t *testing.T) {
 		t.Fatalf("known zero flow not numeric zero: %s", raw)
 	}
 }
+
+func TestCollectorPersistsDualVersionedIndicators(t *testing.T) {
+	day := "2026-12-08"
+	q := quoteFor("000001", day, 11)
+	q.PreClose = 10
+	q.High = 11
+	q.PctChange = 10
+	q.LimitUpPrice = 11
+	q.LimitDownPrice = 9
+	q.AmountYuan = 100_000_000
+	f := &fakeMarket{
+		day:      day,
+		universe: []provider.UniverseStock{{Code: "000001"}, {Code: "000002"}},
+		quotes: map[string]model.StockQuote{
+			"000001": q,
+			"000002": quoteFor("000002", day, 10),
+		},
+		pool: map[model.PoolType][]model.LimitPoolItem{
+			model.PoolLimitUp:     {{Code: "000001", TradeDate: day, PoolType: model.PoolLimitUp, PctChange: 10}},
+			model.PoolPrevLimitUp: {{Code: "000001", TradeDate: day, PoolType: model.PoolPrevLimitUp, PctChange: 3.0}},
+		},
+		poolErr: map[model.PoolType]error{},
+	}
+	c, hot, cold, _ := newPublishCollector(t, f)
+	c.SentimentVersion = "market.sentiment.v1"
+	c.SentimentSTScope = "include_st"
+	ctx := context.Background()
+
+	if err := c.RefreshL1(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.RefreshL2(ctx, day)
+	if got := hot.Overview(); got.FormulaVersion != "market.sentiment.v1" || got.SentimentScore == nil {
+		t.Fatalf("configured v1 overview wrong: %+v", got)
+	}
+	for _, version := range []string{"market.sentiment.v1", "market.sentiment.v2"} {
+		pts, err := cold.GetVersionedIntradaySentiment(ctx, day, version, "include_st")
+		if err != nil || len(pts) != 1 {
+			t.Fatalf("1m %s read failed: %+v err=%v", version, pts, err)
+		}
+		if pts[0].FormulaVersion != version || pts[0].SnapshotID == "" || pts[0].SentimentScore == nil {
+			t.Fatalf("1m %s metadata/score wrong: %+v", version, pts[0])
+		}
+		if len(pts[0].SentimentMissingReasons) != 0 {
+			t.Fatalf("1m %s unexpectedly missing components: %+v", version, pts[0])
+		}
+	}
+
+	c.persistVersionedDaily(ctx, c.overviewInputs())
+	for _, version := range []string{"market.sentiment.v1", "market.sentiment.v2"} {
+		daily, err := cold.GetVersionedSentimentDaily(ctx, day, version, "include_st")
+		if err != nil || daily == nil || daily.SnapshotID == "" || daily.SentimentScore == nil {
+			t.Fatalf("daily %s read failed: %+v err=%v", version, daily, err)
+		}
+		if daily.FormulaVersion != version || daily.SentimentSTScope != "include_st" {
+			t.Fatalf("daily %s metadata wrong: %+v", version, daily)
+		}
+	}
+	v1Before, _ := cold.GetVersionedSentimentDaily(ctx, day, "market.sentiment.v1", "include_st")
+	v2Before, _ := cold.GetVersionedSentimentDaily(ctx, day, "market.sentiment.v2", "include_st")
+	if v1Before.SentimentScore == nil || v2Before.SentimentScore == nil || *v1Before.SentimentScore != *v2Before.SentimentScore {
+		t.Fatalf("complete inputs should match v1/v2 score, got v1=%+v v2=%+v", v1Before.SentimentScore, v2Before.SentimentScore)
+	}
+
+	// Switching the configured default changes the hot projection, not the other stored version.
+	c.SentimentVersion = "market.sentiment.v2"
+	c.RefreshL2(ctx, day)
+	if got := hot.Overview(); got.FormulaVersion != "market.sentiment.v2" || got.SentimentScore == nil {
+		t.Fatalf("switched v2 overview wrong: %+v", got)
+	}
+	v1After, err := cold.GetVersionedSentimentDaily(ctx, day, "market.sentiment.v1", "include_st")
+	if err != nil || v1After == nil || v1After.FormulaVersion != "market.sentiment.v1" || v1After.SentimentScore == nil {
+		t.Fatalf("v1 row changed after default switch: %+v err=%v", v1After, err)
+	}
+}

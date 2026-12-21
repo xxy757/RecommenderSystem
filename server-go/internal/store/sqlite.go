@@ -17,7 +17,6 @@ import (
 
 	"github.com/stockadvisor/server-go/internal/calendar"
 	"github.com/stockadvisor/server-go/internal/model"
-	"github.com/stockadvisor/server-go/internal/provider"
 )
 
 // ColdStore wraps the shared SQLite WAL database (pure Go, zero CGO).
@@ -75,6 +74,9 @@ var historySchema string
 func (s *ColdStore) migrate() error {
 	stmts := []string{
 		historySchema,
+	}
+	stmts = append(stmts, indicatorSchema...)
+	stmts = append(stmts,
 		`CREATE TABLE IF NOT EXISTS hub_indices_daily (
 			trade_date TEXT NOT NULL,
 			symbol TEXT NOT NULL,
@@ -242,7 +244,7 @@ func (s *ColdStore) migrate() error {
 			updated_at TEXT NOT NULL,
 			PRIMARY KEY (dataset, trade_date)
 		)`,
-	}
+	)
 
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -307,7 +309,7 @@ func (s *ColdStore) UpsertSentimentDaily(ctx context.Context, ov model.MarketOve
 			total_amount_yi=excluded.total_amount_yi, sentiment_score=excluded.sentiment_score,
 			updated_at=excluded.updated_at
 	`, ov.TradeDate, ov.UpCount, ov.DownCount, ov.FlatCount, ov.LimitUpCount, ov.LimitDownCount,
-		ov.BrokenCount, ov.BlinkRate, ov.MaxBoardHeight, ov.PrevZTAvgPct, ov.TotalAmountYi, ov.SentimentScore, now)
+		ov.BrokenCount, ov.BlinkRate, ov.MaxBoardHeight, ov.PrevZTAvgPct, ov.TotalAmountYi, nullableFloat(ov.SentimentScore), now)
 	return err
 }
 
@@ -325,7 +327,7 @@ func (s *ColdStore) UpsertIntradaySentiment(ctx context.Context, pt model.Sentim
 			max_board_height=excluded.max_board_height, prev_zt_avg_pct=excluded.prev_zt_avg_pct,
 			total_amount_yi=excluded.total_amount_yi, sentiment_score=excluded.sentiment_score
 	`, pt.TradeDate, pt.TimeLabel, pt.UpCount, pt.DownCount, pt.LimitUpCount, pt.LimitDownCount,
-		pt.BrokenCount, pt.BlinkRate, pt.MaxBoardHeight, pt.PrevZTAvgPct, pt.TotalAmountYi, pt.SentimentScore)
+		pt.BrokenCount, pt.BlinkRate, pt.MaxBoardHeight, pt.PrevZTAvgPct, pt.TotalAmountYi, nullableFloat(pt.SentimentScore))
 	return err
 }
 
@@ -346,11 +348,13 @@ func (s *ColdStore) GetIntradaySentiment(ctx context.Context, tradeDate string) 
 	var out []model.SentimentPoint
 	for rows.Next() {
 		var pt model.SentimentPoint
+		var score sql.NullFloat64
 		if err := rows.Scan(&pt.TradeDate, &pt.TimeLabel, &pt.UpCount, &pt.DownCount,
 			&pt.LimitUpCount, &pt.LimitDownCount, &pt.BrokenCount, &pt.BlinkRate,
-			&pt.MaxBoardHeight, &pt.PrevZTAvgPct, &pt.TotalAmountYi, &pt.SentimentScore); err != nil {
+			&pt.MaxBoardHeight, &pt.PrevZTAvgPct, &pt.TotalAmountYi, &score); err != nil {
 			return nil, err
 		}
+		pt.SentimentScore = floatFromNull(score)
 		out = append(out, pt)
 	}
 	return out, rows.Err()
@@ -376,11 +380,13 @@ func (s *ColdStore) GetSentimentHistory(ctx context.Context, days int) ([]model.
 	var out []model.SentimentPoint
 	for rows.Next() {
 		var pt model.SentimentPoint
+		var score sql.NullFloat64
 		if err := rows.Scan(&pt.TradeDate, &pt.TimeLabel, &pt.UpCount, &pt.DownCount,
 			&pt.LimitUpCount, &pt.LimitDownCount, &pt.BrokenCount, &pt.BlinkRate,
-			&pt.MaxBoardHeight, &pt.PrevZTAvgPct, &pt.TotalAmountYi, &pt.SentimentScore); err != nil {
+			&pt.MaxBoardHeight, &pt.PrevZTAvgPct, &pt.TotalAmountYi, &score); err != nil {
 			return nil, err
 		}
+		pt.SentimentScore = floatFromNull(score)
 		out = append(out, pt)
 	}
 	// Reverse to chronological ascending order for charting.
@@ -611,7 +617,7 @@ func (s *ColdStore) GetLimitPool(ctx context.Context, tradeDate string, poolType
 		}
 		result = append(result, model.LimitPoolItem{
 			TradeDate: tradeDate, PoolType: poolType, Code: code,
-			Market: provider.MarketPrefix(code),
+			Market: model.MarketPrefix(code),
 		})
 	}
 	return result, nil
@@ -971,13 +977,13 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 	summary.Evaluated = evaluated
 	summary.Hits = hits
 	if evaluated > 0 {
-		summary.HitRate = provider.Round2(float64(hits) / float64(evaluated))
+		summary.HitRate = model.Round2(float64(hits) / float64(evaluated))
 	}
 	if maxCnt > 0 {
-		summary.AvgMaxReturn = provider.Round2(maxSum / float64(maxCnt))
+		summary.AvgMaxReturn = model.Round2(maxSum / float64(maxCnt))
 	}
 	if closeCnt > 0 {
-		summary.AvgCloseReturn = provider.Round2(closeSum / float64(closeCnt))
+		summary.AvgCloseReturn = model.Round2(closeSum / float64(closeCnt))
 	}
 	return summary, nil
 }

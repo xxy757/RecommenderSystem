@@ -56,7 +56,9 @@ func main() {
 	hot := store.NewHotStore(effDate, 0)
 	wsHub := api.NewWSHub(cfg.AllowedOrigins)
 	collector := engine.NewCollector(tencentProv, emProv, hot, cold, cal, wsHub, cfg.LargeOrderThreshold)
-	collector.Rules = store.FocusRules{Hold: cfg.FocusHold, Gains: []store.GainRule{{Days: cfg.ShortDays, Percent: cfg.ShortGain}, {Days: cfg.LongDays, Percent: cfg.LongGain}}}
+	collector.Rules = store.FocusRules{RuleVersion: "focus.rolling.v1", Hold: cfg.FocusHold, Gains: []store.GainRule{{Days: cfg.ShortDays, Percent: cfg.ShortGain}, {Days: cfg.LongDays, Percent: cfg.LongGain}}}
+	collector.SentimentVersion = cfg.SentimentVersion
+	collector.SentimentSTScope = cfg.SentimentSTScope
 	if cfg.HiThinkKey != "" {
 		collector.Universe = provider.HiThink{Key: cfg.HiThinkKey}.FetchUniverse
 	}

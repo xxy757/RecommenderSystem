@@ -1,0 +1,1200 @@
+{
+  "version": 1,
+  "sentiment_cases": [
+    {
+      "id": "all_missing",
+      "description": "All inputs missing: v1 legacy defaults to 60.0; v2 must be null/unavailable.",
+      "inputs": {
+        "up_count": 0,
+        "down_count": 0,
+        "flat_count": 0,
+        "breadth_known": false,
+        "limit_up_count": 0,
+        "limit_down_count": 0,
+        "broken_count": 0,
+        "limit_up_known": false,
+        "limit_down_known": false,
+        "broken_known": false,
+        "prev_zt_avg_pct": null,
+        "prev_zt_known": false,
+        "prev_zt_count": 0,
+        "st_scope": "include_st",
+        "snapshot_id": "snap-all-missing",
+        "trade_date": "2026-12-01",
+        "time_label": "15:00"
+      },
+      "expected_v1": {
+        "formula_version": "market.sentiment.v1",
+        "sentiment_score": 60.0,
+        "sentiment_stage": "ferment",
+        "sentiment_stage_label": "发酵",
+        "sentiment_quality": "complete",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-all-missing",
+        "blink_rate": 0.0,
+        "prev_zt_avg_pct": 0.0,
+        "sentiment_components": {
+          "breadth_score": 50.0,
+          "limit_strength_score": 50.0,
+          "seal_success_score": 100.0,
+          "prev_zt_premium_score": 50.0
+        },
+        "sentiment_missing_reasons": []
+      },
+      "expected_v2": {
+        "formula_version": "market.sentiment.v2",
+        "sentiment_score": null,
+        "sentiment_stage": "unavailable",
+        "sentiment_stage_label": "暂无数据",
+        "sentiment_quality": "missing",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-all-missing",
+        "blink_rate": null,
+        "prev_zt_avg_pct": null,
+        "sentiment_components": {
+          "breadth_score": null,
+          "limit_strength_score": null,
+          "seal_success_score": null,
+          "prev_zt_premium_score": null
+        },
+        "sentiment_missing_reasons": [
+          "breadth_missing",
+          "limit_pool_missing",
+          "seal_pool_missing",
+          "prev_zt_missing"
+        ]
+      }
+    },
+    {
+      "id": "true_zero",
+      "description": "Complete input whose true score is 0.0 must be freezing, not unavailable.",
+      "inputs": {
+        "up_count": 0,
+        "down_count": 100,
+        "flat_count": 0,
+        "breadth_known": true,
+        "limit_up_count": 0,
+        "limit_down_count": 50,
+        "broken_count": 10,
+        "limit_up_known": true,
+        "limit_down_known": true,
+        "broken_known": true,
+        "prev_zt_avg_pct": -10.0,
+        "prev_zt_known": true,
+        "prev_zt_count": 5,
+        "st_scope": "include_st",
+        "snapshot_id": "snap-true-zero",
+        "trade_date": "2026-12-02",
+        "time_label": "15:00"
+      },
+      "expected_v1": {
+        "formula_version": "market.sentiment.v1",
+        "sentiment_score": 0.0,
+        "sentiment_stage": "freezing",
+        "sentiment_stage_label": "冰点",
+        "sentiment_quality": "complete",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-true-zero",
+        "blink_rate": 1.0,
+        "prev_zt_avg_pct": -10.0,
+        "sentiment_components": {
+          "breadth_score": 0.0,
+          "limit_strength_score": 0.0,
+          "seal_success_score": 0.0,
+          "prev_zt_premium_score": 0.0
+        },
+        "sentiment_missing_reasons": []
+      },
+      "expected_v2": {
+        "formula_version": "market.sentiment.v2",
+        "sentiment_score": 0.0,
+        "sentiment_stage": "freezing",
+        "sentiment_stage_label": "冰点",
+        "sentiment_quality": "complete",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-true-zero",
+        "blink_rate": 1.0,
+        "prev_zt_avg_pct": -10.0,
+        "sentiment_components": {
+          "breadth_score": 0.0,
+          "limit_strength_score": 0.0,
+          "seal_success_score": 0.0,
+          "prev_zt_premium_score": 0.0
+        },
+        "sentiment_missing_reasons": []
+      }
+    },
+    {
+      "id": "partial_missing_prev_zt",
+      "description": "Only prev-ZT premium missing: score null, three components populated, quality partial.",
+      "inputs": {
+        "up_count": 60,
+        "down_count": 40,
+        "flat_count": 5,
+        "breadth_known": true,
+        "limit_up_count": 20,
+        "limit_down_count": 5,
+        "broken_count": 5,
+        "limit_up_known": true,
+        "limit_down_known": true,
+        "broken_known": true,
+        "prev_zt_avg_pct": null,
+        "prev_zt_known": false,
+        "prev_zt_count": 0,
+        "st_scope": "include_st",
+        "snapshot_id": "snap-partial",
+        "trade_date": "2026-12-03",
+        "time_label": "15:00"
+      },
+      "expected_v1": {
+        "formula_version": "market.sentiment.v1",
+        "sentiment_score": 67.0,
+        "sentiment_stage": "ferment",
+        "sentiment_stage_label": "发酵",
+        "sentiment_quality": "complete",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-partial",
+        "blink_rate": 0.2,
+        "prev_zt_avg_pct": 0.0,
+        "sentiment_components": {
+          "breadth_score": 60.0,
+          "limit_strength_score": 80.0,
+          "seal_success_score": 80.0,
+          "prev_zt_premium_score": 50.0
+        },
+        "sentiment_missing_reasons": []
+      },
+      "expected_v2": {
+        "formula_version": "market.sentiment.v2",
+        "sentiment_score": null,
+        "sentiment_stage": "unavailable",
+        "sentiment_stage_label": "暂无数据",
+        "sentiment_quality": "partial",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-partial",
+        "blink_rate": 0.2,
+        "prev_zt_avg_pct": null,
+        "sentiment_components": {
+          "breadth_score": 60.0,
+          "limit_strength_score": 80.0,
+          "seal_success_score": 80.0,
+          "prev_zt_premium_score": null
+        },
+        "sentiment_missing_reasons": [
+          "prev_zt_missing"
+        ]
+      }
+    },
+    {
+      "id": "zero_denominator_pools",
+      "description": "Zero-denominator limit/seal pools are null components, never fabricated 50/100.",
+      "inputs": {
+        "up_count": 80,
+        "down_count": 20,
+        "flat_count": 0,
+        "breadth_known": true,
+        "limit_up_count": 0,
+        "limit_down_count": 0,
+        "broken_count": 0,
+        "limit_up_known": true,
+        "limit_down_known": true,
+        "broken_known": true,
+        "prev_zt_avg_pct": 2.0,
+        "prev_zt_known": true,
+        "prev_zt_count": 3,
+        "st_scope": "include_st",
+        "snapshot_id": "snap-zero-denom",
+        "trade_date": "2026-12-04",
+        "time_label": "15:00"
+      },
+      "expected_v1": {
+        "formula_version": "market.sentiment.v1",
+        "sentiment_score": 73.7,
+        "sentiment_stage": "climax",
+        "sentiment_stage_label": "高潮",
+        "sentiment_quality": "complete",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-zero-denom",
+        "blink_rate": 0.0,
+        "prev_zt_avg_pct": 2.0,
+        "sentiment_components": {
+          "breadth_score": 80.0,
+          "limit_strength_score": 50.0,
+          "seal_success_score": 100.0,
+          "prev_zt_premium_score": 66.0
+        },
+        "sentiment_missing_reasons": []
+      },
+      "expected_v2": {
+        "formula_version": "market.sentiment.v2",
+        "sentiment_score": null,
+        "sentiment_stage": "unavailable",
+        "sentiment_stage_label": "暂无数据",
+        "sentiment_quality": "partial",
+        "sentiment_st_scope": "include_st",
+        "snapshot_id": "snap-zero-denom",
+        "blink_rate": null,
+        "prev_zt_avg_pct": 2.0,
+        "sentiment_components": {
+          "breadth_score": 80.0,
+          "limit_strength_score": null,
+          "seal_success_score": null,
+          "prev_zt_premium_score": 66.0
+        },
+        "sentiment_missing_reasons": [
+          "limit_pool_zero_denominator",
+          "seal_pool_zero_denominator"
+        ]
+      }
+    }
+  ],
+  "stage_boundaries": [
+    {
+      "score": 0.0,
+      "stage": "freezing",
+      "stage_label": "冰点"
+    },
+    {
+      "score": 29.99,
+      "stage": "freezing",
+      "stage_label": "冰点"
+    },
+    {
+      "score": 30.0,
+      "stage": "repair",
+      "stage_label": "修复"
+    },
+    {
+      "score": 49.99,
+      "stage": "repair",
+      "stage_label": "修复"
+    },
+    {
+      "score": 50.0,
+      "stage": "ferment",
+      "stage_label": "发酵"
+    },
+    {
+      "score": 69.99,
+      "stage": "ferment",
+      "stage_label": "发酵"
+    },
+    {
+      "score": 70.0,
+      "stage": "climax",
+      "stage_label": "高潮"
+    },
+    {
+      "score": 100.0,
+      "stage": "climax",
+      "stage_label": "高潮"
+    },
+    {
+      "score": null,
+      "stage": "unavailable",
+      "stage_label": "暂无数据"
+    }
+  ],
+  "st_name_cases": [
+    {
+      "name": "ST升",
+      "is_st": true
+    },
+    {
+      "name": "*ST退",
+      "is_st": true
+    },
+    {
+      "name": "SST某",
+      "is_st": true
+    },
+    {
+      "name": "S*ST某",
+      "is_st": true
+    },
+    {
+      "name": "st small",
+      "is_st": true
+    },
+    {
+      "name": "*st lower",
+      "is_st": true
+    },
+    {
+      "name": "普通甲",
+      "is_st": false
+    },
+    {
+      "name": "A*ST",
+      "is_st": false
+    }
+  ],
+  "st_scope_case": {
+    "overview_inputs": {
+      "trade_date": "2026-12-04",
+      "phase": "afternoon",
+      "updated_at": "2026-12-04T15:00:00+08:00",
+      "snapshot_id": "snap-st-scope",
+      "indices": [],
+      "quotes": [
+        {
+          "code": "000001",
+          "name": "普通甲",
+          "price": 11.0,
+          "pre_close": 10.0,
+          "high": 11.0,
+          "pct_change": 10.0,
+          "limit_up_price": 11.0,
+          "limit_down_price": 9.0,
+          "amount_yuan": 100000000.0
+        },
+        {
+          "code": "000002",
+          "name": "*ST退",
+          "price": 4.75,
+          "pre_close": 5.0,
+          "high": 5.0,
+          "pct_change": -5.0,
+          "limit_up_price": 5.25,
+          "limit_down_price": 4.75,
+          "amount_yuan": 20000000.0
+        },
+        {
+          "code": "000003",
+          "name": "ST升",
+          "price": 5.25,
+          "pre_close": 5.0,
+          "high": 5.25,
+          "pct_change": 5.0,
+          "limit_up_price": 5.25,
+          "limit_down_price": 4.75,
+          "amount_yuan": 30000000.0
+        },
+        {
+          "code": "000004",
+          "name": "普通乙",
+          "price": 9.8,
+          "pre_close": 10.0,
+          "high": 10.0,
+          "pct_change": -2.0,
+          "limit_up_price": 11.0,
+          "limit_down_price": 9.0,
+          "amount_yuan": 40000000.0
+        }
+      ],
+      "pools": {
+        "limit_up": [
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "limit_up",
+            "code": "000001",
+            "market": "sz",
+            "name": "普通甲",
+            "pct_change": 10.0,
+            "board_height": 2
+          },
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "limit_up",
+            "code": "000003",
+            "market": "sz",
+            "name": "ST升",
+            "pct_change": 5.0,
+            "board_height": 1
+          }
+        ],
+        "broken": [
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "broken",
+            "code": "000005",
+            "market": "sz",
+            "name": "ST炸",
+            "pct_change": 1.0
+          }
+        ],
+        "limit_down": [
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "limit_down",
+            "code": "000002",
+            "market": "sz",
+            "name": "*ST退",
+            "pct_change": -5.0
+          }
+        ],
+        "prev_limit_up": [
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "prev_limit_up",
+            "code": "000001",
+            "name": "普通甲",
+            "pct_change": 4.0
+          },
+          {
+            "trade_date": "2026-12-04",
+            "pool_type": "prev_limit_up",
+            "code": "000003",
+            "name": "ST升",
+            "pct_change": -2.0
+          }
+        ]
+      },
+      "pool_known": {
+        "limit_up": true,
+        "broken": true,
+        "limit_down": true,
+        "prev_limit_up": true
+      },
+      "quote_quality": null,
+      "pool_quality": {}
+    },
+    "expected_include_st": {
+      "up_count": 2,
+      "down_count": 2,
+      "flat_count": 0,
+      "total_stocks": 4,
+      "limit_up_count": 2,
+      "limit_down_count": 1,
+      "broken_count": 1,
+      "blink_rate": 0.3333,
+      "max_board_height": 2,
+      "prev_zt_avg_pct": 1.0,
+      "total_amount_yi": 1.9,
+      "sentiment_score": 59.1,
+      "sentiment_stage": "ferment",
+      "sentiment_stage_label": "发酵",
+      "sentiment_quality": "complete",
+      "sentiment_st_scope": "include_st",
+      "snapshot_id": "snap-st-scope",
+      "formula_version": "market.sentiment.v2",
+      "sentiment_components": {
+        "breadth_score": 50.0,
+        "limit_strength_score": 66.66666666666666,
+        "seal_success_score": 66.67,
+        "prev_zt_premium_score": 58.0
+      },
+      "sentiment_missing_reasons": [],
+      "distribution": [
+        {
+          "label": "跌停",
+          "count": 1
+        },
+        {
+          "label": "<-7%",
+          "count": 0
+        },
+        {
+          "label": "-7~-5%",
+          "count": 0
+        },
+        {
+          "label": "-5~-3%",
+          "count": 0
+        },
+        {
+          "label": "-3~0%",
+          "count": 1
+        },
+        {
+          "label": "平",
+          "count": 0
+        },
+        {
+          "label": "0~3%",
+          "count": 0
+        },
+        {
+          "label": "3~5%",
+          "count": 0
+        },
+        {
+          "label": "5~7%",
+          "count": 0
+        },
+        {
+          "label": ">7%",
+          "count": 0
+        },
+        {
+          "label": "涨停",
+          "count": 2
+        }
+      ]
+    },
+    "expected_exclude_st": {
+      "up_count": 1,
+      "down_count": 1,
+      "flat_count": 0,
+      "total_stocks": 2,
+      "limit_up_count": 1,
+      "limit_down_count": 0,
+      "broken_count": 0,
+      "blink_rate": 0.0,
+      "max_board_height": 2,
+      "prev_zt_avg_pct": 4.0,
+      "total_amount_yi": 1.4,
+      "sentiment_score": 78.9,
+      "sentiment_stage": "climax",
+      "sentiment_stage_label": "高潮",
+      "sentiment_quality": "complete",
+      "sentiment_st_scope": "exclude_st",
+      "snapshot_id": "snap-st-scope",
+      "formula_version": "market.sentiment.v2",
+      "sentiment_components": {
+        "breadth_score": 50.0,
+        "limit_strength_score": 100.0,
+        "seal_success_score": 100.0,
+        "prev_zt_premium_score": 82.0
+      },
+      "sentiment_missing_reasons": [],
+      "distribution": [
+        {
+          "label": "跌停",
+          "count": 0
+        },
+        {
+          "label": "<-7%",
+          "count": 0
+        },
+        {
+          "label": "-7~-5%",
+          "count": 0
+        },
+        {
+          "label": "-5~-3%",
+          "count": 0
+        },
+        {
+          "label": "-3~0%",
+          "count": 1
+        },
+        {
+          "label": "平",
+          "count": 0
+        },
+        {
+          "label": "0~3%",
+          "count": 0
+        },
+        {
+          "label": "3~5%",
+          "count": 0
+        },
+        {
+          "label": "5~7%",
+          "count": 0
+        },
+        {
+          "label": ">7%",
+          "count": 0
+        },
+        {
+          "label": "涨停",
+          "count": 1
+        }
+      ]
+    }
+  },
+  "rolling_case": {
+    "trade_date": "2026-06-25",
+    "trading_days": [
+      "2026-05-06",
+      "2026-05-07",
+      "2026-05-08",
+      "2026-05-11",
+      "2026-05-12",
+      "2026-05-13",
+      "2026-05-14",
+      "2026-05-15",
+      "2026-05-18",
+      "2026-05-19",
+      "2026-05-20",
+      "2026-05-21",
+      "2026-05-22",
+      "2026-05-25",
+      "2026-05-26",
+      "2026-05-27",
+      "2026-05-28",
+      "2026-05-29",
+      "2026-06-01",
+      "2026-06-02",
+      "2026-06-03",
+      "2026-06-04",
+      "2026-06-05",
+      "2026-06-08",
+      "2026-06-09",
+      "2026-06-10",
+      "2026-06-11",
+      "2026-06-12",
+      "2026-06-15",
+      "2026-06-16",
+      "2026-06-17",
+      "2026-06-18",
+      "2026-06-22",
+      "2026-06-23",
+      "2026-06-24",
+      "2026-06-25",
+      "2026-06-26",
+      "2026-06-29",
+      "2026-06-30",
+      "2026-07-01",
+      "2026-07-02",
+      "2026-07-03",
+      "2026-07-06",
+      "2026-07-07",
+      "2026-07-08",
+      "2026-07-09",
+      "2026-07-10"
+    ],
+    "signals": [
+      {
+        "trade_date": "2026-06-18",
+        "code": "000003",
+        "reason": "limit_up"
+      }
+    ],
+    "bars": [
+      {
+        "trade_date": "2026-05-06",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-06",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-07",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-07",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-08",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-08",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-11",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-11",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-12",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-12",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-13",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-13",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-14",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-14",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-15",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-15",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-18",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-18",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-19",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-19",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-20",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-20",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-21",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-21",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-22",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-22",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-25",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-25",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-26",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-26",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-27",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-27",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-28",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-28",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-29",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-05-29",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-01",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-01",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-02",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-02",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-03",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-03",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-04",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-04",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-05",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-05",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-08",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-08",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-09",
+        "code": "000001",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-09",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-10",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-10",
+        "code": "000002",
+        "close_price": 10.0
+      },
+      {
+        "trade_date": "2026-06-11",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-11",
+        "code": "000002",
+        "close_price": 9.0
+      },
+      {
+        "trade_date": "2026-06-12",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-12",
+        "code": "000002",
+        "close_price": 9.0
+      },
+      {
+        "trade_date": "2026-06-15",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-15",
+        "code": "000002",
+        "close_price": 9.0
+      },
+      {
+        "trade_date": "2026-06-16",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-16",
+        "code": "000002",
+        "close_price": 9.0
+      },
+      {
+        "trade_date": "2026-06-17",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-17",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-18",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-18",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-22",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-22",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-23",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-23",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-24",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-24",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-25",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-25",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-26",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-26",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-29",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-29",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-06-30",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-06-30",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-01",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-01",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-02",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-02",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-03",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-03",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-06",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-06",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-07",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-07",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-08",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-08",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-09",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-09",
+        "code": "000002",
+        "close_price": 11.7
+      },
+      {
+        "trade_date": "2026-07-10",
+        "code": "000001",
+        "close_price": 12.2
+      },
+      {
+        "trade_date": "2026-07-10",
+        "code": "000002",
+        "close_price": 11.7
+      }
+    ],
+    "adjustments": [
+      {
+        "trade_date": "2026-06-11",
+        "code": "000002",
+        "dividend": 1.0,
+        "new_shares": 0.0,
+        "payment": 0.0
+      }
+    ],
+    "rules": [
+      {
+        "id": "default",
+        "hold_days": 10,
+        "gains": [
+          [
+            5,
+            20.0
+          ],
+          [
+            10,
+            30.0
+          ]
+        ],
+        "rule_version": "focus.rolling.v1",
+        "expected": {
+          "000001": {
+            "last_trigger_date": "2026-06-16",
+            "expires_on": "2026-07-01",
+            "trigger_reason": "gain_5d"
+          },
+          "000002": {
+            "last_trigger_date": "2026-06-25",
+            "expires_on": "2026-07-09",
+            "trigger_reason": "gain_10d"
+          },
+          "000003": {
+            "last_trigger_date": "2026-06-18",
+            "expires_on": "2026-07-03",
+            "trigger_reason": "limit_up"
+          }
+        }
+      },
+      {
+        "id": "nondefault",
+        "hold_days": 7,
+        "gains": [
+          [
+            5,
+            25.0
+          ],
+          [
+            10,
+            35.0
+          ]
+        ],
+        "rule_version": "focus.rolling.v1",
+        "expected": {
+          "000002": {
+            "last_trigger_date": "2026-06-24",
+            "expires_on": "2026-07-03",
+            "trigger_reason": "gain_5d"
+          },
+          "000003": {
+            "last_trigger_date": "2026-06-18",
+            "expires_on": "2026-06-30",
+            "trigger_reason": "limit_up"
+          }
+        }
+      }
+    ]
+  }
+}

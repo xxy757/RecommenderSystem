@@ -8,20 +8,19 @@ import (
 
 	"github.com/stockadvisor/server-go/internal/calendar"
 	"github.com/stockadvisor/server-go/internal/model"
-	"github.com/stockadvisor/server-go/internal/provider"
 )
 
-type GainRule struct {
-	Days    int
-	Percent float64
-}
-type FocusRules struct {
-	Hold  int
-	Gains []GainRule
-}
+// GainRule and FocusRules are retained as store aliases for backward-compatible callers.
+type GainRule = model.GainRule
+type FocusRules = model.FocusRules
 
+// DefaultRules returns the default rolling focus rules without duplicating decision logic.
 func DefaultRules() FocusRules {
-	return FocusRules{10, []GainRule{{5, 20}, {10, 30}}}
+	return FocusRules{
+		RuleVersion: "focus.rolling.v1",
+		Hold:        10,
+		Gains:       []GainRule{{Days: 5, Percent: 20}, {Days: 10, Percent: 30}},
+	}
 }
 
 func window(cal *calendar.Calendar, date, reason string, hold int) model.FocusWindow {
@@ -35,95 +34,105 @@ func window(cal *calendar.Calendar, date, reason string, hold int) model.FocusWi
 	return model.FocusWindow{LastTriggerDate: date, ExpiresOn: t.Format(time.DateOnly), TriggerReason: reason}
 }
 
-// Evaluate only complete exchange sessions, including the close before the first return.
-func (s *ColdStore) Rolling(ctx context.Context, cal *calendar.Calendar, date string, rules FocusRules) (map[string]model.FocusWindow, error) {
+func rollingWindowDays(cal *calendar.Calendar, date string, rules model.FocusRules) ([]string, int, error) {
 	t, err := time.ParseInLocation(time.DateOnly, date, calendar.ShanghaiLoc)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	n := 0
 	for _, r := range rules.Gains {
-		n = max(n, r.Days)
+		if r.Days > n {
+			n = r.Days
+		}
 	}
-	days := make([]string, rules.Hold+n+1)
-	idx := map[string]int{}
+	length := rules.Hold + n + 1
+	if length <= 0 {
+		length = 1
+	}
+	days := make([]string, length)
 	for i := len(days) - 1; i >= 0; i-- {
 		days[i] = t.Format(time.DateOnly)
-		idx[days[i]] = i
 		t = cal.PrevTradingDay(t)
 	}
-	result := map[string]model.FocusWindow{}
-	put := func(code, day, reason string) {
-		if _, ok := idx[day]; ok && day > result[code].LastTriggerDate {
-			result[code] = window(cal, day, reason, rules.Hold)
-		}
+	return days, n, nil
+}
+
+// LoadRollingInputs performs only SQL reads for the pure indicators.EvaluateRolling evaluator.
+func (s *ColdStore) LoadRollingInputs(ctx context.Context, cal *calendar.Calendar, date string, rules model.FocusRules) ([]model.RollingSignal, []model.RollingBar, []model.RollingAdjustment, error) {
+	days, n, err := rollingWindowDays(cal, date, rules)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	query := `SELECT stock_code,trade_date,reason FROM hub_focus_signals WHERE trade_date BETWEEN ?1 AND ?2
+	signalQuery := `SELECT stock_code,trade_date,reason FROM hub_focus_signals WHERE trade_date BETWEEN ?1 AND ?2
  UNION ALL SELECT stock_code,trade_date,pool_type FROM hub_limit_pools WHERE trade_date BETWEEN ?1 AND ?2 AND pool_type IN ('limit_up','broken')`
 	if s.tableExists(ctx, "daily_limit_up") {
-		query += ` UNION ALL SELECT stock_code,trade_date,'limit_up' FROM daily_limit_up WHERE trade_date BETWEEN ?1 AND ?2`
+		signalQuery += ` UNION ALL SELECT stock_code,trade_date,'limit_up' FROM daily_limit_up WHERE trade_date BETWEEN ?1 AND ?2`
 	}
-	rows, err := s.db.QueryContext(ctx, query, days[n], date)
+	rows, err := s.db.QueryContext(ctx, signalQuery, days[n], date)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	defer rows.Close()
+	var signals []model.RollingSignal
 	for rows.Next() {
-		var code, day, reason string
-		if err := rows.Scan(&code, &day, &reason); err != nil {
-			return nil, err
+		var sig model.RollingSignal
+		if err := rows.Scan(&sig.Code, &sig.TradeDate, &sig.Reason); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
 		}
-		put(code, day, reason)
+		signals = append(signals, sig)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		rows.Close()
+		return nil, nil, nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT stock_code,trade_date,close_price,
- coalesce(dividend,0),coalesce(new_shares,0),coalesce(payment,0)
- FROM hub_daily_bars LEFT JOIN hub_adjustments USING(trade_date,stock_code)
- WHERE trade_date BETWEEN ? AND ? AND close_price>0 ORDER BY trade_date`, days[0], date)
+	rows.Close()
+
+	barRows, err := s.db.QueryContext(ctx, `
+		SELECT stock_code, trade_date, close_price
+		FROM hub_daily_bars
+		WHERE trade_date BETWEEN ? AND ? AND close_price > 0
+		ORDER BY trade_date`, days[0], date)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	defer rows.Close()
-	type price struct{ close, factor float64 }
-	prices := map[string][]price{}
-	for rows.Next() {
-		var code, day string
-		var closePrice, dividend, shares, payment float64
-		if err := rows.Scan(&code, &day, &closePrice, &dividend, &shares, &payment); err != nil {
-			return nil, err
+	var bars []model.RollingBar
+	for barRows.Next() {
+		var bar model.RollingBar
+		if err := barRows.Scan(&bar.Code, &bar.TradeDate, &bar.ClosePrice); err != nil {
+			barRows.Close()
+			return nil, nil, nil, err
 		}
-		i, ok := idx[day]
-		if !ok {
-			continue
-		}
-		if prices[code] == nil {
-			prices[code] = make([]price, len(days))
-		}
-		p := prices[code]
-		p[i].close = closePrice
-		if i > 0 && p[i-1].close > 0 {
-			base := (p[i-1].close - dividend + payment) / (1 + shares)
-			if base > 0 {
-				p[i].factor = closePrice / base
-			}
-		}
-		if i < n {
-			continue
-		}
-		for _, r := range rules.Gains {
-			gain := 1.0
-			for _, v := range p[i-r.Days+1 : i+1] {
-				gain *= v.factor
-			}
-			if (gain-1)*100 >= r.Percent-1e-9 {
-				put(code, day, fmt.Sprintf("gain_%dd", r.Days))
-				break
-			}
-		}
+		bars = append(bars, bar)
 	}
-	return result, rows.Err()
+	if err := barRows.Err(); err != nil {
+		barRows.Close()
+		return nil, nil, nil, err
+	}
+	barRows.Close()
+
+	adjRows, err := s.db.QueryContext(ctx, `
+		SELECT stock_code, trade_date, COALESCE(dividend,0), COALESCE(new_shares,0), COALESCE(payment,0)
+		FROM hub_adjustments
+		WHERE trade_date BETWEEN ? AND ?
+		ORDER BY trade_date`, days[0], date)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var adjustments []model.RollingAdjustment
+	for adjRows.Next() {
+		var adj model.RollingAdjustment
+		if err := adjRows.Scan(&adj.Code, &adj.TradeDate, &adj.Dividend, &adj.NewShares, &adj.Payment); err != nil {
+			adjRows.Close()
+			return nil, nil, nil, err
+		}
+		adjustments = append(adjustments, adj)
+	}
+	if err := adjRows.Err(); err != nil {
+		adjRows.Close()
+		return nil, nil, nil, err
+	}
+	adjRows.Close()
+	return signals, bars, adjustments, nil
 }
 
 func (h *HotStore) RestoreRolling(day string, active map[string]model.FocusWindow) {
@@ -157,11 +166,11 @@ func (s *ColdStore) RecordTouches(ctx context.Context, h *HotStore, cal *calenda
 			continue
 		}
 		if q := fs.Quote; q != nil && QuoteOn(*q, day) {
-			if provider.IsAtLimitUp(*q) {
+			if model.IsAtLimitUp(*q) {
 				pending[code] = window(cal, day, "limit_up", hold)
 				continue
 			}
-			if provider.TouchedLimitUpButBroken(*q) {
+			if model.TouchedLimitUpButBroken(*q) {
 				pending[code] = window(cal, day, "broken", hold)
 				continue
 			}

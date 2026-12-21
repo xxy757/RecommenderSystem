@@ -3,12 +3,16 @@
 import argparse
 import hashlib
 import json
+import math
+import os
 import shutil
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import duckdb
 
@@ -253,26 +257,173 @@ def snapshots(db, root):
             )
 
 
-def replay(db):
-    db.execute("""
+DEFAULT_HOLD_DAYS = 10
+DEFAULT_SHORT_DAYS = 5
+DEFAULT_SHORT_GAIN = 20.0
+DEFAULT_LONG_DAYS = 10
+DEFAULT_LONG_GAIN = 30.0
+VERSION_ROLLING_V1 = "focus.rolling.v1"
+
+
+class FocusRuleConfig(NamedTuple):
+    hold_days: int = DEFAULT_HOLD_DAYS
+    short_days: int = DEFAULT_SHORT_DAYS
+    short_gain: float = DEFAULT_SHORT_GAIN
+    long_days: int = DEFAULT_LONG_DAYS
+    long_gain: float = DEFAULT_LONG_GAIN
+
+
+def _env_positive_int(environ, key, default):
+    raw = str((environ or os.environ).get(key, "")).strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _env_positive_float(environ, key, default):
+    raw = str((environ or os.environ).get(key, "")).strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def resolve_focus_rules(
+    rules=None,
+    *,
+    hold_days=None,
+    short_days=None,
+    short_gain=None,
+    long_days=None,
+    long_gain=None,
+    environ=None,
+):
+    """Resolve configurable rolling rules from defaults, env, rules object, and overrides."""
+    env = os.environ if environ is None else environ
+    base = FocusRuleConfig(
+        hold_days=_env_positive_int(env, "HUB_FOCUS_DAYS", DEFAULT_HOLD_DAYS),
+        short_days=_env_positive_int(env, "HUB_SHORT_DAYS", DEFAULT_SHORT_DAYS),
+        short_gain=_env_positive_float(env, "HUB_SHORT_GAIN_PCT", DEFAULT_SHORT_GAIN),
+        long_days=_env_positive_int(env, "HUB_LONG_DAYS", DEFAULT_LONG_DAYS),
+        long_gain=_env_positive_float(env, "HUB_LONG_GAIN_PCT", DEFAULT_LONG_GAIN),
+    )
+    if rules is not None:
+        if isinstance(rules, FocusRuleConfig):
+            base = rules
+        elif isinstance(rules, Mapping):
+            hold = rules.get("hold_days", rules.get("hold", rules.get("focus_days")))
+            gains = rules.get("gains")
+            sd = rules.get("short_days")
+            sg = rules.get("short_gain", rules.get("short_gain_pct"))
+            ld = rules.get("long_days")
+            lg = rules.get("long_gain", rules.get("long_gain_pct"))
+            if gains is not None:
+                gains = list(gains)
+                if len(gains) >= 1:
+                    sd = gains[0][0] if sd is None else sd
+                    sg = gains[0][1] if sg is None else sg
+                if len(gains) >= 2:
+                    ld = gains[1][0] if ld is None else ld
+                    lg = gains[1][1] if lg is None else lg
+            base = FocusRuleConfig(
+                hold_days=int(hold) if hold is not None else base.hold_days,
+                short_days=int(sd) if sd is not None else base.short_days,
+                short_gain=float(sg) if sg is not None else base.short_gain,
+                long_days=int(ld) if ld is not None else base.long_days,
+                long_gain=float(lg) if lg is not None else base.long_gain,
+            )
+        elif isinstance(rules, (tuple, list)) and len(rules) == 5:
+            base = FocusRuleConfig(
+                hold_days=int(rules[0]),
+                short_days=int(rules[1]),
+                short_gain=float(rules[2]),
+                long_days=int(rules[3]),
+                long_gain=float(rules[4]),
+            )
+        else:
+            # Attribute-based rules (e.g. app.indicators.FocusRules) without importing it.
+            hold = getattr(rules, "hold_days", None)
+            gains = getattr(rules, "gains", None)
+            if hold is not None and gains:
+                gains = list(gains)
+                base = FocusRuleConfig(
+                    hold_days=int(hold),
+                    short_days=int(gains[0][0]),
+                    short_gain=float(gains[0][1]),
+                    long_days=int(gains[1][0]) if len(gains) > 1 else base.long_days,
+                    long_gain=float(gains[1][1]) if len(gains) > 1 else base.long_gain,
+                )
+    return FocusRuleConfig(
+        hold_days=int(hold_days) if hold_days is not None else base.hold_days,
+        short_days=int(short_days) if short_days is not None else base.short_days,
+        short_gain=float(short_gain) if short_gain is not None else base.short_gain,
+        long_days=int(long_days) if long_days is not None else base.long_days,
+        long_gain=float(long_gain) if long_gain is not None else base.long_gain,
+    )
+
+
+def replay(db, rules=None, *, hold_days=None, short_days=None, short_gain=None, long_days=None, long_gain=None):
+    cfg = resolve_focus_rules(
+        rules,
+        hold_days=hold_days,
+        short_days=short_days,
+        short_gain=short_gain,
+        long_days=long_days,
+        long_gain=long_gain,
+    )
+    hold = int(cfg.hold_days)
+    short_d = int(cfg.short_days)
+    long_d = int(cfg.long_days)
+    sql = f"""
         CREATE OR REPLACE TABLE signals AS
-        WITH hits AS (
-          SELECT trade_date,n,detail->>'ticker' AS ticker,kind AS reason FROM pools JOIN sessions USING(trade_date)
+        WITH prices AS (
+            SELECT trade_date,n,thscode,close_price,lag(close_price) OVER w AS prev,
+                   lag(n) OVER w AS prev_n
+            FROM bars JOIN sessions USING (trade_date)
+            WINDOW w AS (PARTITION BY thscode ORDER BY n)
+        ), daily AS (
+            SELECT p.*, (prev-coalesce(dividend,0)+coalesce(payment,0))/
+                         (1+coalesce(new_shares,0)) AS base
+            FROM prices p LEFT JOIN actions USING (trade_date,thscode)
+        ), valid AS (
+            SELECT *, CASE WHEN n=prev_n+1 AND base>0 THEN close_price/base END AS factor
+            FROM daily
+        ), gains AS (
+            SELECT trade_date,n,split_part(thscode,'.',1) AS ticker,
+                   CASE WHEN short_ok THEN 'gain_{short_d}d' ELSE 'gain_{long_d}d' END AS reason
+            FROM (
+                SELECT *,
+                    (count(factor) OVER w_s = {short_d} AND (product(factor) OVER w_s - 1)*100 >= {repr(float(cfg.short_gain))} - 1e-9) AS short_ok,
+                    (count(factor) OVER w_l = {long_d} AND (product(factor) OVER w_l - 1)*100 >= {repr(float(cfg.long_gain))} - 1e-9) AS long_ok
+                FROM valid
+                WINDOW w_s AS (PARTITION BY thscode ORDER BY n ROWS BETWEEN {short_d - 1} PRECEDING AND CURRENT ROW),
+                       w_l AS (PARTITION BY thscode ORDER BY n ROWS BETWEEN {long_d - 1} PRECEDING AND CURRENT ROW)
+            ) WHERE short_ok OR long_ok
+        ), hits AS (
+          SELECT trade_date,n,detail->>'ticker' AS ticker,
+                 CASE kind WHEN 'limit-up' THEN 'limit_up' WHEN 'limit-break' THEN 'broken' ELSE kind END AS reason
+          FROM pools JOIN sessions USING(trade_date)
           WHERE kind IN ('limit-up','limit-break')
           UNION ALL
-          SELECT trade_date,n,split_part(thscode,'.',1),CASE WHEN pct5>=20-1e-9 THEN 'gain_5d' ELSE 'gain_10d' END
-          FROM returns WHERE pct5>=20-1e-9 OR pct10>=30-1e-9
+          SELECT trade_date,n,ticker,reason FROM gains
         )
         SELECT trade_date,n,ticker,first(reason ORDER BY starts_with(reason,'gain'),reason) reason
         FROM hits GROUP BY ALL;
 
         CREATE OR REPLACE TABLE members AS
         WITH spans AS (
-           SELECT *, lead(n,1,n+11) OVER (PARTITION BY ticker ORDER BY n) next_n FROM signals
+           SELECT *, lead(n,1,n+{hold + 1}) OVER (PARTITION BY ticker ORDER BY n) next_n FROM signals
         )
         SELECT s.n,s.trade_date,t.ticker,t.trade_date AS last_trigger_date,t.reason,
-               t.n+10-s.n AS remaining
-        FROM spans t, LATERAL range(t.n,least(t.n+11,t.next_n)) i(k)
+               t.n+{hold}-s.n AS remaining
+        FROM spans t, LATERAL range(t.n,least(t.n+{hold + 1},t.next_n)) i(k)
         JOIN sessions s ON s.n=i.k;
 
         CREATE OR REPLACE TABLE replay AS
@@ -283,7 +434,7 @@ def replay(db):
             GROUP BY ALL
         ), days AS (
             SELECT s.n,s.trade_date,
-                   count(*) FILTER (WHERE f.covered) OVER (ORDER BY s.n ROWS BETWEEN 10 PRECEDING AND CURRENT ROW)=11 AS pool_window
+                   count(*) FILTER (WHERE f.covered) OVER (ORDER BY s.n ROWS BETWEEN {hold} PRECEDING AND CURRENT ROW)={hold + 1} AS pool_window
             FROM sessions s LEFT JOIN flags f USING(n)
         ), counts AS (
             SELECT n,count(*) AS active,count(*) FILTER (WHERE last_trigger_date=trade_date) AS hits,
@@ -296,7 +447,447 @@ def replay(db):
         )
         SELECT *,lag(active,1,0) OVER (ORDER BY n)+added-active AS exited
         FROM stats ORDER BY n
-    """)
+    """
+    db.execute(sql)
+
+
+VERSION_SENTIMENT_V1 = "market.sentiment.v1"
+VERSION_SENTIMENT_V2 = "market.sentiment.v2"
+DEFAULT_SENTIMENT_VERSION = VERSION_SENTIMENT_V2
+ST_SCOPE_INCLUDE = "include_st"
+ST_SCOPE_EXCLUDE = "exclude_st"
+
+
+def _hist_get(obj, *names, default=None):
+    if obj is None:
+        return default
+    if isinstance(obj, Mapping):
+        for name in names:
+            if name in obj:
+                return obj[name]
+        return default
+    for name in names:
+        if hasattr(obj, name):
+            return getattr(obj, name)
+    return default
+
+
+def _hist_round(value, digits):
+    factor = 10 ** digits
+    scaled = value * factor
+    if scaled >= 0:
+        return math.floor(scaled + 0.5) / factor
+    return math.ceil(scaled - 0.5) / factor
+
+
+def _hist_round2(value):
+    return _hist_round(value, 2)
+
+
+def _hist_round4(value):
+    return _hist_round(value, 4)
+
+
+def _hist_clamp(value):
+    return max(0.0, min(100.0, value))
+
+
+def _hist_normalize_scope(scope):
+    return ST_SCOPE_EXCLUDE if str(scope or "").strip() == ST_SCOPE_EXCLUDE else ST_SCOPE_INCLUDE
+
+
+def _hist_is_st(name):
+    return str(name or "").strip().upper().startswith(("ST", "*ST", "SST", "S*ST"))
+
+
+def _hist_classify_stage(score):
+    if score is None:
+        return "unavailable", "暂无数据"
+    if score < 30:
+        return "freezing", "冰点"
+    if score < 50:
+        return "repair", "修复"
+    if score < 70:
+        return "ferment", "发酵"
+    return "climax", "高潮"
+
+
+def _hist_compute_sentiment(data, version):
+    if not version:
+        version = DEFAULT_SENTIMENT_VERSION
+    scope = _hist_normalize_scope(data.get("st_scope"))
+    up = int(data.get("up_count", 0) or 0)
+    down = int(data.get("down_count", 0) or 0)
+    lu = int(data.get("limit_up_count", 0) or 0)
+    ld = int(data.get("limit_down_count", 0) or 0)
+    br = int(data.get("broken_count", 0) or 0)
+    breadth_known = bool(data.get("breadth_known"))
+    lu_known = bool(data.get("limit_up_known"))
+    ld_known = bool(data.get("limit_down_known"))
+    br_known = bool(data.get("broken_known"))
+    prev_raw = data.get("prev_zt_avg_pct")
+    prev_known = bool(data.get("prev_zt_known")) and prev_raw is not None
+    snapshot_id = str(data.get("snapshot_id", "") or "")
+    if version == VERSION_SENTIMENT_V1:
+        breadth = up / (up + down) * 100.0 if breadth_known and up + down > 0 else 50.0
+        limit = lu / (lu + ld) * 100.0 if lu_known and ld_known and lu + ld > 0 else 50.0
+        blink = _hist_round4(br / (lu + br)) if lu_known and br_known and lu + br > 0 else 0.0
+        seal = (1.0 - blink) * 100.0
+        prev_avg = float(prev_raw) if prev_known else 0.0
+        prev = _hist_clamp(50.0 + prev_avg * 8.0)
+        score = _hist_round2(_hist_clamp(0.35 * breadth + 0.25 * limit + 0.20 * seal + 0.20 * prev))
+        stage, label = _hist_classify_stage(score)
+        return {
+            "formula_version": VERSION_SENTIMENT_V1,
+            "sentiment_score": score,
+            "sentiment_stage": stage,
+            "sentiment_stage_label": label,
+            "sentiment_quality": "complete",
+            "sentiment_st_scope": scope,
+            "snapshot_id": snapshot_id,
+            "blink_rate": blink,
+            "prev_zt_avg_pct": prev_avg,
+            "sentiment_components": {
+                "breadth_score": breadth,
+                "limit_strength_score": limit,
+                "seal_success_score": seal,
+                "prev_zt_premium_score": prev,
+            },
+            "sentiment_missing_reasons": [],
+        }
+    reasons = []
+    breadth = limit = seal = prev = blink = prev_avg = None
+    if not breadth_known:
+        reasons.append("breadth_missing")
+    elif up + down <= 0:
+        reasons.append("breadth_zero_denominator")
+    else:
+        breadth = up / (up + down) * 100.0
+    if not lu_known or not ld_known:
+        reasons.append("limit_pool_missing")
+    elif lu + ld <= 0:
+        reasons.append("limit_pool_zero_denominator")
+    else:
+        limit = lu / (lu + ld) * 100.0
+    if not lu_known or not br_known:
+        reasons.append("seal_pool_missing")
+    elif lu + br <= 0:
+        reasons.append("seal_pool_zero_denominator")
+    else:
+        blink = _hist_round4(br / (lu + br))
+        seal = (1.0 - blink) * 100.0
+    if not prev_known:
+        reasons.append("prev_zt_missing")
+    else:
+        prev_avg = _hist_round2(float(prev_raw))
+        prev = _hist_clamp(50.0 + 8.0 * prev_avg)
+    valid = sum(value is not None for value in (breadth, limit, seal, prev))
+    quality = "complete" if valid == 4 else ("partial" if valid > 0 else "missing")
+    score = None
+    if valid == 4:
+        score = _hist_round2(_hist_clamp(0.35 * breadth + 0.25 * limit + 0.20 * seal + 0.20 * prev))
+    stage, label = _hist_classify_stage(score)
+    return {
+        "formula_version": VERSION_SENTIMENT_V2,
+        "sentiment_score": score,
+        "sentiment_stage": stage,
+        "sentiment_stage_label": label,
+        "sentiment_quality": quality,
+        "sentiment_st_scope": scope,
+        "snapshot_id": snapshot_id,
+        "blink_rate": blink,
+        "prev_zt_avg_pct": prev_avg,
+        "sentiment_components": {
+            "breadth_score": breadth,
+            "limit_strength_score": limit,
+            "seal_success_score": seal,
+            "prev_zt_premium_score": prev,
+        },
+        "sentiment_missing_reasons": [] if valid == 4 else reasons,
+    }
+
+
+def _hist_num(obj, name, default=0.0):
+    value = _hist_get(obj, name, default=default)
+    return default if value is None else float(value)
+
+
+def _hist_str(obj, name, default=""):
+    value = _hist_get(obj, name, default=default)
+    return default if value is None else str(value)
+
+
+def _hist_limit_threshold(code, name):
+    upper = str(name or "").strip().upper()
+    if upper.startswith(("ST", "*ST", "SST", "S*ST")):
+        return 4.8
+    c = str(code or "").strip()
+    if c.startswith(("300", "301", "688", "689")):
+        return 19.6
+    if c.startswith(("8", "4")) or c.startswith("92"):
+        return 29.4
+    return 9.8
+
+
+def _hist_is_at_limit_up(q):
+    price = _hist_num(q, "price")
+    if price <= 0:
+        return False
+    limit_up = _hist_num(q, "limit_up_price")
+    if limit_up > 0:
+        return price >= limit_up - 0.005
+    return _hist_num(q, "pct_change") >= _hist_limit_threshold(_hist_str(q, "code"), _hist_str(q, "name"))
+
+
+def _hist_is_at_limit_down(q):
+    price = _hist_num(q, "price")
+    if price <= 0:
+        return False
+    limit_down = _hist_num(q, "limit_down_price")
+    if limit_down > 0:
+        return price <= limit_down + 0.005
+    return _hist_num(q, "pct_change") <= -_hist_limit_threshold(_hist_str(q, "code"), _hist_str(q, "name"))
+
+
+def _hist_touched_broken(q):
+    price = _hist_num(q, "price")
+    high = _hist_num(q, "high")
+    pre_close = _hist_num(q, "pre_close")
+    if price <= 0 or high <= 0 or pre_close <= 0 or _hist_is_at_limit_up(q):
+        return False
+    limit_up = _hist_num(q, "limit_up_price")
+    if limit_up > 0:
+        return high >= limit_up - 0.005
+    return (high - pre_close) / pre_close * 100.0 >= _hist_limit_threshold(_hist_str(q, "code"), _hist_str(q, "name"))
+
+
+def _hist_build_overview(raw, version, st_scope):
+    raw = raw if isinstance(raw, Mapping) else {}
+    scope = _hist_normalize_scope(st_scope if st_scope is not None else raw.get("st_scope", ST_SCOPE_INCLUDE))
+    raw_quotes = list(raw.get("quotes") or [])
+    raw_pools = raw.get("pools") or {}
+    raw_known = raw.get("pool_known") or {}
+    names = {}
+    for q in raw_quotes:
+        code = _hist_str(q, "code")
+        if code:
+            names[code] = _hist_str(q, "name")
+    for items in raw_pools.values():
+        for it in items or []:
+            code = _hist_str(it, "code")
+            if code and not names.get(code):
+                names[code] = _hist_str(it, "name")
+
+    def allowed(code, fallback=""):
+        if scope != ST_SCOPE_EXCLUDE:
+            return True
+        return not _hist_is_st(fallback or names.get(code, ""))
+
+    quotes = {}
+    for q in raw_quotes:
+        quotes[_hist_str(q, "code")] = q
+    labels = ["跌停", "<-7%", "-7~-5%", "-5~-3%", "-3~0%", "平", "0~3%", "3~5%", "5~7%", ">7%", "涨停"]
+    distribution = [{"label": label, "count": 0} for label in labels]
+    up = down = flat = valid_quotes = 0
+    total_amount = 0.0
+    lu_quotes, ld_quotes, br_quotes = set(), set(), set()
+    for code, q in quotes.items():
+        if not allowed(code, _hist_str(q, "name")) or _hist_num(q, "price") <= 0:
+            continue
+        valid_quotes += 1
+        total_amount += _hist_num(q, "amount_yuan")
+        lu = _hist_is_at_limit_up(q)
+        ld = _hist_is_at_limit_down(q)
+        if lu:
+            lu_quotes.add(code)
+        if ld:
+            ld_quotes.add(code)
+        if _hist_touched_broken(q):
+            br_quotes.add(code)
+        pct = _hist_num(q, "pct_change")
+        if pct > 0.001:
+            up += 1
+        elif pct < -0.001:
+            down += 1
+        else:
+            flat += 1
+        if ld:
+            distribution[0]["count"] += 1
+        elif pct < -7:
+            distribution[1]["count"] += 1
+        elif pct < -5:
+            distribution[2]["count"] += 1
+        elif pct < -3:
+            distribution[3]["count"] += 1
+        elif pct < -0.001:
+            distribution[4]["count"] += 1
+        elif pct <= 0.001:
+            distribution[5]["count"] += 1
+        elif lu:
+            distribution[10]["count"] += 1
+        elif pct <= 3:
+            distribution[6]["count"] += 1
+        elif pct <= 5:
+            distribution[7]["count"] += 1
+        elif pct <= 7:
+            distribution[8]["count"] += 1
+        else:
+            distribution[9]["count"] += 1
+
+    def filtered_pool(pool_type):
+        out = []
+        seen = set()
+        for item in raw_pools.get(pool_type) or []:
+            code = _hist_str(item, "code")
+            if code in seen or not allowed(code, _hist_str(item, "name")):
+                continue
+            seen.add(code)
+            out.append(item)
+        return out
+
+    lu_items = filtered_pool("limit_up")
+    br_items = filtered_pool("broken")
+    ld_items = filtered_pool("limit_down")
+    prev_items = filtered_pool("prev_limit_up")
+    def pool_known(pool_type):
+        return bool(raw_known.get(pool_type)) or len(raw_pools.get(pool_type) or []) > 0
+    lu_known = pool_known("limit_up")
+    ld_known = pool_known("limit_down")
+    br_known = pool_known("broken")
+    lu_set = {_hist_str(it, "code") for it in lu_items} if lu_known else set(lu_quotes)
+    ld_set = {_hist_str(it, "code") for it in ld_items} if ld_known else set(ld_quotes)
+    br_set = {_hist_str(it, "code") for it in br_items} if br_known else set(br_quotes)
+    for code in br_set:
+        lu_set.discard(code)
+    max_board = 0
+    if lu_known:
+        for it in lu_items:
+            if _hist_str(it, "code") in lu_set:
+                max_board = max(max_board, int(_hist_get(it, "board_height", default=0) or 0))
+    prev_avg = 0.0
+    prev_ptr = None
+    prev_count = len(prev_items)
+    if prev_count > 0:
+        prev_avg = _hist_round2(sum(_hist_num(it, "pct_change") for it in prev_items) / prev_count)
+        prev_ptr = prev_avg
+    lu_count, ld_count, br_count = len(lu_set), len(ld_set), len(br_set)
+    blink_rate = _hist_round4(br_count / (lu_count + br_count)) if lu_count + br_count > 0 else 0.0
+    data = {
+        "up_count": up,
+        "down_count": down,
+        "flat_count": flat,
+        "breadth_known": valid_quotes > 0,
+        "limit_up_count": lu_count,
+        "limit_down_count": ld_count,
+        "broken_count": br_count,
+        "limit_up_known": lu_known or valid_quotes > 0,
+        "limit_down_known": ld_known or valid_quotes > 0,
+        "broken_known": br_known or valid_quotes > 0,
+        "prev_zt_avg_pct": prev_ptr,
+        "prev_zt_known": prev_count > 0,
+        "prev_zt_count": prev_count,
+        "st_scope": scope,
+        "snapshot_id": _hist_str(raw, "snapshot_id"),
+        "trade_date": _hist_str(raw, "trade_date"),
+    }
+    result = _hist_compute_sentiment(data, version)
+    return {
+        "trade_date": data["trade_date"],
+        "total_stocks": up + down + flat,
+        "up_count": up,
+        "down_count": down,
+        "flat_count": flat,
+        "limit_up_count": lu_count,
+        "limit_down_count": ld_count,
+        "broken_count": br_count,
+        "blink_rate": blink_rate,
+        "max_board_height": max_board,
+        "prev_zt_avg_pct": prev_avg,
+        "total_amount_yi": _hist_round2(total_amount / 1e8),
+        "distribution": distribution,
+        **result,
+    }
+
+
+def _hist_infer_counts(day, default_scope):
+    data = {
+        "trade_date": str(_hist_get(day, "trade_date", "date", default="") or ""),
+        "snapshot_id": str(_hist_get(day, "snapshot_id", default="") or ""),
+        "time_label": str(_hist_get(day, "time_label", default="") or ""),
+        "st_scope": _hist_normalize_scope(_hist_get(day, "st_scope", default=default_scope)),
+    }
+    for name in ("up_count", "down_count", "flat_count", "limit_up_count", "limit_down_count", "broken_count", "prev_zt_count"):
+        data[name] = int(_hist_get(day, name, default=0) or 0)
+    prev_raw = _hist_get(day, "prev_zt_avg_pct", default=None)
+    data["prev_zt_avg_pct"] = None if prev_raw is None else float(prev_raw)
+    for flag, inferred in (
+        ("breadth_known", ("up_count", "down_count")),
+        ("limit_up_known", ("limit_up_count",)),
+        ("limit_down_known", ("limit_down_count",)),
+        ("broken_known", ("broken_count",)),
+    ):
+        explicit = _hist_get(day, flag, default=None)
+        if explicit is not None:
+            data[flag] = bool(explicit)
+        else:
+            data[flag] = any(_hist_get(day, name, default=None) is not None for name in inferred)
+    explicit_prev = _hist_get(day, "prev_zt_known", default=None)
+    if explicit_prev is not None:
+        data["prev_zt_known"] = bool(explicit_prev)
+    else:
+        data["prev_zt_known"] = data["prev_zt_avg_pct"] is not None
+    return data
+
+
+def compute_daily_sentiment_rows(daily_inputs, version=DEFAULT_SENTIMENT_VERSION, st_scope=ST_SCOPE_INCLUDE):
+    """Recompute daily sentiment rows from explicit daily inputs without fabricating intraday."""
+    rows = []
+    for day in daily_inputs or []:
+        raw = _hist_get(day, "overview_inputs", default=None)
+        if isinstance(raw, Mapping) or (raw is not None and hasattr(raw, "quotes")):
+            ov = _hist_build_overview(raw, version, st_scope)
+            trade_date = _hist_get(day, "trade_date", default=ov.get("trade_date", ""))
+            row = {key: ov[key] for key in (
+                "formula_version", "sentiment_score", "sentiment_stage", "sentiment_stage_label",
+                "sentiment_quality", "sentiment_st_scope", "snapshot_id", "blink_rate",
+                "prev_zt_avg_pct", "sentiment_components", "sentiment_missing_reasons",
+                "up_count", "down_count", "limit_up_count", "limit_down_count", "broken_count",
+            )}
+            row["trade_date"] = str(trade_date or ov.get("trade_date", ""))
+            rows.append(row)
+            continue
+        if isinstance(day, Mapping) and ("quotes" in day or "pools" in day):
+            ov = _hist_build_overview(day, version, st_scope)
+            row = {key: ov[key] for key in (
+                "formula_version", "sentiment_score", "sentiment_stage", "sentiment_stage_label",
+                "sentiment_quality", "sentiment_st_scope", "snapshot_id", "blink_rate",
+                "prev_zt_avg_pct", "sentiment_components", "sentiment_missing_reasons",
+                "up_count", "down_count", "limit_up_count", "limit_down_count", "broken_count",
+            )}
+            row["trade_date"] = ov["trade_date"]
+            rows.append(row)
+            continue
+        data = _hist_infer_counts(day, st_scope)
+        result = _hist_compute_sentiment(data, version)
+        row = {"trade_date": data["trade_date"], **result}
+        for name in ("up_count", "down_count", "limit_up_count", "limit_down_count", "broken_count"):
+            row[name] = data[name]
+        rows.append(row)
+    calculable = sum(1 for row in rows if row.get("sentiment_score") is not None)
+    partial_days = sum(1 for row in rows if row.get("sentiment_score") is None and row.get("sentiment_quality") == "partial")
+    missing_days = sum(1 for row in rows if row.get("sentiment_score") is None and row.get("sentiment_quality") == "missing")
+    return {
+        "rows": rows,
+        "total_days": len(rows),
+        "calculable_days": calculable,
+        "partial_days": partial_days,
+        "missing_days": missing_days,
+        "intraday_reconstructible": False,
+        "note": "Daily sentiment is recomputed only from complete daily inputs; missing historical intraday curves are never fabricated.",
+    }
+
+
+backfill_daily_sentiment = compute_daily_sentiment_rows
 
 
 SNAPSHOT_SCHEMA = (
@@ -1097,6 +1688,12 @@ def build(
     source="hithink",
     available_at=None,
     raw_root=None,
+    rules=None,
+    hold_days=None,
+    short_days=None,
+    short_gain=None,
+    long_days=None,
+    long_gain=None,
 ):
     """Build into an immutable revision directory, then publish atomically."""
     root = Path(root)
@@ -1105,12 +1702,25 @@ def build(
         raw = batch if is_batch_dir(batch) else root
     else:
         raw = Path(raw_root)
+    rule_cfg = resolve_focus_rules(
+        rules,
+        hold_days=hold_days,
+        short_days=short_days,
+        short_gain=short_gain,
+        long_days=long_days,
+        long_gain=long_gain,
+    )
     params = {
         "end": str(end),
         "revision": str(revision),
         "depth": int(depth),
         "source": str(source),
         "raw_root": str(raw.resolve()),
+        "hold_days": rule_cfg.hold_days,
+        "short_days": rule_cfg.short_days,
+        "short_gain": rule_cfg.short_gain,
+        "long_days": rule_cfg.long_days,
+        "long_gain": rule_cfg.long_gain,
     }
     key = hashlib.sha256(
         json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1135,7 +1745,10 @@ def build(
                 bars(db, raw, end)
                 collections(db, raw, staging)
                 snapshots(db, raw)
-                replay(db)
+                if tuple(rule_cfg) == (DEFAULT_HOLD_DAYS, DEFAULT_SHORT_DAYS, DEFAULT_SHORT_GAIN, DEFAULT_LONG_DAYS, DEFAULT_LONG_GAIN):
+                    replay(db)
+                else:
+                    replay(db, rule_cfg)
                 db.execute("COMMIT")
                 export_outputs(db, staging)
                 trade_dates = [
@@ -1370,6 +1983,11 @@ def main(argv=None):
     parser.add_argument("--revision", default="v1")
     parser.add_argument("--source", default="hithink")
     parser.add_argument("--depth", type=int, default=21)
+    parser.add_argument("--focus-days", type=int, default=None)
+    parser.add_argument("--short-days", type=int, default=None)
+    parser.add_argument("--short-gain", type=float, default=None)
+    parser.add_argument("--long-days", type=int, default=None)
+    parser.add_argument("--long-gain", type=float, default=None)
     parser.add_argument("--raw-root", type=Path)
     parser.add_argument(
         "--rollback",
@@ -1398,6 +2016,11 @@ def main(argv=None):
         source=args.source,
         depth=args.depth,
         raw_root=args.raw_root,
+        hold_days=args.focus_days,
+        short_days=args.short_days,
+        short_gain=args.short_gain,
+        long_days=args.long_days,
+        long_gain=args.long_gain,
     )
 
 

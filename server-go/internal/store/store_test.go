@@ -59,18 +59,27 @@ func TestColdStoreSQLiteRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	// Sentiment + 1m curve
+	score := 72.4
 	ov := model.MarketOverview{
 		TradeDate: "2026-12-08", UpCount: 3100, DownCount: 2000,
 		LimitUpCount: 108, LimitDownCount: 4, BrokenCount: 25,
 		BlinkRate: 0.188, MaxBoardHeight: 6, PrevZTAvgPct: 2.45,
-		TotalAmountYi: 15200.5, SentimentScore: 72.4,
+		TotalAmountYi: 15200.5, SentimentScore: &score,
 	}
 	if err := cs.UpsertSentimentDaily(ctx, ov); err != nil {
 		t.Fatalf("UpsertSentimentDaily: %v", err)
 	}
 	hist, err := cs.GetSentimentHistory(ctx, 10)
-	if err != nil || len(hist) != 1 || hist[0].BrokenCount != 25 || hist[0].SentimentScore != 72.4 {
+	if err != nil || len(hist) != 1 || hist[0].BrokenCount != 25 || hist[0].SentimentScore == nil || *hist[0].SentimentScore != 72.4 {
 		t.Fatalf("unexpected sentiment history: err=%v hist=%+v", err, hist)
+	}
+	// Nullable score must round-trip as SQL NULL, not a fabricated zero.
+	if err := cs.UpsertSentimentDaily(ctx, model.MarketOverview{TradeDate: "2026-12-09", UpCount: 1}); err != nil {
+		t.Fatalf("UpsertSentimentDaily(nil): %v", err)
+	}
+	hist, err = cs.GetSentimentHistory(ctx, 10)
+	if err != nil || len(hist) != 2 || hist[1].SentimentScore != nil {
+		t.Fatalf("nil score did not stay null: err=%v hist=%+v", err, hist)
 	}
 
 	// Sectors + 1:N mapping
