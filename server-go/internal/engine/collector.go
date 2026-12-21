@@ -35,6 +35,7 @@ type Collector struct {
 	largeOrderThreshold float64
 
 	Rules            store.FocusRules
+	Coverage         *store.CoverageTracker
 	SentimentVersion string
 	SentimentSTScope string
 	Now              func() time.Time
@@ -57,6 +58,10 @@ func NewCollector(
 	if largeOrderThreshold <= 0 {
 		largeOrderThreshold = 500000
 	}
+	tradeDate := ""
+	if hot != nil {
+		tradeDate = hot.TradeDate()
+	}
 	return &Collector{
 		Rules:               store.DefaultRules(),
 		Universe:            hub.FetchUniverse,
@@ -67,6 +72,7 @@ func NewCollector(
 		cal:                 cal,
 		bus:                 bus,
 		largeOrderThreshold: largeOrderThreshold,
+		Coverage:            store.NewCoverageTracker(tradeDate),
 	}
 }
 
@@ -84,6 +90,9 @@ func (c *Collector) emit(channel string, payload any) {
 }
 
 func (c *Collector) StartDay(ctx context.Context, day string) {
+	if c.Coverage != nil && c.Coverage.TradeDate() != day {
+		c.Coverage.Reset(day)
+	}
 	c.hot.ResetForNewDay(day)
 	signals, bars, adjustments, err := c.cold.LoadRollingInputs(ctx, c.cal, day, c.Rules)
 	if err != nil {
@@ -279,6 +288,7 @@ func (c *Collector) RefreshUniverse(ctx context.Context) error {
 // RefreshL1 fetches major indices + full-market L1/5-level quotes via Tencent batch provider,
 // runs Delta large-order / seal / unseal detection, and broadcasts overview + alerts.
 func (c *Collector) RefreshL1(ctx context.Context) error {
+	started := time.Now()
 	if indices, err := c.quotes.FetchIndices(ctx); err == nil && len(indices) > 0 {
 		c.hot.SetIndices(indices)
 	} else if err != nil {
@@ -290,6 +300,7 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 	if len(codes) == 0 {
 		if err := c.RefreshUniverse(ctx); err != nil {
 			c.recordQuoteQuality(day, codes, nil, err, time.Now())
+			c.recordL1Coverage(codes, nil, err, started)
 			return err
 		}
 		codes = c.hot.UniverseCodes()
@@ -297,6 +308,7 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 	if len(codes) == 0 {
 		err := fmt.Errorf("empty universe for quote request")
 		c.recordQuoteQuality(day, codes, nil, err, time.Now())
+		c.recordL1Coverage(codes, nil, err, started)
 		return nil
 	}
 
@@ -304,10 +316,12 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 	if err != nil {
 		slog.Warn("refresh L1 quotes failed", "err", err)
 		c.recordQuoteQuality(day, codes, nil, err, time.Now())
+		c.recordL1Coverage(codes, nil, err, started)
 		return err
 	}
 	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, day) })
 	c.recordQuoteQuality(day, codes, quotes, nil, time.Now())
+	c.recordL1Coverage(codes, quotes, nil, started)
 	deltaAlerts := c.hot.UpdateQuotes(quotes, c.largeOrderThreshold*6)
 	c.touches(ctx)
 	ov, _ := c.refreshComputedOverview()
@@ -316,6 +330,32 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 		c.emit("alerts", deltaAlerts)
 	}
 	return nil
+}
+
+func (c *Collector) recordL1Coverage(expected []string, quotes []model.StockQuote, reqErr error, started time.Time) {
+	if c.Coverage == nil {
+		return
+	}
+	validSet := map[string]bool{}
+	if reqErr == nil {
+		for _, q := range quotes {
+			if q.Price > 0 {
+				validSet[q.Code] = true
+			}
+		}
+	}
+	seen := map[string]bool{}
+	valid := 0
+	for _, code := range expected {
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		if validSet[code] {
+			valid++
+		}
+	}
+	c.Coverage.RecordL1Poll(len(seen), valid, reqErr, time.Since(started))
 }
 
 func (c *Collector) recordQuoteQuality(tradeDate string, expected []string, quotes []model.StockQuote, reqErr error, at time.Time) {
@@ -523,17 +563,33 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 	if len(codes) == 0 {
 		return
 	}
+	started := time.Now()
 
 	// Collect the five-level book for all active members.
 	quotes, err := c.quotes.FetchQuotes(ctx, codes)
 	if err != nil {
+		if c.Coverage != nil {
+			c.Coverage.RecordL3QuotePoll(codes, nil, err, time.Since(started))
+		}
 		slog.Warn("refresh L3 quotes failed", "err", err)
 		return
 	}
 	if tradeDate != c.hot.TradeDate() {
+		if c.Coverage != nil {
+			c.Coverage.RecordL3QuotePoll(codes, nil, nil, time.Since(started))
+		}
 		return
 	}
 	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, tradeDate) })
+	if c.Coverage != nil {
+		observed := make([]string, 0, len(quotes))
+		for _, q := range quotes {
+			if q.Price > 0 {
+				observed = append(observed, q.Code)
+			}
+		}
+		c.Coverage.RecordL3QuotePoll(codes, observed, nil, time.Since(started))
+	}
 	if err := c.cold.AppendBooks(tradeDate, quotes); err != nil {
 		slog.Error("save focus books", "err", err)
 	}
@@ -561,6 +617,9 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 
 	for _, code := range slice {
 		ticks, err := c.hub.FetchStockTicks(ctx, code, tradeDate, 300, c.largeOrderThreshold)
+		if c.Coverage != nil {
+			c.Coverage.RecordL3TickFetch(code, len(ticks), err)
+		}
 		if err != nil {
 			slog.Debug("fetch focus ticks skipped", "code", code, "err", err)
 			continue
@@ -673,10 +732,22 @@ func (c *Collector) PublishDailyBars(ctx context.Context, tradeDate string) erro
 // ArchivePostMarket performs the complete post-market cold archive for tradeDate:
 // indices, accurate daily sentiment, industry & concept sectors, all 4 pools,
 // sector mappings and available ticks for active focus members.
-func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) error {
+func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) (err error) {
 	if tradeDate != c.hot.TradeDate() {
 		return fmt.Errorf("live archive requires active trading date")
 	}
+	started := time.Now()
+	missing := 0
+	focusCount := 0
+	defer func() {
+		if c.Coverage == nil {
+			return
+		}
+		if focusCount == 0 {
+			focusCount = len(c.hot.FocusCodes())
+		}
+		c.Coverage.RecordArchive(tradeDate, focusCount, missing, time.Since(started), err)
+	}()
 	slog.Info("starting post-market archive", "trade_date", tradeDate)
 
 	marketErr := c.RefreshL1(ctx)
@@ -736,13 +807,16 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 
 	// Archive available intraday ticks + seal trajectories for L3 focus pool.
 	focusCodes := c.hot.FocusCodes()
+	focusCount = len(focusCodes)
 	archivedTicks := 0
-	missing := 0
 	for _, code := range focusCodes {
 		if ctx.Err() != nil {
 			break
 		}
 		ticks, err := c.hub.FetchStockTicks(ctx, code, tradeDate, 5000, c.largeOrderThreshold)
+		if c.Coverage != nil {
+			c.Coverage.RecordL3TickFetch(code, len(ticks), err)
+		}
 		if err != nil {
 			missing++
 			slog.Debug("archive focus ticks skipped", "code", code, "err", err)
@@ -779,11 +853,40 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 	return nil
 }
 
+// CoverageReport returns a read-only snapshot of in-memory collection coverage telemetry.
+func (c *Collector) CoverageReport() model.CoverageReport {
+	now := c.now()
+	if c.Coverage == nil {
+		return store.NewCoverageTracker(c.hot.TradeDate()).Report(now)
+	}
+	return c.Coverage.Report(now)
+}
+
+type detailHealthProvider interface {
+	DetailHealths() []model.ProviderHealth
+}
+
 // ProviderHealths returns live health summaries for all upstream data providers.
 func (c *Collector) ProviderHealths() []model.ProviderHealth {
-	health := []model.ProviderHealth{c.quotes.Health(), c.hub.Health()}
-	if em, ok := c.hub.(*provider.EastMoneyProvider); ok {
-		health = append(health, em.DetailHealths()...)
+	health := make([]model.ProviderHealth, 0, 4)
+	seen := map[string]bool{}
+	appendHealth := func(h model.ProviderHealth) {
+		if h.Name != "" {
+			if seen[h.Name] {
+				return
+			}
+			seen[h.Name] = true
+		}
+		health = append(health, h)
+	}
+	appendHealth(c.quotes.Health())
+	appendHealth(c.hub.Health())
+	for _, source := range []any{c.quotes, c.hub} {
+		if detailed, ok := source.(detailHealthProvider); ok {
+			for _, h := range detailed.DetailHealths() {
+				appendHealth(h)
+			}
+		}
 	}
 	return health
 }

@@ -101,6 +101,9 @@ func NewHandler(
 	mux.HandleFunc("GET /api/v1/worker/status", s.handleWorkerStatus)
 	mux.HandleFunc("POST /api/v1/worker/run", s.handleWorkerRun)
 
+	// Read-only collection coverage telemetry (no upstream fetch or DB write)
+	mux.HandleFunc("GET /api/v1/system/coverage", s.handleSystemCoverage)
+
 	return CORSMiddleware(cfg.AllowedOrigins, AuthMiddleware(cfg.APIToken, mux))
 }
 
@@ -130,6 +133,22 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		FocusPoolCount: focusCnt,
 		Providers:      providers,
 	})
+}
+
+func (s *Server) handleSystemCoverage(w http.ResponseWriter, r *http.Request) {
+	if s.collector != nil {
+		writeJSON(w, http.StatusOK, s.collector.CoverageReport())
+		return
+	}
+	now := time.Now()
+	tradeDate := ""
+	if s.hot != nil {
+		tradeDate = s.hot.TradeDate()
+	}
+	if tradeDate == "" && s.cal != nil {
+		tradeDate = s.cal.EffectiveTradeDate(now)
+	}
+	writeJSON(w, http.StatusOK, store.NewCoverageTracker(tradeDate).Report(now))
 }
 
 func isReadOnlyQuery(r *http.Request) bool {
