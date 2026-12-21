@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026-12-21.4",
+  "version": "2026-12-21.5",
   "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
   "contracts": {
     "go.const.PoolType.PoolBroken": {
@@ -397,6 +397,48 @@
         }
       }
     },
+    "go.model.DailyKlineResp": {
+      "kind": "struct",
+      "file": "server-go/internal/model/kline.go",
+      "fields": {
+        "Adjust": {
+          "tag": "json:\"adjust\"",
+          "type": "string"
+        },
+        "AsOfDate": {
+          "tag": "json:\"as_of_date\"",
+          "type": "string"
+        },
+        "Bars": {
+          "tag": "json:\"bars\"",
+          "type": "[]KlineBar"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "Market": {
+          "tag": "json:\"market\"",
+          "type": "string"
+        },
+        "MissingReason": {
+          "tag": "json:\"missing_reason,omitempty\"",
+          "type": "string"
+        },
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "Source": {
+          "tag": "json:\"source,omitempty\"",
+          "type": "string"
+        }
+      }
+    },
     "go.model.DistributionBucket": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -669,6 +711,90 @@
         }
       }
     },
+    "go.model.IntradayMinuteResp": {
+      "kind": "struct",
+      "file": "server-go/internal/model/kline.go",
+      "fields": {
+        "Available": {
+          "tag": "json:\"available\"",
+          "type": "bool"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "Market": {
+          "tag": "json:\"market\"",
+          "type": "string"
+        },
+        "MissingReason": {
+          "tag": "json:\"missing_reason,omitempty\"",
+          "type": "string"
+        },
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "Points": {
+          "tag": "json:\"points\"",
+          "type": "[]MinutePoint"
+        },
+        "PreClose": {
+          "tag": "json:\"pre_close\"",
+          "type": "float64"
+        },
+        "Source": {
+          "tag": "json:\"source,omitempty\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.KlineBar": {
+      "kind": "struct",
+      "file": "server-go/internal/model/kline.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Close": {
+          "tag": "json:\"close\"",
+          "type": "float64"
+        },
+        "High": {
+          "tag": "json:\"high\"",
+          "type": "float64"
+        },
+        "Low": {
+          "tag": "json:\"low\"",
+          "type": "float64"
+        },
+        "Open": {
+          "tag": "json:\"open\"",
+          "type": "float64"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "VolumeLots": {
+          "tag": "json:\"volume_lots\"",
+          "type": "int64"
+        }
+      }
+    },
     "go.model.LimitPoolItem": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -872,6 +998,32 @@
         "UpdatedAt": {
           "tag": "json:\"updated_at\"",
           "type": "time.Time"
+        }
+      }
+    },
+    "go.model.MinutePoint": {
+      "kind": "struct",
+      "file": "server-go/internal/model/kline.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "AvgPrice": {
+          "tag": "json:\"avg_price\"",
+          "type": "float64"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "Time": {
+          "tag": "json:\"time\"",
+          "type": "string"
+        },
+        "VolumeLots": {
+          "tag": "json:\"volume_lots\"",
+          "type": "int64"
         }
       }
     },
@@ -3135,6 +3287,49 @@
       },
       "extends": []
     },
+    "ts.DailyKlineResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "market": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "adjust": {
+          "type": "string",
+          "optional": false
+        },
+        "as_of_date": {
+          "type": "string",
+          "optional": false
+        },
+        "mode": {
+          "type": "\"live\"|\"replay\"",
+          "optional": false
+        },
+        "source": {
+          "type": "string",
+          "optional": true
+        },
+        "bars": {
+          "type": "KlineBar[]",
+          "optional": false
+        },
+        "missing_reason": {
+          "type": "string",
+          "optional": true
+        }
+      },
+      "extends": []
+    },
     "ts.DistributionBucket": {
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
@@ -3389,6 +3584,92 @@
       },
       "extends": []
     },
+    "ts.IntradayMinuteResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "market": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "pre_close": {
+          "type": "number",
+          "optional": false
+        },
+        "mode": {
+          "type": "\"live\"|\"replay\"",
+          "optional": false
+        },
+        "source": {
+          "type": "string",
+          "optional": true
+        },
+        "available": {
+          "type": "boolean",
+          "optional": false
+        },
+        "points": {
+          "type": "MinutePoint[]",
+          "optional": false
+        },
+        "missing_reason": {
+          "type": "string",
+          "optional": true
+        }
+      },
+      "extends": []
+    },
+    "ts.KlineBar": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "open": {
+          "type": "number",
+          "optional": false
+        },
+        "high": {
+          "type": "number",
+          "optional": false
+        },
+        "low": {
+          "type": "number",
+          "optional": false
+        },
+        "close": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
     "ts.LimitPoolItem": {
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
@@ -3591,6 +3872,33 @@
         "pool_quality": {
           "type": "Record<string,{ trade_date?: string; observed_at: string; quality: string; stale: boolean; count: number; source?: string; }>",
           "optional": true
+        }
+      },
+      "extends": []
+    },
+    "ts.MinutePoint": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "time": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "avg_price": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
         }
       },
       "extends": []

@@ -15,7 +15,7 @@ flowchart TD
     U_TAB -->|分时| M_REQ[GET /api/v1/market/minute/code]
     M_REQ --> M_MODE{历史复盘或 readonly?}
     M_MODE -->|是| M_EMPTY[零上游请求 返回 historical_minute_unavailable]
-    M_MODE -->|否| M_FETCH[腾讯分时主源 -> TDX 0x051D 备源] --> M_UI[绘制价格+VWAP均价+昨收基准+量柱]
+    M_MODE -->|否| M_FETCH[腾讯分时主源 -> TDX 0x0537 备源] --> M_UI[绘制价格+VWAP均价+昨收基准+量柱]
 
     U_TAB -->|日K| K_REQ[GET /api/v1/market/kline/code?days=320]
     K_REQ --> K_MODE{历史复盘或 readonly?}
@@ -43,7 +43,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     TX_M[腾讯分时/前复权日K] -->|主源| FO_K[provider/failover.go]
-    TDX_K[TDX 0x051D / 0x052D] -->|备源| FO_K
+    TDX_K[TDX 0x0537 / 0x052D] -->|备源| FO_K
     FO_K -->|MinutePoint / KlineBar| COL_K[engine/collector.go]
     COL_K -->|320日持久化| DB_KL[(SQLite hub_kline_daily)]
     DB_KL -->|复盘/缓存只读| API_K[api/router.go]
@@ -57,7 +57,7 @@ flowchart LR
 ### 决策 D1（Go 模型、Provider 与 `hub_kline_daily` 持久化）
 - **裁定**：
   - 新增 `server-go/internal/model/kline.go` 定义 `MinutePoint`、`IntradayMinuteResp`、`KlineBar`、`DailyKlineResp`（零运行时依赖）。
-  - 在 `server-go/internal/provider/provider.go` 新增可选能力接口 `ChartDataProvider`（`FetchMinute(ctx, code string) ([]model.MinutePoint, float64, string, error)`、`FetchDailyKline(ctx, code string, days int, adjust string) ([]model.KlineBar, string, error)`），分别由 `TencentProvider`（主源：`web.ifzq.gtimg.cn/appstock/app/minute/query` 与 `fqkline/get`）、`TDXProvider`（备源：`0x051D` 分时与 `0x052D` 日 K）及 `FailoverQuoteProvider` 实现（遵循 `HUB_TDX_MODE` 自动 Failover）。
+  - 在 `server-go/internal/provider/provider.go` 新增可选能力接口 `ChartDataProvider`（`FetchMinute(ctx, code string) ([]model.MinutePoint, float64, string, error)`、`FetchDailyKline(ctx, code string, days int, adjust string) ([]model.KlineBar, string, error)`），分别由 `TencentProvider`（主源：`web.ifzq.gtimg.cn/appstock/app/minute/query` 与 `fqkline/get`）、`TDXProvider`（备源：`0x0537` 分时与 `0x052D` 日 K）及 `FailoverQuoteProvider` 实现（遵循 `HUB_TDX_MODE` 自动 Failover）。
   - 新增 `server-go/internal/store/kline.go` 在 `ColdStore` 中迁移独立表 `hub_kline_daily(code TEXT, trade_date TEXT, adjust TEXT, open REAL, high REAL, low REAL, close REAL, volume_lots INTEGER, amount_yuan REAL, pct_change REAL, source TEXT, updated_at TEXT, PRIMARY KEY(code, trade_date, adjust))`，提供 `UpsertDailyKlines`、`GetDailyKlines(ctx, code, adjust, endDate, limit)`、`CountDailyKlinesByCodes(ctx, codes, adjust)`。
   - 在 `Collector` 中新增 `GetIntradayMinute`、`GetDailyKline`（默认 `320` 日、上限 `640` 日，按 `(code, adjust)` 做短时内存缓存与冷库回落；历史或 `readonly=true` 严禁发外网与写库）、`BackfillFocusKlines(ctx, targetDays=320)`（为重点监控池中冷库不足 `240` 根或落后于最新交易日的标的以温和节流补齐 320 日前复权 K 线，并在 `Scheduler.Run` 热身后与 `ArchivePostMarket` 中调用）。
   - 在 `server-go/internal/api/router.go` 新增鉴权只读端点 `GET /api/v1/market/minute/{code}` 与 `GET /api/v1/market/kline/{code}`。
@@ -85,7 +85,7 @@ flowchart LR
 
 | 场景 | 层级 | 断言要点 |
 |---|---|---|
-| K1 分时与 320 日 K 编解码及 Failover | Go provider 单测 | 腾讯分时/前复权日 K mock HTTP 解析；TDX `0x051D`/`0x052D` mock TCP 解析与主源故障自动切换 |
+| K1 分时与 320 日 K 编解码及 Failover | Go provider 单测 | 腾讯分时/前复权日 K mock HTTP 解析；TDX `0x0537`/`0x052D` mock TCP 解析与主源故障自动切换 |
 | K2 冷库 `hub_kline_daily`、复盘截断与只读零副作用 | Go store + api 单测 | 320 日 upsert/query、`<= endDate` 截断、复盘与 `readonly=true` 下 provider 调用次数恒为 0、`hub_daily_bars` 不被写入 |
 | K3 重点池 1 年日 K 补齐 | Go engine 单测 | 重点池新股自动补齐 320 日，已有 `>=240` 日且最新者跳过零重复请求 |
 | P1 盘后封单防脏点与异动格式化 | Go store + provider 单测 | `phase=="closed"` 强刷不追加新 `SealPoint` 且时间取 `quote_time`；东财 `8201` 3 字段解析出正确 `pct_change` 与中文 `detail` |

@@ -80,16 +80,20 @@ func TestTencentChartMinuteAndKlineParse(t *testing.T) {
 
 func buildTDXMinuteBody() []byte {
 	var buf bytes.Buffer
-	writeU16(&buf, 2) // 2 minute slots
+	writeU16(&buf, 3) // 3 minute slots
 	writeU16(&buf, 0) // reserved
-	// point 1: price 12.16 (raw 1216), reversed 0, vol 100
+	// point 1 (base): price 12.16 (raw 1216), avg 12.1550 (raw 121550), vol 100
 	writeVar(&buf, 1216)
-	writeVar(&buf, 0)
+	writeVar(&buf, 121550)
 	writeVar(&buf, 100)
-	// point 2: price 12.18 (raw 1218 -> delta 2), reversed 0, vol 100
+	// point 2: price 12.18 (offset +2 from base 1216), avg 12.1680 (offset +130 from base), vol 100
 	writeVar(&buf, 2)
-	writeVar(&buf, 0)
+	writeVar(&buf, 130)
 	writeVar(&buf, 100)
+	// point 3: price 12.17 (offset +1 from base 1216 — guards against cumulative-delta drift), avg 12.1700 (offset +150), vol 50
+	writeVar(&buf, 1)
+	writeVar(&buf, 150)
+	writeVar(&buf, 50)
 	return buf.Bytes()
 }
 
@@ -217,7 +221,7 @@ func (s *klineMockTDX) handleConn(conn net.Conn) {
 			if writeAll(conn, frame) != nil {
 				return
 			}
-		case 0x051d:
+		case 0x0537:
 			rest := make([]byte, 12)
 			if _, err := io.ReadFull(conn, rest); err != nil {
 				return
@@ -279,7 +283,7 @@ func TestTDXCodecMinuteAndDailyBars(t *testing.T) {
 	if err != nil || len(minReq) != 24 {
 		t.Fatalf("minute request build: len=%d err=%v", len(minReq), err)
 	}
-	if minReq[0] != 0x0c || minReq[5] != 0x01 || binary.LittleEndian.Uint16(minReq[10:12]) != 0x051d ||
+	if minReq[0] != 0x0c || minReq[5] != 0x01 || binary.LittleEndian.Uint16(minReq[10:12]) != 0x0537 ||
 		binary.LittleEndian.Uint16(minReq[12:14]) != TDXMarketSZ || string(minReq[14:20]) != "000001" {
 		t.Fatalf("unexpected minute request header: %x", minReq)
 	}
@@ -295,7 +299,7 @@ func TestTDXCodecMinuteAndDailyBars(t *testing.T) {
 	}
 
 	points, err := ParseGetMinuteTimeData(buildTDXMinuteBody())
-	if err != nil || len(points) != 2 {
+	if err != nil || len(points) != 3 {
 		t.Fatalf("ParseGetMinuteTimeData: len=%d err=%v", len(points), err)
 	}
 	if points[0].Time != "09:31" || points[0].Price != 12.16 || points[0].AvgPrice != 12.16 ||
@@ -305,6 +309,10 @@ func TestTDXCodecMinuteAndDailyBars(t *testing.T) {
 	if points[1].Time != "09:32" || points[1].Price != 12.18 || points[1].AvgPrice != 12.17 ||
 		points[1].VolumeLots != 100 || points[1].AmountYuan != 121800 {
 		t.Fatalf("tdx point[1] mismatch: %+v", points[1])
+	}
+	if points[2].Time != "09:33" || points[2].Price != 12.17 || points[2].AvgPrice != 12.17 ||
+		points[2].VolumeLots != 50 || points[2].AmountYuan != 60850 {
+		t.Fatalf("tdx point[2] mismatch: %+v", points[2])
 	}
 
 	bars, err := ParseGetSecurityBars(buildTDXDailyBarsBody(), 9)
@@ -332,7 +340,7 @@ func TestTDXProviderFetchMinuteAndKline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TDX FetchMinute: %v", err)
 	}
-	if preClose != 12.18 || tradeDate != "2026-12-08" || source != "tdx" || len(points) != 2 {
+	if preClose != 12.18 || tradeDate != "2026-12-08" || source != "tdx" || len(points) != 3 {
 		t.Fatalf("TDX minute meta mismatch: preClose=%v date=%q source=%q points=%d", preClose, tradeDate, source, len(points))
 	}
 
@@ -395,7 +403,7 @@ func TestFailoverChartDataModes(t *testing.T) {
 	foAuto := NewFailoverQuoteProvider(primary, backupAuto, FailoverAuto)
 
 	points, _, _, src, err := foAuto.FetchMinute(ctx, "000001")
-	if err != nil || len(points) != 2 || src != "tdx" {
+	if err != nil || len(points) != 3 || src != "tdx" {
 		t.Fatalf("auto minute failover: err=%v len=%d src=%q", err, len(points), src)
 	}
 	bars, bsrc, err := foAuto.FetchDailyKline(ctx, "000001", 320, "qfq")
@@ -409,7 +417,7 @@ func TestFailoverChartDataModes(t *testing.T) {
 	backupEmpty := NewTDXProvider([]string{mockEmpty.addr}, 2*time.Second)
 	foEmpty := NewFailoverQuoteProvider(emptyPrimary, backupEmpty, FailoverAuto)
 	pts, _, _, src, err := foEmpty.FetchMinute(ctx, "000001")
-	if err != nil || len(pts) != 2 || src != "tdx" {
+	if err != nil || len(pts) != 3 || src != "tdx" {
 		t.Fatalf("empty primary minute fallback: err=%v len=%d src=%q", err, len(pts), src)
 	}
 	kbars, ksrc, err := foEmpty.FetchDailyKline(ctx, "000001", 320, "qfq")
@@ -425,7 +433,7 @@ func TestFailoverChartDataModes(t *testing.T) {
 	mockOnly := startKlineMockTDX(t, nil)
 	backupOnly := NewTDXProvider([]string{mockOnly.addr}, 2*time.Second)
 	foTDX := NewFailoverQuoteProvider(countingPrimary, backupOnly, FailoverTDXOnly)
-	if pts, _, _, _, err := foTDX.FetchMinute(ctx, "000001"); err != nil || len(pts) != 2 {
+	if pts, _, _, _, err := foTDX.FetchMinute(ctx, "000001"); err != nil || len(pts) != 3 {
 		t.Fatalf("tdx_only minute: err=%v len=%d", err, len(pts))
 	}
 	if _, _, err := foTDX.FetchDailyKline(ctx, "000001", 320, "qfq"); err != nil {

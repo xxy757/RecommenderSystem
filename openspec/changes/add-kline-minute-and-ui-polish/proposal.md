@@ -11,7 +11,7 @@
 
 ## What Changes
 
-- **Go 后端**：新增 `internal/model/kline.go`、`internal/store/kline.go`（独立表 `hub_kline_daily`，绝不污染未复权 `hub_daily_bars`）、腾讯分时/前复权日 K 与 TDX `0x051D`/`0x052D` 备源 Failover、`Collector.BackfillFocusKlines` 重点池一年日线自动补齐、`GET /api/v1/market/minute/{code}` 与 `GET /api/v1/market/kline/{code}`（复盘与 `readonly=true` 零副作用且严格 `<= date` 截断）；修复 `HotStore` 盘后不追加脏封单点及 `EastMoneyProvider.FetchIntradayAlerts` 3 字段解析与可读文案格式化。
+- **Go 后端**：新增 `internal/model/kline.go`、`internal/store/kline.go`（独立表 `hub_kline_daily`，绝不污染未复权 `hub_daily_bars`）、腾讯分时/前复权日 K 与 TDX `0x0537`/`0x052D` 备源 Failover、`Collector.BackfillFocusKlines` 重点池一年日线自动补齐、`GET /api/v1/market/minute/{code}` 与 `GET /api/v1/market/kline/{code}`（复盘与 `readonly=true` 零副作用且严格 `<= date` 截断）；修复 `HotStore` 盘后不追加脏封单点及 `EastMoneyProvider.FetchIntradayAlerts` 3 字段解析与可读文案格式化。
 - **macOS 客户端**：在 `FocusMonitor` 卡片新增 `分时（默认） | 日K | 封单轨迹` 三切换 Tab（ECharts 标准分时与前复权日 K + MA5/10/20/60 + 滚轮缩放默认近 90 天 + `reqSeq`/`AbortController` 防竞态），修复 `.focus-layout` 底部统计栏裁切与 `AlertsRail` 异动明细兜底格式化。
 
 ### 明确不做

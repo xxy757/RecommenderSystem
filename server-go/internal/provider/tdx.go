@@ -503,7 +503,7 @@ func (p *TDXProvider) FetchStockTicks(ctx context.Context, code string, tradeDat
 
 var _ ChartDataProvider = (*TDXProvider)(nil)
 
-// FetchMinute fetches the current trading day's intraday minute chart via TDX 0x051d.
+// FetchMinute fetches the current trading day's intraday minute chart via TDX 0x0537.
 func (p *TDXProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
 	sec, ok := tdxSecurityFromCode(code)
 	if !ok {

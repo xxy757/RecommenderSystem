@@ -4,6 +4,34 @@
 
 ---
 
+## [v0.3.1] - 2026-12-21
+
+**主题**：标准分时图、320 日前复权日 K 线、重点池一年日线自动补齐与客户端看盘体验打磨
+
+### 新增与改进
+- **标准当日分时图与 320 日前复权日 K 线后端（Go `server-go/`）**
+  - 新增契约模型 `internal/model/kline.go` 与独立冷库表 `hub_kline_daily`（`internal/store/kline.go`，与未复权 `hub_daily_bars` 物理隔离，绝不污染 `focus.rolling.v1` 滚动规则）。
+  - 腾讯主源（`web.ifzq.gtimg.cn` 分时与 `qfq` 前复权日 K）+ 通达信 TCP 备源（`0x0537` 分时 / `0x052D` 日 K）统一接入 `FailoverQuoteProvider`，遵循 `HUB_TDX_MODE` 自动故障转移。
+  - 新增只读端点 `GET /api/v1/market/minute/{code}` 与 `GET /api/v1/market/kline/{code}`（默认 `days=320`、上限 `640`、默认 `adjust=qfq`），历史复盘与 `readonly=true` 严格只读冷库、按 `<= date` 截断且零外网/零写库副作用。
+- **重点监控池 1 年日 K 线自动补齐**
+  - `Collector.BackfillFocusKlines(ctx, 320)` 自动扫描滚动重点池全部成员（涨停、炸板、自选及累计涨幅达标股），仅对冷库不足 `240` 根或落后最新交易日的标的温和节流补齐 320 个交易日前复权日 K 线，接入启动热身与盘后归档流程。
+- **macOS 客户端涨停焦点三态图表切换（`client-macos/`）**
+  - `FocusMonitor` 中心主图新增 **`分时`（默认）| `日K` | `封单轨迹`** 三切换，并严格纳入 `reqSeq` + `AbortController` + `(code, date, mode)` 防竞态校验：
+    - `分时`：标准 A 股分时（价格线 + 黄色 VWAP 均价线 + 昨收基准虚线 + 底部分钟红绿量柱，固定 09:30–11:30 / 13:00–15:00 241 分钟坐标轴）。
+    - `日K`：前复权红涨绿跌蜡烛图 + `MA5 / MA10 / MA20 / MA60` + 成交量副图 + 鼠标滚轮与滑块缩放（默认视野展示最近 90 天，可拉远查看全部 320 天；复盘模式按 `<= 复盘日期` 严格截断）。
+    - `封单轨迹`：保留原有双轴买一封单金额与分时涨幅曲线。
+
+### 缺陷修复
+- **盘后封单轨迹防脏点**：`HotStore.UpdateFocusStockData` 优先使用 `quote_time` 作为封单时间点，在 `phase == "closed"` 且已有收盘点后强刷不再追加 `21:18` 等盘后时钟时间点。
+- **东财异动雷达可读格式化**：修复 `EastMoneyProvider.FetchIntradayAlerts` 对 3 字段异动（如 `8201` 火箭发射、`8202` 快速反弹等）的涨跌幅解析与中文明细格式化，同时在客户端 `AlertsRail` 增加兜底格式化 `formatAlertDetail`。
+- **涨停焦点底栏防裁切**：修正 `client-macos/src/styles/app.css` 中 `.focus-layout` 与图表容器弹性约束，真 Chrome CDP 验证 `1280×800` / `1440×900` / `1440×1000` 下底部 `.focus-metrics-bar` 均完整可见。
+
+### 架构与验收
+- 架构防漂移门禁升级至 **`2026-12-21.5`**（新增 4 组 Go/TS 分时与日 K 契约，`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
+- Go 全 10 包 `-race` + `go vet` 通过；Python 235 passed；客户端 `tsc` + `vite build` + 真 Chrome CDP **7/7** 场景全绿；OpenSpec `add-kline-minute-and-ui-polish` 严格校验通过。
+
+---
+
 ## [v0.3.0] - 2026-12-21
 
 **主题**：数据源抗断连（TDX TCP 备源）、千股监控池容量核验与量化实盘口径收口（Batch 4）

@@ -727,7 +727,7 @@ func tdxSecurityFromCode(raw string) (TDXSecurity, bool) {
 	}
 }
 
-// BuildGetMinuteTimeDataRequest builds a TDX cmd 0x051d intraday minute chart request frame.
+// BuildGetMinuteTimeDataRequest builds a TDX cmd 0x0537 intraday minute chart request frame.
 func BuildGetMinuteTimeDataRequest(market int, code string) ([]byte, error) {
 	if len(code) != 6 {
 		return nil, fmt.Errorf("tdx: invalid code %q", code)
@@ -736,14 +736,15 @@ func BuildGetMinuteTimeDataRequest(market int, code string) ([]byte, error) {
 	copy(pkt[0:6], []byte{0x0c, 0x02, 0x00, 0x00, 0x00, 0x01})
 	binary.LittleEndian.PutUint16(pkt[6:8], 14)
 	binary.LittleEndian.PutUint16(pkt[8:10], 14)
-	binary.LittleEndian.PutUint16(pkt[10:12], 0x051d)
+	binary.LittleEndian.PutUint16(pkt[10:12], 0x0537)
 	binary.LittleEndian.PutUint16(pkt[12:14], uint16(market))
 	copy(pkt[14:20], code)
 	return pkt, nil
 }
 
-// ParseGetMinuteTimeData parses a TDX 0x051d minute response into MinutePoints.
-// TDX returns 240 (or 241) minute slots with delta-encoded prices (in 1/100 yuan) and volume.
+// ParseGetMinuteTimeData parses a TDX 0x0537 minute response into MinutePoints.
+// TDX returns 240 (or 241) minute slots where i==0 carries basePriceRaw (1/100 yuan) and
+// baseAvgRaw (1/10000 yuan), and subsequent slots i>0 carry signed offsets relative to i==0.
 func ParseGetMinuteTimeData(body []byte) ([]model.MinutePoint, error) {
 	if len(body) < 4 {
 		return nil, fmt.Errorf("tdx: short minute body (%d bytes)", len(body))
@@ -751,16 +752,18 @@ func ParseGetMinuteTimeData(body []byte) ([]model.MinutePoint, error) {
 	n := int(binary.LittleEndian.Uint16(body[0:2]))
 	pos := 4 // skip count + 2 reserved bytes
 	points := make([]model.MinutePoint, 0, n)
-	lastPriceRaw := int64(0)
+	var basePriceRaw int64
+	var baseAvgRaw int64
 	var cumVol int64
 	var cumAmount float64
 	for i := 0; i < n; i++ {
-		priceDelta, next, err := ReadVarInt(body, pos)
+		priceVal, next, err := ReadVarInt(body, pos)
 		if err != nil {
 			return nil, err
 		}
 		pos = next
-		if _, next, err = ReadVarInt(body, pos); err != nil { // reversed1
+		avgVal, next, err := ReadVarInt(body, pos)
+		if err != nil {
 			return nil, err
 		}
 		pos = next
@@ -769,8 +772,20 @@ func ParseGetMinuteTimeData(body []byte) ([]model.MinutePoint, error) {
 			return nil, err
 		}
 		pos = next
-		lastPriceRaw += priceDelta
-		price := float64(lastPriceRaw) / 100.0
+		var priceRaw int64
+		var avgRaw int64
+		if i == 0 {
+			basePriceRaw = priceVal
+			baseAvgRaw = avgVal
+			priceRaw = basePriceRaw
+			avgRaw = baseAvgRaw
+		} else {
+			priceRaw = basePriceRaw + priceVal
+			if baseAvgRaw > 0 {
+				avgRaw = baseAvgRaw + avgVal
+			}
+		}
+		price := float64(priceRaw) / 100.0
 		if vol < 0 {
 			vol = 0
 		}
@@ -778,7 +793,9 @@ func ParseGetMinuteTimeData(body []byte) ([]model.MinutePoint, error) {
 		cumVol += vol
 		cumAmount += amount
 		avgPrice := price
-		if cumVol > 0 && cumAmount > 0 {
+		if avgRaw > 0 {
+			avgPrice = Round2(float64(avgRaw) / 10000.0)
+		} else if cumVol > 0 && cumAmount > 0 {
 			avgPrice = Round2(cumAmount / (float64(cumVol) * 100.0))
 		}
 		points = append(points, model.MinutePoint{
