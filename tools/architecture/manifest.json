@@ -1,0 +1,1382 @@
+{
+  "version": "2026-12-21.1",
+  "spec_path": "openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md",
+  "tickets": {
+    "XUE-22": {
+      "url": "https://linear.app/xxxue/issue/XUE-22",
+      "role": "architecture governance parent"
+    },
+    "XUE-23": {
+      "url": "https://linear.app/xxxue/issue/XUE-23",
+      "role": "architecture checks and baseline exceptions"
+    },
+    "XUE-15": {
+      "url": "https://linear.app/xxxue/issue/XUE-15",
+      "role": "single orchestration entry"
+    },
+    "XUE-17": {
+      "url": "https://linear.app/xxxue/issue/XUE-17",
+      "role": "model time and sample boundaries"
+    },
+    "XUE-24": {
+      "url": "https://linear.app/xxxue/issue/XUE-24",
+      "role": "calendar T+1 labels and tracking"
+    },
+    "XUE-25": {
+      "url": "https://linear.app/xxxue/issue/XUE-25",
+      "role": "snapshot quality and publish contract"
+    },
+    "XUE-26": {
+      "url": "https://linear.app/xxxue/issue/XUE-26",
+      "role": "sentiment formula and rule extraction"
+    },
+    "XUE-27": {
+      "url": "https://linear.app/xxxue/issue/XUE-27",
+      "role": "high-frequency capacity and history ingest"
+    },
+    "XUE-29": {
+      "url": "https://linear.app/xxxue/issue/XUE-29",
+      "role": "read-only tool contract and query side effects"
+    }
+  },
+  "layers": {
+    "go": {
+      "model": [
+        "github.com/stockadvisor/server-go/internal/model"
+      ],
+      "calendar": [
+        "github.com/stockadvisor/server-go/internal/calendar"
+      ],
+      "config": [
+        "github.com/stockadvisor/server-go/internal/config"
+      ],
+      "provider": [
+        "github.com/stockadvisor/server-go/internal/provider"
+      ],
+      "store": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "engine": [
+        "github.com/stockadvisor/server-go/internal/engine"
+      ],
+      "scheduler": [
+        "github.com/stockadvisor/server-go/internal/scheduler"
+      ],
+      "worker": [
+        "github.com/stockadvisor/server-go/internal/worker"
+      ],
+      "api": [
+        "github.com/stockadvisor/server-go/internal/api"
+      ],
+      "agent": [
+        "github.com/stockadvisor/server-go/internal/agent",
+        "github.com/stockadvisor/server-go/internal/agents",
+        "github.com/stockadvisor/server-go/internal/research"
+      ],
+      "cmd": [
+        "github.com/stockadvisor/server-go/cmd"
+      ],
+      "indicators": [
+        "github.com/stockadvisor/server-go/internal/indicators"
+      ]
+    },
+    "python": {
+      "config": [
+        "app.config"
+      ],
+      "models": [
+        "app.models"
+      ],
+      "utils": [
+        "app.utils"
+      ],
+      "schemas": [
+        "app.schemas"
+      ],
+      "external": [
+        "app.external"
+      ],
+      "ml": [
+        "app.ml"
+      ],
+      "repository": [
+        "app.repository"
+      ],
+      "services": [
+        "app.services"
+      ],
+      "api": [
+        "app.api"
+      ],
+      "entry": [
+        "app.main",
+        "run_pipeline",
+        "scheduler",
+        "pull_history",
+        "main"
+      ],
+      "history": [
+        "focus_archive",
+        "history_build",
+        "history_source",
+        "history_verify",
+        "history_view"
+      ],
+      "research": [
+        "agents",
+        "research",
+        "app.agent",
+        "app.agents",
+        "app.research"
+      ],
+      "indicators": [
+        "app.indicators"
+      ]
+    },
+    "ts": {
+      "types": [
+        "client-macos/src/types/"
+      ],
+      "utils": [
+        "client-macos/src/utils/"
+      ],
+      "services": [
+        "client-macos/src/services/"
+      ],
+      "context": [
+        "client-macos/src/context/"
+      ],
+      "components": [
+        "client-macos/src/components/"
+      ],
+      "pages": [
+        "client-macos/src/pages/"
+      ],
+      "app": [
+        "client-macos/src/App.tsx",
+        "client-macos/src/main.tsx"
+      ],
+      "research": [
+        "client-macos/src/agent",
+        "client-macos/src/agents",
+        "client-macos/src/research"
+      ]
+    }
+  },
+  "dependency_rules": [
+    {
+      "id": "G1-PY-SCHEMAS",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "schemas"
+      ],
+      "forbid": [
+        "config",
+        "models",
+        "utils",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "contracts",
+      "exit": "keep public response schemas free of runtime modules"
+    },
+    {
+      "id": "G1-PY-CONFIG",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "config"
+      ],
+      "forbid": [
+        "models",
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "config",
+      "exit": "keep configuration a leaf module"
+    },
+    {
+      "id": "G1-PY-MODELS",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "models"
+      ],
+      "forbid": [
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "models",
+      "exit": "keep ORM/value definitions below repository"
+    },
+    {
+      "id": "G1-PY-UTILS",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "utils"
+      ],
+      "forbid": [
+        "models",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-24",
+      "owner": "utils",
+      "exit": "remove DB access from date utilities and use exchange calendar"
+    },
+    {
+      "id": "G1-PY-EXTERNAL",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "external"
+      ],
+      "forbid": [
+        "models",
+        "utils",
+        "schemas",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "external",
+      "exit": "adapters only depend on config and third-party payloads"
+    },
+    {
+      "id": "G1-PY-ML",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "ml"
+      ],
+      "forbid": [
+        "schemas",
+        "external",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research"
+      ],
+      "ticket": "XUE-17",
+      "owner": "ml",
+      "exit": "research reads explicit read views, not services or credential adapters"
+    },
+    {
+      "id": "G1-PY-REPOSITORY",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "repository"
+      ],
+      "forbid": [
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "repository",
+      "exit": "repositories stay below services and external adapters"
+    },
+    {
+      "id": "G1-PY-SERVICES",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "services"
+      ],
+      "forbid": [
+        "api",
+        "entry",
+        "history",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "services",
+      "exit": "services never depend on HTTP or CLI entrypoints"
+    },
+    {
+      "id": "G1-PY-API",
+      "analyzer": "python",
+      "mode": "direct",
+      "from": [
+        "api"
+      ],
+      "forbid": [
+        "external",
+        "ml",
+        "repository",
+        "models",
+        "history",
+        "entry",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-29",
+      "owner": "api",
+      "exit": "route query handlers through services/read views, not repositories or model code"
+    },
+    {
+      "id": "G1-PY-ENTRY",
+      "analyzer": "python",
+      "mode": "direct",
+      "from": [
+        "entry"
+      ],
+      "forbid": [
+        "external",
+        "ml",
+        "repository",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "entry",
+      "exit": "entrypoints compose services only"
+    },
+    {
+      "id": "G1-PY-HISTORY",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "history"
+      ],
+      "forbid": [
+        "models",
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-25",
+      "owner": "history",
+      "exit": "history tooling stays an isolated publish command over files and DuckDB"
+    },
+    {
+      "id": "G1-PY-RESEARCH",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "research"
+      ],
+      "forbid": [
+        "models",
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "indicators"
+      ],
+      "ticket": "XUE-29",
+      "owner": "research",
+      "exit": "assistant/research consumes authorized read contracts, never production writers"
+    },
+    {
+      "id": "G1-GO-CORE",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "model",
+        "calendar",
+        "config"
+      ],
+      "forbid": [
+        "provider",
+        "store",
+        "engine",
+        "scheduler",
+        "worker",
+        "api",
+        "agent",
+        "cmd",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "model",
+      "exit": "shared value types and calendar stay below runtime layers"
+    },
+    {
+      "id": "G1-GO-PROVIDER",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "provider"
+      ],
+      "forbid": [
+        "store",
+        "engine",
+        "scheduler",
+        "worker",
+        "api",
+        "agent",
+        "cmd",
+        "indicators"
+      ],
+      "ticket": "XUE-23",
+      "owner": "provider",
+      "exit": "adapters return payloads and never call storage or services"
+    },
+    {
+      "id": "G1-GO-STORE",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "store"
+      ],
+      "forbid": [
+        "provider",
+        "engine",
+        "scheduler",
+        "worker",
+        "api",
+        "agent",
+        "cmd",
+        "indicators"
+      ],
+      "ticket": "XUE-26",
+      "owner": "store",
+      "exit": "move limit rules/scoring out of persistence and remove provider imports"
+    },
+    {
+      "id": "G1-GO-ENGINE",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "engine"
+      ],
+      "forbid": [
+        "provider",
+        "store",
+        "api",
+        "scheduler",
+        "worker",
+        "agent",
+        "cmd"
+      ],
+      "ticket": "XUE-26",
+      "owner": "engine",
+      "exit": "move ingestion collector to port adapter and metrics off SQL/network"
+    },
+    {
+      "id": "G1-GO-SCHEDULER",
+      "analyzer": "go",
+      "mode": "direct",
+      "from": [
+        "scheduler"
+      ],
+      "forbid": [
+        "provider",
+        "api",
+        "agent",
+        "cmd"
+      ],
+      "ticket": "XUE-15",
+      "owner": "scheduler",
+      "exit": "scheduler only invokes app orchestration Run contract"
+    },
+    {
+      "id": "G1-GO-WORKER",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "worker"
+      ],
+      "forbid": [
+        "provider",
+        "store",
+        "engine",
+        "scheduler",
+        "api",
+        "agent",
+        "cmd",
+        "indicators"
+      ],
+      "ticket": "XUE-15",
+      "owner": "worker",
+      "exit": "worker invokes Python job with snapshot inputs only"
+    },
+    {
+      "id": "G1-GO-API",
+      "analyzer": "go",
+      "mode": "direct",
+      "from": [
+        "api"
+      ],
+      "forbid": [
+        "provider",
+        "engine",
+        "worker",
+        "scheduler",
+        "agent",
+        "cmd",
+        "indicators"
+      ],
+      "ticket": "XUE-29",
+      "owner": "api",
+      "exit": "GET handlers read projections; refresh/run become explicit commands"
+    },
+    {
+      "id": "G1-GO-AGENT",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "agent"
+      ],
+      "forbid": [
+        "provider",
+        "store",
+        "engine",
+        "scheduler",
+        "worker",
+        "api",
+        "cmd"
+      ],
+      "ticket": "XUE-29",
+      "owner": "agent",
+      "exit": "assistant uses read-only tool contracts only"
+    },
+    {
+      "id": "G1-TS-TYPES",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "types"
+      ],
+      "forbid": [
+        "utils",
+        "services",
+        "context",
+        "components",
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-types",
+      "exit": "shared DTO/type declarations stay runtime-free"
+    },
+    {
+      "id": "G1-TS-UTILS",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "utils"
+      ],
+      "forbid": [
+        "services",
+        "context",
+        "components",
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-utils",
+      "exit": "presentation helpers do not call network or UI state"
+    },
+    {
+      "id": "G1-TS-SERVICES",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "services"
+      ],
+      "forbid": [
+        "context",
+        "components",
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-services",
+      "exit": "transport modules are not imported by UI layer in reverse"
+    },
+    {
+      "id": "G1-TS-CONTEXT",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "context"
+      ],
+      "forbid": [
+        "components",
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-context",
+      "exit": "state container stays below UI components and pages"
+    },
+    {
+      "id": "G1-TS-COMPONENTS",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "components"
+      ],
+      "forbid": [
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-components",
+      "exit": "components do not depend on pages or app shell"
+    },
+    {
+      "id": "G1-TS-PAGES",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "pages"
+      ],
+      "forbid": [
+        "pages",
+        "app",
+        "research"
+      ],
+      "ticket": "XUE-23",
+      "owner": "client-pages",
+      "exit": "pages stay siblings and do not import each other"
+    },
+    {
+      "id": "G1-TS-RESEARCH",
+      "analyzer": "ts",
+      "mode": "transitive",
+      "from": [
+        "research"
+      ],
+      "forbid": [
+        "app",
+        "pages",
+        "context",
+        "components"
+      ],
+      "ticket": "XUE-29",
+      "owner": "client-research",
+      "exit": "optional research UI stays separately mountable"
+    },
+    {
+      "id": "G1-PY-INDICATORS",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "indicators"
+      ],
+      "forbid": [
+        "config",
+        "models",
+        "utils",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research"
+      ],
+      "ticket": "XUE-26",
+      "owner": "indicators",
+      "exit": "pure indicator calculation consumes explicit value inputs and shared schemas only"
+    },
+    {
+      "id": "G1-GO-INDICATORS",
+      "analyzer": "go",
+      "mode": "transitive",
+      "from": [
+        "indicators"
+      ],
+      "forbid": [
+        "config",
+        "provider",
+        "store",
+        "engine",
+        "scheduler",
+        "worker",
+        "api",
+        "agent",
+        "cmd"
+      ],
+      "ticket": "XUE-26",
+      "owner": "indicators",
+      "exit": "pure indicator calculation imports only shared value types/calendar, no storage/network/runtime"
+    }
+  ],
+  "dependency_exceptions": [
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-UTILS",
+      "from": "app.utils.trade_date",
+      "to": "app.models.orm",
+      "file": "app/utils/trade_date.py",
+      "ticket": "XUE-24",
+      "exit": "replace DB lookup in date utility with exchange trading calendar"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.debug",
+      "to": "app.repository",
+      "file": "app/api/debug.py",
+      "ticket": "XUE-29",
+      "exit": "route debug query through read-only service/view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.debug",
+      "to": "app.models.orm",
+      "file": "app/api/debug.py",
+      "ticket": "XUE-29",
+      "exit": "route debug query through read-only service/view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.predictions",
+      "to": "app.repository",
+      "file": "app/api/predictions.py",
+      "ticket": "XUE-29",
+      "exit": "route prediction query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.predictions",
+      "to": "app.repository.prediction_repo",
+      "file": "app/api/predictions.py",
+      "ticket": "XUE-29",
+      "exit": "route prediction query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.predictions",
+      "to": "app.models.orm",
+      "file": "app/api/predictions.py",
+      "ticket": "XUE-29",
+      "exit": "route prediction query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.recommendations",
+      "to": "app.repository",
+      "file": "app/api/recommendations.py",
+      "ticket": "XUE-29",
+      "exit": "route recommendation query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.recommendations",
+      "to": "app.repository.recommendation_repo",
+      "file": "app/api/recommendations.py",
+      "ticket": "XUE-29",
+      "exit": "route recommendation query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.recommendations",
+      "to": "app.repository.sentiment_repo",
+      "file": "app/api/recommendations.py",
+      "ticket": "XUE-29",
+      "exit": "route recommendation query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.tracking",
+      "to": "app.repository",
+      "file": "app/api/tracking.py",
+      "ticket": "XUE-29",
+      "exit": "route tracking query through service/read view"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G1-PY-API",
+      "from": "app.api.tracking",
+      "to": "app.repository.track_repo",
+      "file": "app/api/tracking.py",
+      "ticket": "XUE-29",
+      "exit": "route tracking query through service/read view"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-STORE",
+      "from": "github.com/stockadvisor/server-go/internal/store",
+      "to": "github.com/stockadvisor/server-go/internal/provider",
+      "file": "server-go/internal/store/hot.go",
+      "ticket": "XUE-26",
+      "exit": "inject limit rules value object; remove provider dependency from persistence"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-STORE",
+      "from": "github.com/stockadvisor/server-go/internal/store",
+      "to": "github.com/stockadvisor/server-go/internal/provider",
+      "file": "server-go/internal/store/rolling.go",
+      "ticket": "XUE-26",
+      "exit": "move rolling decision out of store; remove provider dependency"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-STORE",
+      "from": "github.com/stockadvisor/server-go/internal/store",
+      "to": "github.com/stockadvisor/server-go/internal/provider",
+      "file": "server-go/internal/store/sqlite.go",
+      "ticket": "XUE-26",
+      "exit": "keep sqlite store free of provider types/limit rules"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-ENGINE",
+      "from": "github.com/stockadvisor/server-go/internal/engine",
+      "to": "github.com/stockadvisor/server-go/internal/provider",
+      "file": "server-go/internal/engine/collector.go",
+      "ticket": "XUE-26",
+      "exit": "move ingestion collector into port adapter"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-ENGINE",
+      "from": "github.com/stockadvisor/server-go/internal/engine",
+      "to": "github.com/stockadvisor/server-go/internal/store",
+      "file": "server-go/internal/engine/collector.go",
+      "ticket": "XUE-26",
+      "exit": "split metrics from persistence writes and inject repository port"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-API",
+      "from": "github.com/stockadvisor/server-go/internal/api",
+      "to": "github.com/stockadvisor/server-go/internal/engine",
+      "file": "server-go/internal/api/router.go",
+      "ticket": "XUE-29",
+      "exit": "move refresh side effects out of GET handlers into explicit command"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-API",
+      "from": "github.com/stockadvisor/server-go/internal/api",
+      "to": "github.com/stockadvisor/server-go/internal/provider",
+      "file": "server-go/internal/api/router.go",
+      "ticket": "XUE-29",
+      "exit": "sector constituent fetch becomes explicit command/read projection"
+    },
+    {
+      "analyzer": "go",
+      "rule": "G1-GO-API",
+      "from": "github.com/stockadvisor/server-go/internal/api",
+      "to": "github.com/stockadvisor/server-go/internal/worker",
+      "file": "server-go/internal/api/router.go",
+      "ticket": "XUE-15",
+      "exit": "route worker trigger through app orchestration signature"
+    }
+  ],
+  "external_rules": [
+    {
+      "id": "G5-PY-EXTERNAL",
+      "analyzer": "python",
+      "forbid": [
+        "openai",
+        "akshare",
+        "requests",
+        "urllib.request",
+        "urllib3",
+        "http.client",
+        "socket",
+        "subprocess"
+      ],
+      "allowed": {
+        "app.external.deepseek_client": [
+          "openai"
+        ],
+        "app.external.akshare_client": [
+          "akshare"
+        ],
+        "history_source": [
+          "requests",
+          "urllib3"
+        ],
+        "focus_archive": [
+          "urllib.request"
+        ]
+      },
+      "ticket": "XUE-29",
+      "owner": "boundaries",
+      "exit": "keep credentials/network SDKs inside approved adapters and offline history commands"
+    },
+    {
+      "id": "G5-GO-EXTERNAL",
+      "analyzer": "go",
+      "forbid": [
+        "net/http",
+        "os/exec",
+        "database/sql",
+        "modernc.org/sqlite"
+      ],
+      "allowed": {
+        "github.com/stockadvisor/server-go/internal/api": [
+          "net/http"
+        ],
+        "github.com/stockadvisor/server-go/internal/provider": [
+          "net/http"
+        ],
+        "github.com/stockadvisor/server-go/cmd/server": [
+          "net/http"
+        ],
+        "github.com/stockadvisor/server-go/internal/worker": [
+          "os/exec"
+        ],
+        "github.com/stockadvisor/server-go/internal/store": [
+          "database/sql",
+          "modernc.org/sqlite"
+        ]
+      },
+      "ticket": "XUE-29",
+      "owner": "boundaries",
+      "exit": "keep HTTP/SQL/process capabilities in their owning adapter packages"
+    },
+    {
+      "id": "G5-TS-EXTERNAL",
+      "analyzer": "ts",
+      "forbid": [
+        "fs",
+        "node:fs",
+        "child_process",
+        "node:child_process",
+        "net",
+        "node:net",
+        "http",
+        "node:http",
+        "https",
+        "node:https",
+        "dns",
+        "node:dns",
+        "tls",
+        "node:tls",
+        "worker_threads",
+        "node:worker_threads",
+        "openai",
+        "@anthropic-ai/sdk"
+      ],
+      "allowed": {},
+      "ticket": "XUE-29",
+      "owner": "client-boundary",
+      "exit": "desktop UI has no filesystem/process/network SDK access outside typed hub API"
+    }
+  ],
+  "table_owners": {
+    "daily_limit_up": {
+      "python": [
+        "app.repository.limit_up_repo"
+      ],
+      "go": []
+    },
+    "daily_sentiment": {
+      "python": [
+        "app.repository.sentiment_repo"
+      ],
+      "go": []
+    },
+    "stock_features": {
+      "python": [
+        "app.repository.feature_repo"
+      ],
+      "go": []
+    },
+    "model_predictions": {
+      "python": [
+        "app.repository.prediction_repo"
+      ],
+      "go": []
+    },
+    "recommendations": {
+      "python": [
+        "app.repository.recommendation_repo"
+      ],
+      "go": []
+    },
+    "track_results": {
+      "python": [
+        "app.repository.track_repo"
+      ],
+      "go": []
+    },
+    "hub_*": {
+      "python": [],
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ]
+    },
+    "dragons": {
+      "python": [
+        "history_build"
+      ],
+      "go": []
+    },
+    "coverage": {
+      "python": [
+        "history_build"
+      ],
+      "go": []
+    },
+    "pools": {
+      "python": [
+        "history_build"
+      ],
+      "go": []
+    },
+    "sectors": {
+      "python": [
+        "history_build"
+      ],
+      "go": []
+    },
+    "observations": {
+      "python": [
+        "history_build"
+      ],
+      "go": []
+    }
+  },
+  "table_write_helpers": [
+    "app.models.database:upsert"
+  ],
+  "table_exceptions": [
+    {
+      "analyzer": "python",
+      "table": "hub_daily_bars",
+      "symbol": "focus_archive:import_history",
+      "ticket": "XUE-25",
+      "exit": "route focus archive imports through published history snapshot interface"
+    },
+    {
+      "analyzer": "python",
+      "table": "hub_daily_bars",
+      "symbol": "history_build:sync",
+      "ticket": "XUE-25",
+      "exit": "replace direct sqlite sync with verified publish pointer handoff"
+    },
+    {
+      "analyzer": "python",
+      "table": "hub_focus_signals",
+      "symbol": "focus_archive:import_pools",
+      "ticket": "XUE-25",
+      "exit": "route pool archive writes through published snapshot interface"
+    },
+    {
+      "analyzer": "python",
+      "table": "hub_focus_signals",
+      "symbol": "history_build:sync",
+      "ticket": "XUE-25",
+      "exit": "replace direct sqlite sync with verified publish pointer handoff"
+    },
+    {
+      "analyzer": "python",
+      "table": "hub_adjustments",
+      "symbol": "history_build:sync",
+      "ticket": "XUE-25",
+      "exit": "replace direct sqlite sync with verified publish pointer handoff"
+    }
+  ],
+  "file_writer_owners": [
+    {
+      "analyzer": "python",
+      "symbol": "app.config:<module>",
+      "domain": "runtime_dirs",
+      "ticket": "XUE-23",
+      "exit": "configuration only ensures data/model roots"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "app.ml.trainer:save_model",
+      "domain": "model_artifacts",
+      "ticket": "XUE-23",
+      "exit": "model/importance artifacts remain owned by trainer"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "app.utils.logging_config:setup_logging",
+      "domain": "log_file",
+      "ticket": "XUE-23",
+      "exit": "logging configuration only rotates configured log file"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "focus_archive:export",
+      "domain": "history_focus_parquet",
+      "ticket": "XUE-25",
+      "exit": "focus export becomes published snapshot command"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "focus_archive:export.save",
+      "domain": "history_focus_parquet",
+      "ticket": "XUE-25",
+      "exit": "focus export becomes published snapshot command"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "focus_archive:main",
+      "domain": "history_raw",
+      "ticket": "XUE-25",
+      "exit": "bootstrap download becomes explicit import command"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_build:collections",
+      "domain": "history_normalized",
+      "ticket": "XUE-25",
+      "exit": "normalized outputs use immutable batch directory/manifest"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_build:build",
+      "domain": "history_duckdb",
+      "ticket": "XUE-25",
+      "exit": "DuckDB and exports use verified publish handoff"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.__init__",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.read",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.save",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.dump",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.pool",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:Source.job",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_source:collect_history",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "raw source staging remains isolated from published data"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_view:<module>",
+      "domain": "history_view",
+      "ticket": "XUE-23",
+      "exit": "read-only history view renders static index only"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/internal/store:ColdStore.AppendBooks",
+      "domain": "go_hub_files",
+      "ticket": "XUE-25",
+      "exit": "hub file writes go through snapshot publish directory"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/internal/store:OpenSQLite",
+      "domain": "go_hub_db",
+      "ticket": "XUE-25",
+      "exit": "hub sqlite opens under configured storage root"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/internal/worker:PythonWorker.run",
+      "domain": "command_launch",
+      "ticket": "XUE-15",
+      "exit": "worker launch remains single orchestrated command entry"
+    }
+  ],
+  "temporal_rules": [
+    {
+      "id": "G4-PY-DB-DATE",
+      "analyzer": "python",
+      "kind": "db_date_derivation",
+      "name_pattern": "^(next|following|last|prev).*(trading|trade|session).*(day|date)$",
+      "ticket": "XUE-24",
+      "owner": "labels",
+      "exit": "derive trading days from exchange calendar, never table rows"
+    },
+    {
+      "id": "G4-PY-IMPLICIT-MODEL",
+      "analyzer": "python",
+      "kind": "implicit_latest_model",
+      "ticket": "XUE-17",
+      "owner": "ml",
+      "exit": "predict/train must bind explicit model version path and cutoff"
+    }
+  ],
+  "temporal_exceptions": [
+    {
+      "analyzer": "python",
+      "rule": "G4-PY-DB-DATE",
+      "symbol": "app.utils.trade_date:get_next_trading_day",
+      "ticket": "XUE-24",
+      "exit": "replace DB search with exchange calendar and snapshot coverage check"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G4-PY-DB-DATE",
+      "symbol": "app.utils.trade_date:find_last_trading_day",
+      "ticket": "XUE-24",
+      "exit": "replace DB back-search with exchange calendar"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G4-PY-IMPLICIT-MODEL",
+      "symbol": "app.ml.trainer:load_model",
+      "ticket": "XUE-17",
+      "exit": "remove model_*.pkl latest glob fallback; require explicit version"
+    },
+    {
+      "analyzer": "python",
+      "rule": "G4-PY-IMPLICIT-MODEL",
+      "symbol": "app.ml.predictor:predict_for_date",
+      "ticket": "XUE-17",
+      "exit": "require explicit model path not later than prediction cutoff"
+    }
+  ],
+  "contracts_file": "tools/architecture/contracts.json",
+  "edge_baseline_file": "tools/architecture/dependency_baseline.json",
+  "limitations": [
+    "G3 checks declared public contracts extracted from Python Pydantic/ORM AST, Go model structs/consts and sentiment formula tokens, and TS exported types; it does not yet cover every WS payload variant, SQL migration semantics, or undocumented runtime JSON.",
+    "G4 statically checks DB-backed trade-date derivation and implicit latest-model loading; full calendar/training visibility/publication time correctness remains with XUE-24/XUE-17/XUE-25 runtime tests.",
+    "G5 checks static network/SDK isolation and runtime SQLite authorization on a temporary database; it is not a complete OS process/filesystem sandbox for a future agent runtime.",
+    "G6 checks manifest/exception governance and executable contract snapshots; it does not query live Linear state or deployment/spec review history.",
+    "Dependency gate covers current Go/Python/TS source roots including future agents/ and research/; generated/vendor/test/data directories are excluded."
+  ],
+  "shared_samples": [
+    {
+      "id": "sentiment-ws-envelope",
+      "path": "tools/architecture/samples/sentiment_ws_sample.json",
+      "channel": "sentiment",
+      "envelope_contract": "ts.WSEnvelope",
+      "data_contract": "ts.SentimentPoint",
+      "go_contract": "go.model.SentimentPoint",
+      "units": [
+        {
+          "path": "data.blink_rate",
+          "min": 0,
+          "max": 1,
+          "unit": "ratio 0..1"
+        },
+        {
+          "path": "data.sentiment_score",
+          "min": 0,
+          "max": 100,
+          "unit": "score 0..100"
+        },
+        {
+          "path": "data.total_amount_yi",
+          "min": 0,
+          "max": null,
+          "unit": "amount in 100M CNY (亿元), positive"
+        },
+        {
+          "path": "data.prev_zt_avg_pct",
+          "min": null,
+          "max": null,
+          "unit": "percentage points"
+        }
+      ],
+      "ticket": "XUE-26",
+      "exit": "keep Go model/WS envelope and TS WSEnvelope<SentimentPoint> aligned with fixed units"
+    }
+  ]
+}

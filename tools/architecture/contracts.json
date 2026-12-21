@@ -1,0 +1,3072 @@
+{
+  "format": 1,
+  "version": "2026-12-21.1",
+  "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
+  "contracts": {
+    "go.const.PoolType.PoolBroken": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"broken\""
+    },
+    "go.const.PoolType.PoolLimitDown": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"limit_down\""
+    },
+    "go.const.PoolType.PoolLimitUp": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"limit_up\""
+    },
+    "go.const.PoolType.PoolPrevLimitUp": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"prev_limit_up\""
+    },
+    "go.const.SectorKind.SectorConcept": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"concept\""
+    },
+    "go.const.SectorKind.SectorIndustry": {
+      "kind": "const",
+      "file": "server-go/internal/model/types.go",
+      "value": "\"industry\""
+    },
+    "go.formula.market.sentiment": {
+      "kind": "formula",
+      "file": "server-go/internal/store/hot.go",
+      "value": "func computeSentimentScore(up, down, lu, ld int, blinkRate, prevZTAvg float64) float64 { breadthScore := 50.0 if up+down > 0 { breadthScore = float64(up) / float64(up+down) * 100.0 } limitScore := 50.0 if lu+ld > 0 { limitScore = float64(lu) / float64(lu+ld) * 100.0 } sealScore := (1.0 - blinkRate) * 100.0 prevScore := math.Max(0, math.Min(100, 50.0+prevZTAvg*8.0)) composite := 0.35*breadthScore + 0.25*limitScore + 0.20*sealScore + 0.20*prevScore return provider.Round2(math.Max(0, math.Min(100, composite))) }"
+    },
+    "go.model.AlertEvent": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "CreatedAt": {
+          "tag": "json:\"created_at\"",
+          "type": "time.Time"
+        },
+        "Detail": {
+          "tag": "json:\"detail\"",
+          "type": "string"
+        },
+        "EventName": {
+          "tag": "json:\"event_name\"",
+          "type": "string"
+        },
+        "EventTime": {
+          "tag": "json:\"event_time\"",
+          "type": "string"
+        },
+        "EventType": {
+          "tag": "json:\"event_type\"",
+          "type": "string"
+        },
+        "ID": {
+          "tag": "json:\"id\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "Source": {
+          "tag": "json:\"source\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.DistributionBucket": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Count": {
+          "tag": "json:\"count\"",
+          "type": "int"
+        },
+        "Label": {
+          "tag": "json:\"label\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.FocusStockState": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Bid1SealYuan": {
+          "tag": "json:\"bid1_seal_yuan\"",
+          "type": "float64"
+        },
+        "BoardHeight": {
+          "tag": "json:\"board_height\"",
+          "type": "int"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "Industry": {
+          "tag": "json:\"industry\"",
+          "type": "string"
+        },
+        "LargeBuyYuan": {
+          "tag": "json:\"large_buy_yuan\"",
+          "type": "float64"
+        },
+        "LargeOrderCnt": {
+          "tag": "json:\"large_order_count\"",
+          "type": "int"
+        },
+        "LargeSellYuan": {
+          "tag": "json:\"large_sell_yuan\"",
+          "type": "float64"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "NetLargeYuan": {
+          "tag": "json:\"net_large_yuan\"",
+          "type": "float64"
+        },
+        "OpenCount": {
+          "tag": "json:\"open_count\"",
+          "type": "int"
+        },
+        "Quote": {
+          "tag": "json:\"quote,omitempty\"",
+          "type": "*StockQuote"
+        },
+        "RecentTicks": {
+          "tag": "json:\"recent_ticks,omitempty\"",
+          "type": "[]FocusTick"
+        },
+        "SealFloatRatio": {
+          "tag": "json:\"seal_float_ratio\"",
+          "type": "float64"
+        },
+        "SealHistory": {
+          "tag": "json:\"seal_history,omitempty\"",
+          "type": "[]SealPoint"
+        },
+        "Tags": {
+          "tag": "json:\"tags\"",
+          "type": "[]string"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "go.model.FocusTick": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "IsLargeOrder": {
+          "tag": "json:\"is_large_order\"",
+          "type": "bool"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "Side": {
+          "tag": "json:\"side\"",
+          "type": "string"
+        },
+        "TickTime": {
+          "tag": "json:\"tick_time\"",
+          "type": "string"
+        },
+        "TradeCount": {
+          "tag": "json:\"trade_count\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "VolumeLots": {
+          "tag": "json:\"volume_lots\"",
+          "type": "int64"
+        }
+      }
+    },
+    "go.model.FocusWindow": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "ExpiresOn": {
+          "tag": "json:\"expires_on,omitempty\"",
+          "type": "string"
+        },
+        "LastTriggerDate": {
+          "tag": "json:\"last_trigger_date,omitempty\"",
+          "type": "string"
+        },
+        "TriggerReason": {
+          "tag": "json:\"trigger_reason,omitempty\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.IndexQuote": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Change": {
+          "tag": "json:\"change\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "High": {
+          "tag": "json:\"high\"",
+          "type": "float64"
+        },
+        "Low": {
+          "tag": "json:\"low\"",
+          "type": "float64"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "Open": {
+          "tag": "json:\"open\"",
+          "type": "float64"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "PreClose": {
+          "tag": "json:\"pre_close\"",
+          "type": "float64"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "QuoteTime": {
+          "tag": "json:\"quote_time\"",
+          "type": "string"
+        },
+        "Symbol": {
+          "tag": "json:\"symbol\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.LimitPoolItem": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "BoardHeight": {
+          "tag": "json:\"board_height\"",
+          "type": "int"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "FirstBoardTime": {
+          "tag": "json:\"first_board_time\"",
+          "type": "string"
+        },
+        "FloatMarketCap": {
+          "tag": "json:\"float_market_cap\"",
+          "type": "float64"
+        },
+        "Industry": {
+          "tag": "json:\"industry\"",
+          "type": "string"
+        },
+        "LastBoardTime": {
+          "tag": "json:\"last_board_time\"",
+          "type": "string"
+        },
+        "LimitPrice": {
+          "tag": "json:\"limit_price\"",
+          "type": "float64"
+        },
+        "Market": {
+          "tag": "json:\"market\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "OpenCount": {
+          "tag": "json:\"open_count\"",
+          "type": "int"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "PoolType": {
+          "tag": "json:\"pool_type\"",
+          "type": "PoolType"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "SealAmountYuan": {
+          "tag": "json:\"seal_amount_yuan\"",
+          "type": "float64"
+        },
+        "StatBoards": {
+          "tag": "json:\"stat_boards\"",
+          "type": "int"
+        },
+        "StatDays": {
+          "tag": "json:\"stat_days\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "TurnoverRate": {
+          "tag": "json:\"turnover_rate\"",
+          "type": "float64"
+        }
+      }
+    },
+    "go.model.MarketOverview": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "BlinkRate": {
+          "tag": "json:\"blink_rate\"",
+          "type": "float64"
+        },
+        "BrokenCount": {
+          "tag": "json:\"broken_count\"",
+          "type": "int"
+        },
+        "Distribution": {
+          "tag": "json:\"distribution\"",
+          "type": "[]DistributionBucket"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "FlatCount": {
+          "tag": "json:\"flat_count\"",
+          "type": "int"
+        },
+        "Indices": {
+          "tag": "json:\"indices\"",
+          "type": "[]IndexQuote"
+        },
+        "LimitDownCount": {
+          "tag": "json:\"limit_down_count\"",
+          "type": "int"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "MaxBoardHeight": {
+          "tag": "json:\"max_board_height\"",
+          "type": "int"
+        },
+        "Phase": {
+          "tag": "json:\"phase\"",
+          "type": "string"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct\"",
+          "type": "float64"
+        },
+        "SentimentScore": {
+          "tag": "json:\"sentiment_score\"",
+          "type": "float64"
+        },
+        "TotalAmountYi": {
+          "tag": "json:\"total_amount_yi\"",
+          "type": "float64"
+        },
+        "TotalStocks": {
+          "tag": "json:\"total_stocks\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "go.model.OrderLevel": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "VolumeLots": {
+          "tag": "json:\"volume_lots\"",
+          "type": "int64"
+        }
+      }
+    },
+    "go.model.PredictionItem": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "LimitUpProb": {
+          "tag": "json:\"limit_up_prob\"",
+          "type": "float64"
+        },
+        "ModelVersion": {
+          "tag": "json:\"model_version\"",
+          "type": "string"
+        },
+        "Rank": {
+          "tag": "json:\"rank\"",
+          "type": "int"
+        },
+        "StockCode": {
+          "tag": "json:\"stock_code\"",
+          "type": "string"
+        },
+        "StockName": {
+          "tag": "json:\"stock_name\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.ProviderHealth": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "ConsecutiveErrs": {
+          "tag": "json:\"consecutive_errors\"",
+          "type": "int"
+        },
+        "LastError": {
+          "tag": "json:\"last_error,omitempty\"",
+          "type": "string"
+        },
+        "LastErrorAt": {
+          "tag": "json:\"last_error_at,omitempty\"",
+          "type": "time.Time"
+        },
+        "LastLatencyMs": {
+          "tag": "json:\"last_latency_ms\"",
+          "type": "int64"
+        },
+        "LastSuccessAt": {
+          "tag": "json:\"last_success_at,omitempty\"",
+          "type": "time.Time"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "Status": {
+          "tag": "json:\"status\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.RecommendationItem": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "ModelProb": {
+          "tag": "json:\"model_prob\"",
+          "type": "*float64"
+        },
+        "Rank": {
+          "tag": "json:\"rank\"",
+          "type": "*int"
+        },
+        "Reason": {
+          "tag": "json:\"reason\"",
+          "type": "string"
+        },
+        "Risk": {
+          "tag": "json:\"risk\"",
+          "type": "string"
+        },
+        "StockCode": {
+          "tag": "json:\"stock_code\"",
+          "type": "string"
+        },
+        "StockName": {
+          "tag": "json:\"stock_name\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.SealPoint": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Ask1Price": {
+          "tag": "json:\"ask1_price\"",
+          "type": "float64"
+        },
+        "Ask1VolumeLots": {
+          "tag": "json:\"ask1_volume_lots\"",
+          "type": "int64"
+        },
+        "Bid1AmountYuan": {
+          "tag": "json:\"bid1_amount_yuan\"",
+          "type": "float64"
+        },
+        "Bid1Price": {
+          "tag": "json:\"bid1_price\"",
+          "type": "float64"
+        },
+        "Bid1VolumeLots": {
+          "tag": "json:\"bid1_volume_lots\"",
+          "type": "int64"
+        },
+        "IsSealed": {
+          "tag": "json:\"is_sealed\"",
+          "type": "bool"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "Time": {
+          "tag": "json:\"time\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.SectorInfo": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Change": {
+          "tag": "json:\"change\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "Kind": {
+          "tag": "json:\"kind\"",
+          "type": "SectorKind"
+        },
+        "LeaderCode": {
+          "tag": "json:\"leader_code\"",
+          "type": "string"
+        },
+        "LeaderName": {
+          "tag": "json:\"leader_name\"",
+          "type": "string"
+        },
+        "LeaderPct": {
+          "tag": "json:\"leader_pct\"",
+          "type": "float64"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "MainNetInflow": {
+          "tag": "json:\"main_net_inflow\"",
+          "type": "float64"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "SuperLargeInflow": {
+          "tag": "json:\"super_large_inflow\"",
+          "type": "float64"
+        },
+        "SuperLargePct": {
+          "tag": "json:\"super_large_pct\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "TurnoverRate": {
+          "tag": "json:\"turnover_rate\"",
+          "type": "float64"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "go.model.SentimentPoint": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "BlinkRate": {
+          "tag": "json:\"blink_rate\"",
+          "type": "float64"
+        },
+        "BrokenCount": {
+          "tag": "json:\"broken_count\"",
+          "type": "int"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "LimitDownCount": {
+          "tag": "json:\"limit_down_count\"",
+          "type": "int"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "MaxBoardHeight": {
+          "tag": "json:\"max_board_height\"",
+          "type": "int"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct\"",
+          "type": "float64"
+        },
+        "SentimentScore": {
+          "tag": "json:\"sentiment_score\"",
+          "type": "float64"
+        },
+        "TimeLabel": {
+          "tag": "json:\"time_label\"",
+          "type": "string"
+        },
+        "TotalAmountYi": {
+          "tag": "json:\"total_amount_yi\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.StockQuote": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Asks": {
+          "tag": "json:\"asks\"",
+          "type": "[5]OrderLevel"
+        },
+        "Bids": {
+          "tag": "json:\"bids\"",
+          "type": "[5]OrderLevel"
+        },
+        "Change": {
+          "tag": "json:\"change\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "FloatMarketCapYuan": {
+          "tag": "json:\"float_market_cap_yuan\"",
+          "type": "float64"
+        },
+        "High": {
+          "tag": "json:\"high\"",
+          "type": "float64"
+        },
+        "InnerVolLots": {
+          "tag": "json:\"inner_vol_lots\"",
+          "type": "int64"
+        },
+        "LimitDownPrice": {
+          "tag": "json:\"limit_down_price\"",
+          "type": "float64"
+        },
+        "LimitUpPrice": {
+          "tag": "json:\"limit_up_price\"",
+          "type": "float64"
+        },
+        "Low": {
+          "tag": "json:\"low\"",
+          "type": "float64"
+        },
+        "MainNetInflow": {
+          "tag": "json:\"main_net_inflow\"",
+          "type": "float64"
+        },
+        "Market": {
+          "tag": "json:\"market\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "Open": {
+          "tag": "json:\"open\"",
+          "type": "float64"
+        },
+        "OuterVolLots": {
+          "tag": "json:\"outer_vol_lots\"",
+          "type": "int64"
+        },
+        "PctChange": {
+          "tag": "json:\"pct_change\"",
+          "type": "float64"
+        },
+        "PreClose": {
+          "tag": "json:\"pre_close\"",
+          "type": "float64"
+        },
+        "Price": {
+          "tag": "json:\"price\"",
+          "type": "float64"
+        },
+        "QuoteTime": {
+          "tag": "json:\"quote_time\"",
+          "type": "string"
+        },
+        "SuperLargeInflow": {
+          "tag": "json:\"super_large_net_inflow\"",
+          "type": "float64"
+        },
+        "TotalMarketCapYuan": {
+          "tag": "json:\"total_market_cap_yuan\"",
+          "type": "float64"
+        },
+        "TurnoverRate": {
+          "tag": "json:\"turnover_rate\"",
+          "type": "float64"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        },
+        "VolumeLots": {
+          "tag": "json:\"volume_lots\"",
+          "type": "int64"
+        },
+        "VolumeRatio": {
+          "tag": "json:\"volume_ratio\"",
+          "type": "float64"
+        }
+      }
+    },
+    "go.model.SystemHealth": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "FocusPoolCount": {
+          "tag": "json:\"focus_pool_count\"",
+          "type": "int"
+        },
+        "Goroutines": {
+          "tag": "json:\"goroutines\"",
+          "type": "int"
+        },
+        "HotQuotesCount": {
+          "tag": "json:\"hot_quotes_count\"",
+          "type": "int"
+        },
+        "MemAllocMB": {
+          "tag": "json:\"mem_alloc_mb\"",
+          "type": "float64"
+        },
+        "MemSysMB": {
+          "tag": "json:\"mem_sys_mb\"",
+          "type": "float64"
+        },
+        "Phase": {
+          "tag": "json:\"phase\"",
+          "type": "string"
+        },
+        "Providers": {
+          "tag": "json:\"providers\"",
+          "type": "[]ProviderHealth"
+        },
+        "Service": {
+          "tag": "json:\"service\"",
+          "type": "string"
+        },
+        "Status": {
+          "tag": "json:\"status\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UptimeSec": {
+          "tag": "json:\"uptime_sec\"",
+          "type": "int64"
+        },
+        "Version": {
+          "tag": "json:\"version\"",
+          "type": "string"
+        },
+        "WSClients": {
+          "tag": "json:\"ws_clients\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.TrackResultItem": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "ClosePrice": {
+          "tag": "json:\"close_price\"",
+          "type": "*float64"
+        },
+        "CloseReturn": {
+          "tag": "json:\"close_return\"",
+          "type": "*float64"
+        },
+        "HighPrice": {
+          "tag": "json:\"high_price\"",
+          "type": "*float64"
+        },
+        "IsHit": {
+          "tag": "json:\"is_hit\"",
+          "type": "*int"
+        },
+        "MaxReturn": {
+          "tag": "json:\"max_return\"",
+          "type": "*float64"
+        },
+        "OpenPrice": {
+          "tag": "json:\"open_price\"",
+          "type": "*float64"
+        },
+        "RecDate": {
+          "tag": "json:\"rec_date\"",
+          "type": "string"
+        },
+        "RecRank": {
+          "tag": "json:\"rec_rank\"",
+          "type": "*int"
+        },
+        "StockCode": {
+          "tag": "json:\"stock_code\"",
+          "type": "string"
+        },
+        "StockName": {
+          "tag": "json:\"stock_name\"",
+          "type": "string"
+        },
+        "TrackDate": {
+          "tag": "json:\"track_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.TrackSummary": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "AvgCloseReturn": {
+          "tag": "json:\"avg_close_return\"",
+          "type": "float64"
+        },
+        "AvgMaxReturn": {
+          "tag": "json:\"avg_max_return\"",
+          "type": "float64"
+        },
+        "Details": {
+          "tag": "json:\"details\"",
+          "type": "[]TrackResultItem"
+        },
+        "EndDate": {
+          "tag": "json:\"end_date\"",
+          "type": "string"
+        },
+        "Evaluated": {
+          "tag": "json:\"evaluated\"",
+          "type": "int"
+        },
+        "HitRate": {
+          "tag": "json:\"hit_rate\"",
+          "type": "float64"
+        },
+        "Hits": {
+          "tag": "json:\"hits\"",
+          "type": "int"
+        },
+        "StartDate": {
+          "tag": "json:\"start_date\"",
+          "type": "string"
+        },
+        "Total": {
+          "tag": "json:\"total\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.WorkerStatus": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "FinishedAt": {
+          "tag": "json:\"finished_at,omitempty\"",
+          "type": "time.Time"
+        },
+        "LastError": {
+          "tag": "json:\"last_error,omitempty\"",
+          "type": "string"
+        },
+        "LastOutput": {
+          "tag": "json:\"last_output,omitempty\"",
+          "type": "string"
+        },
+        "LastRunDate": {
+          "tag": "json:\"last_run_date,omitempty\"",
+          "type": "string"
+        },
+        "LastStatus": {
+          "tag": "json:\"last_status,omitempty\"",
+          "type": "string"
+        },
+        "Running": {
+          "tag": "json:\"running\"",
+          "type": "bool"
+        },
+        "StartedAt": {
+          "tag": "json:\"started_at,omitempty\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "python.orm.daily_limit_up": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "daily_limit_up",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "trade_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "limit_up_time": {
+          "type": "String(16)",
+          "nullable": true,
+          "primary_key": false
+        },
+        "limit_up_rank": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "seal_amount": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "turn_over": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "float_market_cap": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "sector": {
+          "type": "String(64)",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "close_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "high_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "low_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "pre_close": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "volume": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "amount": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        },
+        "updated_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "DailyLimitUp"
+    },
+    "python.orm.daily_sentiment": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "daily_sentiment",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "trade_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "up_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "down_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "limit_up_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "limit_down_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "blinked_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "max_board_height": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "blink_rate": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "market_sent_idx": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        },
+        "updated_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "DailySentiment"
+    },
+    "python.orm.model_predictions": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "model_predictions",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "trade_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "limit_up_prob": {
+          "type": "Float",
+          "nullable": false,
+          "primary_key": false
+        },
+        "model_version": {
+          "type": "String(32)",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "ModelPrediction"
+    },
+    "python.orm.recommendations": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "recommendations",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "trade_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "reason": {
+          "type": "Text",
+          "nullable": true,
+          "primary_key": false
+        },
+        "risk": {
+          "type": "Text",
+          "nullable": true,
+          "primary_key": false
+        },
+        "model_prob": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "rank": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "Recommendation"
+    },
+    "python.orm.stock_features": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "stock_features",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "trade_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "board_time_minutes": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "seal_strength": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_first_board": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "board_height": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "turnover_rate": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "volume_ratio": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "sector_strength": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "gap_pct": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "day_range_pct": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "prev_limit_up_count": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "prev_blink_rate": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "prev_market_sent_idx": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "label": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        },
+        "updated_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "StockFeatures"
+    },
+    "python.orm.track_results": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "track_results",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "rec_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "track_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "open_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "high_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "close_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "max_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "close_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_hit": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "rec_rank": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "TrackResult"
+    },
+    "python.schema.DataMonitor": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "table_stats": {
+          "type": "List[TableStats]",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.PipelineRunResult": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "trade_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "steps": {
+          "type": "List[PipelineStepResult]",
+          "optional": false,
+          "required": true
+        },
+        "overall_status": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.PipelineStepResult": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "step": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "status": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "message": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.PipelineTriggerResponse": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "message": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "trade_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.PredictionList": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "trade_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "total_count": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        },
+        "top_predictions": {
+          "type": "List[PredictionOut]",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.PredictionOut": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "rank": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        },
+        "stock_code": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "stock_name": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "limit_up_prob": {
+          "type": "float",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.RecommendationOut": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "stock_code": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "stock_name": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "rank": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        },
+        "reason": {
+          "type": "Optional[str]",
+          "optional": true,
+          "required": false
+        },
+        "risk": {
+          "type": "Optional[str]",
+          "optional": true,
+          "required": false
+        },
+        "model_prob": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.TableStats": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "table_name": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "row_count": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.TodayRecommendations": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "trade_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "recommendations": {
+          "type": "List[RecommendationOut]",
+          "optional": false,
+          "required": true
+        },
+        "limit_up_count": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        },
+        "limit_down_count": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        },
+        "blink_rate": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "max_board_height": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.TrackResultOut": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "rec_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "track_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "stock_code": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "stock_name": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "rec_rank": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        },
+        "max_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "close_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "is_hit": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.TrackSummary": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "total": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        },
+        "hits": {
+          "type": "int",
+          "optional": false,
+          "required": true
+        },
+        "hit_rate": {
+          "type": "float",
+          "optional": false,
+          "required": true
+        },
+        "avg_max_return": {
+          "type": "float",
+          "optional": false,
+          "required": true
+        },
+        "avg_close_return": {
+          "type": "float",
+          "optional": false,
+          "required": true
+        },
+        "start_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "end_date": {
+          "type": "date",
+          "optional": false,
+          "required": true
+        },
+        "details": {
+          "type": "List[TrackResultOut]",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "ts.AlertEvent": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "id": {
+          "type": "string",
+          "optional": false
+        },
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "event_time": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "event_type": {
+          "type": "string",
+          "optional": false
+        },
+        "event_name": {
+          "type": "string",
+          "optional": false
+        },
+        "detail": {
+          "type": "string",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "source": {
+          "type": "string",
+          "optional": false
+        },
+        "created_at": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.AlertsResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "count": {
+          "type": "number",
+          "optional": false
+        },
+        "items": {
+          "type": "AlertEvent[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.AppSettings": {
+      "kind": "interface",
+      "file": "client-macos/src/services/config.ts",
+      "members": {
+        "activeProfile": {
+          "type": "ServerProfileId",
+          "optional": false
+        },
+        "profiles": {
+          "type": "Record<ServerProfileId,ServerProfile>",
+          "optional": false
+        },
+        "theme": {
+          "type": "ThemeMode",
+          "optional": false
+        },
+        "alertsRailOpen": {
+          "type": "boolean",
+          "optional": false
+        },
+        "notifyBrokenLimit": {
+          "type": "boolean",
+          "optional": false
+        },
+        "notifyLargeSweep": {
+          "type": "boolean",
+          "optional": false
+        },
+        "notifyWorkerDone": {
+          "type": "boolean",
+          "optional": false
+        },
+        "traySummaryEnabled": {
+          "type": "boolean",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.DistributionBucket": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "label": {
+          "type": "string",
+          "optional": false
+        },
+        "count": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.FocusArchiveResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "ticks": {
+          "type": "FocusTick[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.FocusListResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "count": {
+          "type": "number",
+          "optional": false
+        },
+        "items": {
+          "type": "FocusStockState[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.FocusStockState": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "industry": {
+          "type": "string",
+          "optional": false
+        },
+        "tags": {
+          "type": "string[]",
+          "optional": false
+        },
+        "board_height": {
+          "type": "number",
+          "optional": false
+        },
+        "open_count": {
+          "type": "number",
+          "optional": false
+        },
+        "quote": {
+          "type": "StockQuote",
+          "optional": true
+        },
+        "bid1_seal_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "seal_float_ratio": {
+          "type": "number",
+          "optional": false
+        },
+        "large_buy_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "large_sell_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "net_large_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "large_order_count": {
+          "type": "number",
+          "optional": false
+        },
+        "seal_history": {
+          "type": "SealPoint[]",
+          "optional": true
+        },
+        "recent_ticks": {
+          "type": "FocusTick[]",
+          "optional": true
+        },
+        "updated_at": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.FocusTick": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "tick_time": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "trade_count": {
+          "type": "number",
+          "optional": false
+        },
+        "side": {
+          "type": "\"B\"|\"S\"|\"N\"|string",
+          "optional": false
+        },
+        "is_large_order": {
+          "type": "boolean",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.IndexQuote": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "symbol": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "pre_close": {
+          "type": "number",
+          "optional": false
+        },
+        "open": {
+          "type": "number",
+          "optional": false
+        },
+        "high": {
+          "type": "number",
+          "optional": false
+        },
+        "low": {
+          "type": "number",
+          "optional": false
+        },
+        "change": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "quote_time": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.LimitPoolItem": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "pool_type": {
+          "type": "PoolType",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "market": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_price": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "float_market_cap": {
+          "type": "number",
+          "optional": false
+        },
+        "turnover_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "board_height": {
+          "type": "number",
+          "optional": false
+        },
+        "first_board_time": {
+          "type": "string",
+          "optional": false
+        },
+        "last_board_time": {
+          "type": "string",
+          "optional": false
+        },
+        "seal_amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "open_count": {
+          "type": "number",
+          "optional": false
+        },
+        "industry": {
+          "type": "string",
+          "optional": false
+        },
+        "stat_days": {
+          "type": "number",
+          "optional": false
+        },
+        "stat_boards": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.MarketOverview": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "phase": {
+          "type": "string",
+          "optional": false
+        },
+        "updated_at": {
+          "type": "string",
+          "optional": false
+        },
+        "indices": {
+          "type": "IndexQuote[]",
+          "optional": false
+        },
+        "total_stocks": {
+          "type": "number",
+          "optional": false
+        },
+        "up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "down_count": {
+          "type": "number",
+          "optional": false
+        },
+        "flat_count": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_down_count": {
+          "type": "number",
+          "optional": false
+        },
+        "broken_count": {
+          "type": "number",
+          "optional": false
+        },
+        "blink_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "max_board_height": {
+          "type": "number",
+          "optional": false
+        },
+        "prev_zt_avg_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "total_amount_yi": {
+          "type": "number",
+          "optional": false
+        },
+        "sentiment_score": {
+          "type": "number",
+          "optional": false
+        },
+        "distribution": {
+          "type": "DistributionBucket[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.OrderLevel": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_lots": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.PoolResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "pool_type": {
+          "type": "PoolType",
+          "optional": false
+        },
+        "count": {
+          "type": "number",
+          "optional": false
+        },
+        "items": {
+          "type": "LimitPoolItem[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.PoolType": {
+      "kind": "union",
+      "file": "client-macos/src/types/api.ts",
+      "values": [
+        "limit_up",
+        "broken",
+        "limit_down",
+        "prev_limit_up"
+      ]
+    },
+    "ts.PredictionItem": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "rank": {
+          "type": "number",
+          "optional": false
+        },
+        "stock_code": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_name": {
+          "type": "string",
+          "optional": false
+        },
+        "limit_up_prob": {
+          "type": "number",
+          "optional": false
+        },
+        "model_version": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.PredictionsTopResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "top_predictions": {
+          "type": "PredictionItem[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.ProviderHealth": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "status": {
+          "type": "\"ok\"|\"degraded\"|\"circuit_open\"|\"idle\"|string",
+          "optional": false
+        },
+        "last_success_at": {
+          "type": "string",
+          "optional": true
+        },
+        "last_error_at": {
+          "type": "string",
+          "optional": true
+        },
+        "last_error": {
+          "type": "string",
+          "optional": true
+        },
+        "consecutive_errors": {
+          "type": "number",
+          "optional": false
+        },
+        "last_latency_ms": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.RecommendationItem": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_code": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_name": {
+          "type": "string",
+          "optional": false
+        },
+        "reason": {
+          "type": "string",
+          "optional": false
+        },
+        "risk": {
+          "type": "string",
+          "optional": false
+        },
+        "model_prob": {
+          "type": "number|null",
+          "optional": false
+        },
+        "rank": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.RecommendationsTodayResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "recommendations": {
+          "type": "RecommendationItem[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SealPoint": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "time": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "bid1_price": {
+          "type": "number",
+          "optional": false
+        },
+        "bid1_volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "bid1_amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "ask1_price": {
+          "type": "number",
+          "optional": false
+        },
+        "ask1_volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "is_sealed": {
+          "type": "boolean",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SectorInfo": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "kind": {
+          "type": "SectorKind",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "change": {
+          "type": "number",
+          "optional": false
+        },
+        "turnover_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "main_net_inflow": {
+          "type": "number",
+          "optional": false
+        },
+        "super_large_inflow": {
+          "type": "number",
+          "optional": false
+        },
+        "super_large_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "down_count": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "leader_code": {
+          "type": "string",
+          "optional": false
+        },
+        "leader_name": {
+          "type": "string",
+          "optional": false
+        },
+        "leader_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "updated_at": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SectorKind": {
+      "kind": "union",
+      "file": "client-macos/src/types/api.ts",
+      "values": [
+        "industry",
+        "concept"
+      ]
+    },
+    "ts.SectorStocksResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "sector_code": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_codes": {
+          "type": "string[]",
+          "optional": false
+        },
+        "quotes": {
+          "type": "StockQuote[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SectorsResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "kind": {
+          "type": "SectorKind",
+          "optional": false
+        },
+        "items": {
+          "type": "SectorInfo[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SentimentHistoryResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "days": {
+          "type": "number",
+          "optional": false
+        },
+        "points": {
+          "type": "SentimentPoint[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SentimentIntradayResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "points": {
+          "type": "SentimentPoint[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SentimentPoint": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "time_label": {
+          "type": "string",
+          "optional": false
+        },
+        "up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "down_count": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_up_count": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_down_count": {
+          "type": "number",
+          "optional": false
+        },
+        "broken_count": {
+          "type": "number",
+          "optional": false
+        },
+        "blink_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "max_board_height": {
+          "type": "number",
+          "optional": false
+        },
+        "prev_zt_avg_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "total_amount_yi": {
+          "type": "number",
+          "optional": false
+        },
+        "sentiment_score": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.ServerProfile": {
+      "kind": "interface",
+      "file": "client-macos/src/services/config.ts",
+      "members": {
+        "label": {
+          "type": "string",
+          "optional": false
+        },
+        "url": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.ServerProfileId": {
+      "kind": "union",
+      "file": "client-macos/src/services/config.ts",
+      "values": [
+        "local",
+        "remote"
+      ]
+    },
+    "ts.StockQuote": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "market": {
+          "type": "string",
+          "optional": false
+        },
+        "name": {
+          "type": "string",
+          "optional": false
+        },
+        "price": {
+          "type": "number",
+          "optional": false
+        },
+        "pre_close": {
+          "type": "number",
+          "optional": false
+        },
+        "open": {
+          "type": "number",
+          "optional": false
+        },
+        "high": {
+          "type": "number",
+          "optional": false
+        },
+        "low": {
+          "type": "number",
+          "optional": false
+        },
+        "change": {
+          "type": "number",
+          "optional": false
+        },
+        "pct_change": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "outer_vol_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "inner_vol_lots": {
+          "type": "number",
+          "optional": false
+        },
+        "turnover_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_ratio": {
+          "type": "number",
+          "optional": false
+        },
+        "float_market_cap_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "total_market_cap_yuan": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_up_price": {
+          "type": "number",
+          "optional": false
+        },
+        "limit_down_price": {
+          "type": "number",
+          "optional": false
+        },
+        "bids": {
+          "type": "OrderLevel[]",
+          "optional": false
+        },
+        "asks": {
+          "type": "OrderLevel[]",
+          "optional": false
+        },
+        "main_net_inflow": {
+          "type": "number",
+          "optional": false
+        },
+        "super_large_net_inflow": {
+          "type": "number",
+          "optional": false
+        },
+        "quote_time": {
+          "type": "string",
+          "optional": false
+        },
+        "updated_at": {
+          "type": "string",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.SystemHealth": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "service": {
+          "type": "string",
+          "optional": false
+        },
+        "version": {
+          "type": "string",
+          "optional": false
+        },
+        "status": {
+          "type": "string",
+          "optional": false
+        },
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "phase": {
+          "type": "string",
+          "optional": false
+        },
+        "uptime_sec": {
+          "type": "number",
+          "optional": false
+        },
+        "mem_alloc_mb": {
+          "type": "number",
+          "optional": false
+        },
+        "mem_sys_mb": {
+          "type": "number",
+          "optional": false
+        },
+        "goroutines": {
+          "type": "number",
+          "optional": false
+        },
+        "ws_clients": {
+          "type": "number",
+          "optional": false
+        },
+        "hot_quotes_count": {
+          "type": "number",
+          "optional": false
+        },
+        "focus_pool_count": {
+          "type": "number",
+          "optional": false
+        },
+        "providers": {
+          "type": "ProviderHealth[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.ThemeMode": {
+      "kind": "union",
+      "file": "client-macos/src/services/config.ts",
+      "values": [
+        "dark",
+        "light"
+      ]
+    },
+    "ts.TrackResultItem": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "rec_date": {
+          "type": "string",
+          "optional": false
+        },
+        "track_date": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_code": {
+          "type": "string",
+          "optional": false
+        },
+        "stock_name": {
+          "type": "string",
+          "optional": false
+        },
+        "open_price": {
+          "type": "number|null",
+          "optional": false
+        },
+        "high_price": {
+          "type": "number|null",
+          "optional": false
+        },
+        "close_price": {
+          "type": "number|null",
+          "optional": false
+        },
+        "max_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "close_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "is_hit": {
+          "type": "number|null",
+          "optional": false
+        },
+        "rec_rank": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.TrackSummary": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "total": {
+          "type": "number",
+          "optional": false
+        },
+        "evaluated": {
+          "type": "number",
+          "optional": false
+        },
+        "hits": {
+          "type": "number",
+          "optional": false
+        },
+        "hit_rate": {
+          "type": "number",
+          "optional": false
+        },
+        "avg_max_return": {
+          "type": "number",
+          "optional": false
+        },
+        "avg_close_return": {
+          "type": "number",
+          "optional": false
+        },
+        "start_date": {
+          "type": "string",
+          "optional": false
+        },
+        "end_date": {
+          "type": "string",
+          "optional": false
+        },
+        "details": {
+          "type": "TrackResultItem[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.WSEnvelope": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "channel": {
+          "type": "string",
+          "optional": false
+        },
+        "time": {
+          "type": "string",
+          "optional": false
+        },
+        "data": {
+          "type": "T",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.WSStatus": {
+      "kind": "union",
+      "file": "client-macos/src/services/ws.ts",
+      "values": [
+        "disconnected",
+        "connecting",
+        "connected",
+        "reconnecting"
+      ]
+    },
+    "ts.WatchlistResp": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "codes": {
+          "type": "string[]",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.WorkbenchId": {
+      "kind": "union",
+      "file": "client-macos/src/types/api.ts",
+      "values": [
+        "market",
+        "sentiment",
+        "sectors",
+        "focus",
+        "alpha",
+        "settings"
+      ]
+    },
+    "ts.WorkerStatus": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "running": {
+          "type": "boolean",
+          "optional": false
+        },
+        "last_run_date": {
+          "type": "string",
+          "optional": true
+        },
+        "last_status": {
+          "type": "\"idle\"|\"running\"|\"success\"|\"error\"|\"disabled\"|string",
+          "optional": true
+        },
+        "started_at": {
+          "type": "string",
+          "optional": true
+        },
+        "finished_at": {
+          "type": "string",
+          "optional": true
+        },
+        "last_output": {
+          "type": "string",
+          "optional": true
+        },
+        "last_error": {
+          "type": "string",
+          "optional": true
+        }
+      },
+      "extends": []
+    }
+  }
+}

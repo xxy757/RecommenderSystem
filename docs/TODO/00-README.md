@@ -1,5 +1,7 @@
 # StockAdvisor 整改 TODO 总览
 
+> 2026-12-21 · [第一批实施与验证](../../openspec/changes/enforce-boundaries-audit-labels/verification.md) · [XUE-23 架构门禁](https://linear.app/xxxue/issue/XUE-23) · [XUE-24 隔离标签审计](https://linear.app/xxxue/issue/XUE-24)。本地交付，未切换训练与跟踪。
+
 > 2026-12-21 · [架构阅读版 D1（待评审）](../../openspec/changes/define-stockadvisor-architecture/overview.html) · [现状审查](../../openspec/changes/define-stockadvisor-architecture/review.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)。下方保留原阶段记录，实施与验收状态按关联任务核实。
 
 > 2026-12-21 更新。以下 12 月 9 日的当日焦点池、150 只上限和采样周期已由[滚动监控设计](../../openspec/changes/rolling-focus/design.md)更新。全日覆盖及资源占用见[验收记录](../../openspec/changes/rolling-focus/verification.md)。

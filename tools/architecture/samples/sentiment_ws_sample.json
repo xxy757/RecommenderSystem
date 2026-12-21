@@ -1,0 +1,18 @@
+{
+  "channel": "sentiment",
+  "time": "2026-12-21T15:00:00+08:00",
+  "data": {
+    "trade_date": "2026-12-21",
+    "time_label": "15:00",
+    "up_count": 3200,
+    "down_count": 1500,
+    "limit_up_count": 88,
+    "limit_down_count": 5,
+    "broken_count": 22,
+    "blink_rate": 0.2,
+    "max_board_height": 6,
+    "prev_zt_avg_pct": 3.5,
+    "total_amount_yi": 12345.67,
+    "sentiment_score": 79.09
+  }
+}
