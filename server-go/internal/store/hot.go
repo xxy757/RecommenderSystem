@@ -20,7 +20,6 @@ const (
 )
 
 // HotStore holds low-memory real-time intraday state protected by an RWMutex.
-// Designed for 2C2G hosts: ~5400 full-market L1 quotes + 150 L3 focus stocks use < 25MB RAM.
 type HotStore struct {
 	mu                sync.RWMutex
 	tradeDate         string
@@ -37,25 +36,25 @@ type HotStore struct {
 	alertSeen         map[string]struct{}
 	watchlist         map[string]struct{}
 	focus             map[string]*model.FocusStockState
-	maxFocusStocks    int
+	rolling           map[string]model.FocusWindow
 	updatedAt         time.Time
 }
 
 // NewHotStore initializes an empty in-memory intraday store.
-func NewHotStore(tradeDate string, maxFocusStocks int) *HotStore {
-	if maxFocusStocks <= 0 {
-		maxFocusStocks = 150
+func NewHotStore(tradeDate string, initialCapacity int) *HotStore {
+	if initialCapacity <= 0 {
+		initialCapacity = 150
 	}
 	return &HotStore{
-		tradeDate:      tradeDate,
-		phase:          "closed",
-		quotes:         make(map[string]model.StockQuote, 5600),
-		moneyFlow:      make(map[string][2]float64, 5600),
-		pools:          make(map[model.PoolType][]model.LimitPoolItem),
-		alertSeen:      make(map[string]struct{}, maxHotAlerts),
-		watchlist:      make(map[string]struct{}),
-		focus:          make(map[string]*model.FocusStockState, maxFocusStocks),
-		maxFocusStocks: maxFocusStocks,
+		tradeDate: tradeDate,
+		phase:     "closed",
+		quotes:    make(map[string]model.StockQuote, 5600),
+		moneyFlow: make(map[string][2]float64, 5600),
+		pools:     make(map[model.PoolType][]model.LimitPoolItem),
+		alertSeen: make(map[string]struct{}, maxHotAlerts),
+		watchlist: make(map[string]struct{}),
+		focus:     make(map[string]*model.FocusStockState, initialCapacity),
+		rolling:   make(map[string]model.FocusWindow),
 	}
 }
 
@@ -67,11 +66,13 @@ func (h *HotStore) ResetForNewDay(tradeDate string) {
 		return
 	}
 	h.tradeDate = tradeDate
+	h.rolling = make(map[string]model.FocusWindow)
+	h.quotes = make(map[string]model.StockQuote)
 	h.intradaySentiment = nil
 	h.alerts = nil
 	h.alertSeen = make(map[string]struct{}, maxHotAlerts)
 	h.pools = make(map[model.PoolType][]model.LimitPoolItem)
-	h.focus = make(map[string]*model.FocusStockState, h.maxFocusStocks)
+	h.focus = make(map[string]*model.FocusStockState)
 	for code := range h.watchlist {
 		h.focus[code] = &model.FocusStockState{
 			Code: code,
@@ -383,7 +384,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 	return &cp
 }
 
-// rebuildFocusLocked refreshes the dynamic L3 focus pool (limit-up + broken + watchlist, capped at maxFocusStocks).
+// rebuildFocusLocked refreshes the dynamic L3 focus pool (limit-up + broken + watchlist + rolling).
 func (h *HotStore) rebuildFocusLocked() {
 	tagMap := make(map[string]map[string]struct{})
 	metaBoard := make(map[string]int)
@@ -435,45 +436,22 @@ func (h *HotStore) rebuildFocusLocked() {
 		}
 	}
 
-	// Prioritize watchlist -> multi-board limit-up -> limit-up -> broken, capped at maxFocusStocks.
-	codes := make([]string, 0, len(tagMap))
-	for code := range tagMap {
-		codes = append(codes, code)
+	for code := range h.rolling {
+		addTag(code, "rolling")
 	}
-	sort.Slice(codes, func(i, j int) bool {
-		ci, cj := codes[i], codes[j]
-		_, wi := tagMap[ci]["watchlist"]
-		_, wj := tagMap[cj]["watchlist"]
-		if wi != wj {
-			return wi
-		}
-		if metaBoard[ci] != metaBoard[cj] {
-			return metaBoard[ci] > metaBoard[cj]
-		}
-		_, li := tagMap[ci]["limit_up"]
-		_, lj := tagMap[cj]["limit_up"]
-		if li != lj {
-			return li
-		}
-		return ci < cj
-	})
-	if len(codes) > h.maxFocusStocks {
-		codes = codes[:h.maxFocusStocks]
-	}
-
-	next := make(map[string]*model.FocusStockState, len(codes))
-	for _, code := range codes {
-		tags := make([]string, 0, len(tagMap[code]))
-		for t := range tagMap[code] {
-			tags = append(tags, t)
+	next := make(map[string]*model.FocusStockState, len(tagMap))
+	for code, group := range tagMap {
+		tags := make([]string, 0, len(group))
+		for tag := range group {
+			tags = append(tags, tag)
 		}
 		sort.Strings(tags)
-
 		fs, exists := h.focus[code]
 		if !exists {
 			fs = &model.FocusStockState{Code: code}
 		}
 		fs.Tags = tags
+		fs.FocusWindow = h.rolling[code]
 		if metaName[code] != "" {
 			fs.Name = metaName[code]
 		}
@@ -703,7 +681,10 @@ func (h *HotStore) FocusCodes() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	codes := make([]string, 0, len(h.focus))
-	for c := range h.focus {
+	for c, fs := range h.focus {
+		if len(fs.Tags) == 1 && fs.Tags[0] == "adhoc" {
+			continue
+		}
 		codes = append(codes, c)
 	}
 	sort.Strings(codes)

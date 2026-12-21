@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +21,7 @@ var ErrWorkerAlreadyRunning = errors.New("python worker is already running")
 // PythonWorker invokes the existing Python ML/LLM post-market pipeline as a one-shot subprocess.
 // Once finished, the Python process exits completely, freeing 100% of its memory on 2C2G hosts.
 type PythonWorker struct {
+	DBPath         string
 	pythonBin      string
 	pipelineScript string
 	timeout        time.Duration
@@ -72,23 +75,39 @@ func (w *PythonWorker) run(tradeDate string) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.timeout)
 	defer cancel()
 
-	args := []string{w.pipelineScript}
+	script, _ := filepath.Abs(w.pipelineScript)
+	python := w.pythonBin
+	if strings.ContainsRune(python, filepath.Separator) {
+		python, _ = filepath.Abs(python)
+	}
+	args := []string{script}
 	if tradeDate != "" {
 		args = append(args, "--date", tradeDate)
 	}
 
-	cmd := exec.CommandContext(ctx, w.pythonBin, args...)
-	if dir := filepath.Dir(w.pipelineScript); dir != "" && dir != "." {
-		cmd.Dir = dir
-	}
-
+	cmd := exec.CommandContext(ctx, python, args...)
+	cmd.Dir = filepath.Dir(script)
 	var buf boundedBuffer
 	buf.limit = 16 * 1024
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 
 	slog.Info("starting one-shot python worker", "bin", w.pythonBin, "script", w.pipelineScript, "date", tradeDate)
-	err := cmd.Run()
+	var archiveErr error
+	if w.DBPath != "" {
+		cmd.Env = append(os.Environ(), "SQLITE_PATH="+w.DBPath)
+		if tradeDate != "" {
+			archive := exec.CommandContext(ctx, python, "focus_archive.py", "--date", tradeDate, "--db", w.DBPath)
+			archive.Dir = cmd.Dir
+			archive.Stdout = &buf
+			archive.Stderr = &buf
+			archiveErr = archive.Run()
+			if archiveErr != nil {
+				slog.Error("focus export failed", "err", archiveErr)
+			}
+		}
+	}
+	err := errors.Join(archiveErr, cmd.Run())
 	output := buf.String()
 
 	w.mu.Lock()

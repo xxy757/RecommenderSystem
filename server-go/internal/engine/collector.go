@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +30,9 @@ type Collector struct {
 	bus                 Broadcaster
 	largeOrderThreshold float64
 
+	Rules         store.FocusRules
+	Universe      func(context.Context) ([]provider.UniverseStock, error)
+	universeMu    sync.Mutex
 	focusCursorMu sync.Mutex
 	focusCursor   int
 }
@@ -45,6 +51,8 @@ func NewCollector(
 		largeOrderThreshold = 500000
 	}
 	return &Collector{
+		Rules:               store.DefaultRules(),
+		Universe:            hub.FetchUniverse,
 		quotes:              quotes,
 		hub:                 hub,
 		hot:                 hot,
@@ -61,9 +69,29 @@ func (c *Collector) emit(channel string, payload any) {
 	}
 }
 
+func (c *Collector) StartDay(ctx context.Context, day string) {
+	c.hot.ResetForNewDay(day)
+	active, err := c.cold.Rolling(ctx, c.cal, day, c.Rules)
+	if err != nil {
+		slog.Error("restore focus failed", "err", err)
+		return
+	}
+	c.hot.RestoreRolling(day, active)
+}
+
+func (c *Collector) touches(ctx context.Context) {
+	if err := c.cold.RecordTouches(ctx, c.hot, c.cal, c.Rules.Hold); err != nil {
+		slog.Error("save focus trigger", "err", err)
+	}
+}
+
 // RefreshUniverse loads the full A-share stock list and money-flow metadata into HotStore.
 func (c *Collector) RefreshUniverse(ctx context.Context) error {
-	stocks, err := c.hub.FetchUniverse(ctx)
+	if !c.universeMu.TryLock() {
+		return fmt.Errorf("universe refresh already running")
+	}
+	defer c.universeMu.Unlock()
+	stocks, err := c.Universe(ctx)
 	if err != nil {
 		slog.Warn("refresh universe failed", "err", err)
 		return err
@@ -100,7 +128,10 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 		slog.Warn("refresh L1 quotes failed", "err", err)
 		return err
 	}
+	day := c.hot.TradeDate()
+	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, day) })
 	deltaAlerts := c.hot.UpdateQuotes(quotes, c.largeOrderThreshold*6)
+	c.touches(ctx)
 	ov := c.hot.Overview()
 	c.emit("market_overview", ov)
 	if len(deltaAlerts) > 0 {
@@ -112,20 +143,6 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 // RefreshL2 fetches industry & concept sectors, all 4 authoritative pools (limit-up, broken,
 // limit-down, prev-limit-up), and EastMoney intraday alert stream, then records 1m sentiment.
 func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
-	if ind, err := c.hub.FetchSectors(ctx, model.SectorIndustry); err == nil && len(ind) > 0 {
-		c.hot.SetSectors(model.SectorIndustry, ind)
-		c.emit("sectors_industry", ind[:min(30, len(ind))])
-	} else if err != nil {
-		slog.Warn("fetch industry sectors failed", "err", err)
-	}
-
-	if con, err := c.hub.FetchSectors(ctx, model.SectorConcept); err == nil && len(con) > 0 {
-		c.hot.SetSectors(model.SectorConcept, con)
-		c.emit("sectors_concept", con[:min(30, len(con))])
-	} else if err != nil {
-		slog.Warn("fetch concept sectors failed", "err", err)
-	}
-
 	pools := []model.PoolType{
 		model.PoolLimitUp,
 		model.PoolBroken,
@@ -138,9 +155,24 @@ func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
 			slog.Warn("fetch pool failed", "pool", pt, "err", err)
 			continue
 		}
-		if len(items) > 0 {
+		if len(items) > 0 && tradeDate == c.hot.TradeDate() {
 			c.hot.SetPool(pt, items)
 		}
+	}
+
+	c.touches(ctx)
+	if ind, err := c.hub.FetchSectors(ctx, model.SectorIndustry); err == nil && len(ind) > 0 {
+		c.hot.SetSectors(model.SectorIndustry, ind)
+		c.emit("sectors_industry", ind[:min(30, len(ind))])
+	} else if err != nil {
+		slog.Warn("fetch industry sectors failed", "err", err)
+	}
+
+	if con, err := c.hub.FetchSectors(ctx, model.SectorConcept); err == nil && len(con) > 0 {
+		c.hot.SetSectors(model.SectorConcept, con)
+		c.emit("sectors_concept", con[:min(30, len(con))])
+	} else if err != nil {
+		slog.Warn("fetch concept sectors failed", "err", err)
 	}
 
 	if alerts, err := c.hub.FetchIntradayAlerts(ctx, 40); err == nil && len(alerts) > 0 {
@@ -160,7 +192,7 @@ func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
 	c.emit("sentiment", pt)
 }
 
-// RefreshL3Focus updates high-frequency 5-level quotes for the entire L3 focus pool (~50-150 limit-up/broken/watch stocks)
+// RefreshL3Focus updates high-frequency 5-level quotes for the entire L3 focus pool
 // and round-robins intraday tick fetches in small slices to stay friendly to upstream rate limits.
 func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 	codes := c.hot.FocusCodes()
@@ -168,19 +200,26 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 		return
 	}
 
-	// 1. Fresh 5-level order book for ALL focus stocks in 1-3 Tencent requests (< 300ms).
+	// Collect the five-level book for all active members.
 	quotes, err := c.quotes.FetchQuotes(ctx, codes)
 	if err != nil {
 		slog.Warn("refresh L3 quotes failed", "err", err)
 		return
 	}
-	quoteMap := make(map[string]model.StockQuote, len(quotes))
+	if tradeDate != c.hot.TradeDate() {
+		return
+	}
+	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, tradeDate) })
+	if err := c.cold.AppendBooks(tradeDate, quotes); err != nil {
+		slog.Error("save focus books", "err", err)
+	}
+
 	for _, q := range quotes {
-		quoteMap[q.Code] = q
 		qCopy := q
 		c.hot.UpdateFocusStockData(q.Code, &qCopy, nil)
 	}
 
+	c.touches(ctx)
 	// 2. Round-robin intraday tick-by-tick large-order monitoring for 6 focus stocks per cycle.
 	const ticksPerCycle = 6
 	c.focusCursorMu.Lock()
@@ -202,12 +241,13 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 			slog.Debug("fetch focus ticks skipped", "code", code, "err", err)
 			continue
 		}
-		var qPtr *model.StockQuote
-		if q, ok := quoteMap[code]; ok {
-			qCopy := q
-			qPtr = &qCopy
+		if tradeDate != c.hot.TradeDate() {
+			return
 		}
-		state := c.hot.UpdateFocusStockData(code, qPtr, ticks)
+		if err := c.cold.SaveFocusTicks(ctx, ticks); err != nil {
+			slog.Warn("persist ticks", "err", err)
+		}
+		state := c.hot.UpdateFocusStockData(code, nil, ticks)
 		c.emit("focus:"+code, state)
 	}
 }
@@ -229,13 +269,19 @@ func (c *Collector) FetchFocusOnDemand(ctx context.Context, code, tradeDate stri
 
 // ArchivePostMarket performs the complete post-market cold archive for tradeDate:
 // indices, accurate daily sentiment, industry & concept sectors, all 4 pools,
-// 1:N sector constituent mappings for top sectors, and FULL intraday ticks for L3 limit-up/broken focus stocks.
+// sector mappings and available ticks for active focus members.
 func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) error {
+	if tradeDate != c.hot.TradeDate() {
+		return fmt.Errorf("live archive requires active trading date")
+	}
 	slog.Info("starting post-market archive", "trade_date", tradeDate)
 
-	_ = c.RefreshL1(ctx)
+	marketErr := c.RefreshL1(ctx)
 	c.RefreshL2(ctx, tradeDate)
-
+	closeErr := c.cold.SaveCloses(ctx, c.hot, tradeDate)
+	if closeErr == nil {
+		c.StartDay(ctx, tradeDate)
+	}
 	ov := c.hot.Overview()
 	ov.TradeDate = tradeDate
 
@@ -282,21 +328,27 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 	archiveTopConstituents(concepts, 15)
 	archiveTopConstituents(industries, 10)
 
-	// Archive FULL intraday ticks + seal trajectories for L3 focus pool (ONLY limit-up / broken / watch ~50-150 stocks!).
+	// Archive available intraday ticks + seal trajectories for L3 focus pool.
 	focusCodes := c.hot.FocusCodes()
 	archivedTicks := 0
+	missing := 0
 	for _, code := range focusCodes {
 		if ctx.Err() != nil {
 			break
 		}
 		ticks, err := c.hub.FetchStockTicks(ctx, code, tradeDate, 5000, c.largeOrderThreshold)
 		if err != nil {
+			missing++
 			slog.Debug("archive focus ticks skipped", "code", code, "err", err)
-			continue
+		}
+		if err == nil && len(ticks) == 0 {
+			missing++
 		}
 		if len(ticks) > 0 {
 			if err := c.cold.SaveFocusTicks(ctx, ticks); err == nil {
 				archivedTicks += len(ticks)
+			} else {
+				missing++
 			}
 		}
 		if fs, ok := c.hot.FocusDetail(code); ok && len(fs.SealHistory) > 0 {
@@ -307,15 +359,25 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 	slog.Info("post-market archive finished",
 		"trade_date", tradeDate,
 		"focus_stocks", len(focusCodes),
-		"archived_ticks", archivedTicks,
+		"archived_ticks", archivedTicks, "missing", missing,
 	)
+	if closeErr != nil || marketErr != nil {
+		return errors.Join(marketErr, closeErr)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if missing > 0 {
+		return fmt.Errorf("missing focus ticks for %d stocks", missing)
+	}
 	return nil
 }
 
 // ProviderHealths returns live health summaries for all upstream data providers.
 func (c *Collector) ProviderHealths() []model.ProviderHealth {
-	return []model.ProviderHealth{
-		c.quotes.Health(),
-		c.hub.Health(),
+	health := []model.ProviderHealth{c.quotes.Health(), c.hub.Health()}
+	if em, ok := c.hub.(*provider.EastMoneyProvider); ok {
+		health = append(health, em.DetailHealths()...)
 	}
+	return health
 }

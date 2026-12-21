@@ -104,14 +104,46 @@ func TestEastMoneyProviderPoolsSectorsTicksAndBreaker(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer failSrv.Close()
-	failEM := NewEastMoneyProvider(failSrv.URL, failSrv.URL, 1*time.Millisecond)
+	failEM := NewEastMoneyProvider(failSrv.URL, srv.URL, 1*time.Millisecond)
 	for i := 0; i < 3; i++ {
 		_, _ = failEM.FetchSectors(ctx, model.SectorIndustry)
 	}
 	if _, err := failEM.FetchSectors(ctx, model.SectorIndustry); err != ErrCircuitOpen {
 		t.Errorf("expected ErrCircuitOpen after 3 consecutive failures, got %v", err)
 	}
+	if rows, err := failEM.FetchLimitPool(ctx, "2026-12-08", model.PoolBroken); err != nil || len(rows) != 1 {
+		t.Fatalf("roster failure blocked pools: %v", err)
+	}
+	if _, err := failEM.FetchStockTicks(ctx, "000721", "2026-12-08", 20, 500000); err == ErrCircuitOpen {
+		t.Fatal("roster failure blocked ticks")
+	}
 	if h := failEM.Health(); h.Status != "circuit_open" {
 		t.Errorf("expected health status circuit_open, got %s", h.Status)
+	}
+}
+
+func TestUniverseAtomic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/meta/tickers/list" {
+			if r.Header.Get("X-api-key") != "test" || r.URL.Query().Get("asset_type") != "a-share" {
+				t.Error("missing credentials or filter")
+			}
+			w.Write([]byte(`{"code":0,"data":{"item":[{"ticker":"000001","exchange":"SZ","name":"sample"}]}}`))
+			return
+		}
+		if r.URL.Query().Get("pn") == "1" {
+			w.Write([]byte(`{"data":{"total":2,"diff":[{"f12":"000777"}]}}`))
+			return
+		}
+		http.Error(w, "interrupted", 500)
+	}))
+	defer srv.Close()
+	stocks, err := NewEastMoneyProvider(srv.URL, srv.URL, time.Millisecond).FetchUniverse(context.Background())
+	if err == nil || len(stocks) > 0 {
+		t.Fatal(stocks, err)
+	}
+	stocks, err = (HiThink{Key: "test", BaseURL: srv.URL}).FetchUniverse(context.Background())
+	if err != nil || len(stocks) != 1 || stocks[0].Code != "000001" {
+		t.Fatal(stocks, err)
 	}
 }

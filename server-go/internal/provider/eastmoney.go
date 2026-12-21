@@ -50,13 +50,14 @@ var EastMoneyAlertNames = map[int]string{
 // EastMoneyProvider wraps EastMoney Push2/Push2Ex endpoints with pacing and circuit breaking
 // to avoid IP bans on domestic cloud VPS hosts.
 type EastMoneyProvider struct {
-	push2Base   string
-	push2ExBase string
-	minInterval time.Duration
-	rateMu      sync.Mutex
-	lastReqAt   time.Time
-	client      *http.Client
-	breaker     *CircuitBreaker
+	push2Base                string
+	push2ExBase              string
+	minInterval              time.Duration
+	rateMu                   sync.Mutex
+	lastReqAt                time.Time
+	client                   *http.Client
+	breaker                  *CircuitBreaker
+	poolBreaker, tickBreaker *CircuitBreaker
 }
 
 // NewEastMoneyProvider creates a rate-limited EastMoney hub data provider.
@@ -82,15 +83,17 @@ func NewEastMoneyProvider(push2Base, push2ExBase string, minInterval time.Durati
 				IdleConnTimeout:     60 * time.Second,
 			},
 		},
-		breaker: NewCircuitBreaker("eastmoney_hub", 3, 60*time.Second),
+		breaker:     NewCircuitBreaker("eastmoney_hub", 3, 60*time.Second),
+		poolBreaker: NewCircuitBreaker("eastmoney_pools", 3, time.Minute),
+		tickBreaker: NewCircuitBreaker("eastmoney_ticks", 3, time.Minute),
 	}
 }
 
 func (p *EastMoneyProvider) Name() string                 { return "eastmoney_hub" }
 func (p *EastMoneyProvider) Health() model.ProviderHealth { return p.breaker.Health() }
 
-func (p *EastMoneyProvider) doJSON(ctx context.Context, rawURL string, out any) error {
-	if err := p.breaker.Allow(); err != nil {
+func (p *EastMoneyProvider) doJSON(ctx context.Context, rawURL string, out any, breaker *CircuitBreaker) error {
+	if err := breaker.Allow(); err != nil {
 		return err
 	}
 
@@ -118,28 +121,28 @@ func (p *EastMoneyProvider) doJSON(ctx context.Context, rawURL string, out any) 
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		breaker.RecordFailure(err, time.Since(start))
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		err = fmt.Errorf("eastmoney http %d", resp.StatusCode)
-		p.breaker.RecordFailure(err, time.Since(start))
+		breaker.RecordFailure(err, time.Since(start))
 		return err
 	}
 
 	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		breaker.RecordFailure(err, time.Since(start))
 		return err
 	}
 	if err := json.Unmarshal(rawBytes, out); err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		breaker.RecordFailure(err, time.Since(start))
 		return err
 	}
 
-	p.breaker.RecordSuccess(time.Since(start))
+	breaker.RecordSuccess(time.Since(start))
 	return nil
 }
 
@@ -157,7 +160,7 @@ func (p *EastMoneyProvider) FetchUniverse(ctx context.Context) ([]UniverseStock,
 			"np":     {"1"},
 			"fltt":   {"2"},
 			"invt":   {"2"},
-			"fid":    {"f3"},
+			"fid":    {"f12"},
 			"fs":     {"m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"},
 			"fields": {"f12,f13,f14,f62,f66"},
 		}
@@ -168,10 +171,7 @@ func (p *EastMoneyProvider) FetchUniverse(ctx context.Context) ([]UniverseStock,
 			} `json:"data"`
 		}
 		endpoint := p.push2Base + "/api/qt/clist/get?" + q.Encode()
-		if err := p.doJSON(ctx, endpoint, &resp); err != nil {
-			if len(all) > 0 {
-				return all, nil
-			}
+		if err := p.doJSON(ctx, endpoint, &resp, p.breaker); err != nil {
 			return nil, err
 		}
 		if resp.Data == nil || len(resp.Data.Diff) == 0 {
@@ -201,11 +201,14 @@ func (p *EastMoneyProvider) FetchUniverse(ctx context.Context) ([]UniverseStock,
 				SuperLargeInflow: asFloat(row["f66"]),
 			})
 		}
-		if addedThisPage == 0 || (resp.Data.Total > 0 && len(all) >= resp.Data.Total) {
+		if resp.Data.Total > 0 && len(all) == resp.Data.Total {
+			return all, nil
+		}
+		if addedThisPage == 0 {
 			break
 		}
 	}
-	return all, nil
+	return nil, fmt.Errorf("incomplete EastMoney roster (%d stocks)", len(all))
 }
 
 // FetchSectors retrieves industry (m:90+t:2) or concept/theme (m:90+t:3) boards with capital flows.
@@ -239,7 +242,7 @@ func (p *EastMoneyProvider) FetchSectors(ctx context.Context, kind model.SectorK
 			} `json:"data"`
 		}
 		endpoint := p.push2Base + "/api/qt/clist/get?" + q.Encode()
-		if err := p.doJSON(ctx, endpoint, &resp); err != nil {
+		if err := p.doJSON(ctx, endpoint, &resp, p.breaker); err != nil {
 			if len(out) > 0 {
 				return out, nil
 			}
@@ -305,7 +308,7 @@ func (p *EastMoneyProvider) FetchSectorConstituents(ctx context.Context, sectorC
 		} `json:"data"`
 	}
 	endpoint := p.push2Base + "/api/qt/clist/get?" + q.Encode()
-	if err := p.doJSON(ctx, endpoint, &resp); err != nil {
+	if err := p.doJSON(ctx, endpoint, &resp, p.breaker); err != nil {
 		return nil, err
 	}
 	if resp.Data == nil {
@@ -357,7 +360,7 @@ func (p *EastMoneyProvider) FetchLimitPool(ctx context.Context, tradeDate string
 		} `json:"data"`
 	}
 	endpoint := p.push2ExBase + path + "?" + q.Encode()
-	if err := p.doJSON(ctx, endpoint, &resp); err != nil {
+	if err := p.doJSON(ctx, endpoint, &resp, p.poolBreaker); err != nil {
 		return nil, err
 	}
 	if resp.Data == nil || len(resp.Data.Pool) == 0 {
@@ -433,7 +436,7 @@ func (p *EastMoneyProvider) FetchIntradayAlerts(ctx context.Context, limit int) 
 		} `json:"data"`
 	}
 	endpoint := p.push2ExBase + "/getAllStockChanges?" + q.Encode()
-	if err := p.doJSON(ctx, endpoint, &resp); err != nil {
+	if err := p.doJSON(ctx, endpoint, &resp, p.poolBreaker); err != nil {
 		return nil, err
 	}
 	if resp.Data == nil {
@@ -510,7 +513,7 @@ func (p *EastMoneyProvider) FetchStockTicks(ctx context.Context, code string, tr
 		} `json:"data"`
 	}
 	endpoint := p.push2Base + "/api/qt/stock/details/get?" + q.Encode()
-	if err := p.doJSON(ctx, endpoint, &resp); err != nil {
+	if err := p.doJSON(ctx, endpoint, &resp, p.tickBreaker); err != nil {
 		return nil, err
 	}
 	if resp.Data == nil || len(resp.Data.Details) == 0 {
@@ -599,4 +602,8 @@ func asFloat(v any) float64 {
 
 func asInt(v any) int {
 	return int(asFloat(v))
+}
+
+func (p *EastMoneyProvider) DetailHealths() []model.ProviderHealth {
+	return []model.ProviderHealth{p.poolBreaker.Health(), p.tickBreaker.Health()}
 }

@@ -1,7 +1,13 @@
 # StockAdvisor 整改 TODO 总览
 
+> 2026-12-21 · [架构阅读版 D1（待评审）](../../openspec/changes/define-stockadvisor-architecture/overview.html) · [现状审查](../../openspec/changes/define-stockadvisor-architecture/review.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)。下方保留原阶段记录，实施与验收状态按关联任务核实。
+
+> 2026-12-21 更新。以下 12 月 9 日的当日焦点池、150 只上限和采样周期已由[滚动监控设计](../../openspec/changes/rolling-focus/design.md)更新。全日覆盖及资源占用见[验收记录](../../openspec/changes/rolling-focus/verification.md)。
+
 > 2026-11-08 首次建档；**2026-12-09 完成产品定位与架构重定稿**。
 > 用法：按编号从小到大逐项推进；每项含【位置】【整改】【验收】。裁定不做的历史项标记 ❌ 并保留原因，不删条目。
+
+2026-12-21 [历史数据与 Agent 边界](../../openspec/changes/build-market-history/design.md) · [接口核验与历史回放](../../openspec/changes/build-market-history/verification.md)
 
 ## 2026-12-09 产品定位与架构定稿
 

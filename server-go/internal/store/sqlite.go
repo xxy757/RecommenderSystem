@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -18,7 +20,9 @@ import (
 // ColdStore wraps the shared SQLite WAL database (pure Go, zero CGO).
 // Owns all `hub_*` tables and reads legacy Python recommender tables cleanly.
 type ColdStore struct {
-	db *sql.DB
+	db         *sql.DB
+	archiveDir string
+	bookMu     sync.Mutex
 }
 
 // OpenSQLite opens (or creates) the SQLite WAL database and migrates hub_* tables.
@@ -50,6 +54,9 @@ func OpenSQLite(dbPath string) (*ColdStore, error) {
 	}
 
 	s := &ColdStore{db: db}
+	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
+		s.archiveDir = filepath.Join(filepath.Dir(dbPath), "focus")
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -59,8 +66,12 @@ func OpenSQLite(dbPath string) (*ColdStore, error) {
 
 func (s *ColdStore) Close() error { return s.db.Close() }
 
+//go:embed history.sql
+var historySchema string
+
 func (s *ColdStore) migrate() error {
 	stmts := []string{
+		historySchema,
 		`CREATE TABLE IF NOT EXISTS hub_indices_daily (
 			trade_date TEXT NOT NULL,
 			symbol TEXT NOT NULL,
@@ -803,12 +814,12 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 	defer rows.Close()
 
 	var (
-		evaluated   int
-		hits        int
-		maxSum      float64
-		maxCnt      int
-		closeSum    float64
-		closeCnt    int
+		evaluated int
+		hits      int
+		maxSum    float64
+		maxCnt    int
+		closeSum  float64
+		closeCnt  int
 	)
 	for rows.Next() {
 		var it model.TrackResultItem

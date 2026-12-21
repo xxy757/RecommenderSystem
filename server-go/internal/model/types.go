@@ -203,7 +203,14 @@ type SealPoint struct {
 }
 
 // FocusStockState aggregates L3 real-time monitoring data for one focus stock.
+type FocusWindow struct {
+	LastTriggerDate string `json:"last_trigger_date,omitempty"`
+	ExpiresOn       string `json:"expires_on,omitempty"`
+	TriggerReason   string `json:"trigger_reason,omitempty"`
+}
+
 type FocusStockState struct {
+	FocusWindow
 	Code           string      `json:"code"`
 	Name           string      `json:"name"`
 	Industry       string      `json:"industry"`

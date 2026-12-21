@@ -51,16 +51,19 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 	now := time.Now().In(calendar.ShanghaiLoc)
 	effDate := s.cal.EffectiveTradeDate(now)
+	s.collector.StartDay(ctx, effDate)
 	s.hot.SetPhase(effDate, string(s.cal.Phase(now)))
 
 	// Run one non-blocking initial warm-up snapshot so desktop clients have fresh data immediately.
-	go func() {
-		warmCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	go func(day string) {
+		warmCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 		defer cancel()
 		_ = s.collector.RefreshL1(warmCtx)
-		s.collector.RefreshL2(warmCtx, effDate)
-		s.collector.RefreshL3Focus(warmCtx, effDate)
-	}()
+		if day == s.hot.TradeDate() {
+			s.collector.RefreshL2(warmCtx, day)
+			s.collector.RefreshL3Focus(warmCtx, day)
+		}
+	}(effDate)
 
 	if !s.cfg.EnableScheduler {
 		slog.Info("scheduler disabled by config (initial warm-up only)")
@@ -72,13 +75,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 	defer ticker.Stop()
 
 	var (
-		lastResetDay    string
-		lastArchiveDay  string
-		lastWorkerDay   string
-		lastL1          time.Time
-		lastL2          time.Time
-		lastL3          time.Time
-		lastUniverse    time.Time
+		lastArchiveDay string
+		lastWorkerDay  string
+		lastL1         time.Time
+		lastL2         time.Time
+		lastL3         time.Time
+		lastUniverse   time.Time
 	)
 
 	l1Every := time.Duration(s.cfg.L1IntervalSec) * time.Second
@@ -95,6 +97,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 			today := lt.Format("2006-01-02")
 			phase := s.cal.Phase(lt)
 			eff := s.cal.EffectiveTradeDate(lt)
+			if eff != effDate {
+				s.collector.StartDay(ctx, eff)
+				effDate = eff
+			}
 			s.hot.SetPhase(eff, string(phase))
 
 			if !s.cal.IsTradingDay(lt) {
@@ -103,28 +109,15 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 			hhmm := lt.Hour()*100 + lt.Minute()
 
-			// 09:10 Pre-market reset
-			if phase == calendar.PhasePreMarket && lastResetDay != today {
-				lastResetDay = today
-				s.hot.ResetForNewDay(today)
-				go func(d string) {
-					rCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if (phase == calendar.PhasePreMarket || s.cal.IsIntradayActive(lt)) && time.Since(lastUniverse) >= 3*time.Minute {
+				lastUniverse = time.Now()
+				go func() {
+					uCtx, cancel := context.WithTimeout(ctx, 160*time.Second)
 					defer cancel()
-					_ = s.collector.RefreshUniverse(rCtx)
-				}(today)
-				slog.Info("pre-market day reset done", "trade_date", today)
+					_ = s.collector.RefreshUniverse(uCtx)
+				}()
 			}
-
-			// Intraday tiered loops (09:15-11:32 & 12:58-15:05)
 			if s.cal.IsIntradayActive(lt) {
-				if time.Since(lastUniverse) >= 3*time.Minute {
-					lastUniverse = time.Now()
-					go func() {
-						uCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-						defer cancel()
-						_ = s.collector.RefreshUniverse(uCtx)
-					}()
-				}
 				if time.Since(lastL1) >= l1Every {
 					lastL1 = time.Now()
 					go func() {
@@ -154,10 +147,13 @@ func (s *Scheduler) Run(ctx context.Context) {
 			// 15:15 Post-market full archival (indices, sentiment, sectors, 4 pools, L3 focus ticks)
 			if hhmm >= 1515 && hhmm < 1545 && lastArchiveDay != today {
 				lastArchiveDay = today
+				deadline := time.Date(lt.Year(), lt.Month(), lt.Day(), 15, 45, 0, 0, calendar.ShanghaiLoc)
 				go func(d string) {
-					aCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+					aCtx, cancel := context.WithDeadline(ctx, deadline)
 					defer cancel()
-					_ = s.collector.ArchivePostMarket(aCtx, d)
+					if err := s.collector.ArchivePostMarket(aCtx, d); err != nil {
+						slog.Error("archive incomplete", "err", err)
+					}
 				}(today)
 			}
 

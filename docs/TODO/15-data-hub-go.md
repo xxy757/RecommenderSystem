@@ -1,5 +1,7 @@
 # 15 · Go 实时数据中台与三层监控引擎（核心底座）
 
+> 2026-12-21 更新。以下 12 月 9 日的当日焦点池、150 只上限和采样周期已由[滚动监控设计](../../openspec/changes/rolling-focus/design.md)更新。全日覆盖及资源占用见[验收记录](../../openspec/changes/rolling-focus/verification.md)。
+
 > 定稿依据：2026-12-09 架构拍板 —— **国内 2核 2G 轻量云服务器**常驻 Go 服务（目标常驻内存 `< 80MB`），内部数据中台统一采集、清洗、冷热存储与推送；Python 仅作为盘后按需触发的 ML/LLM Worker（跑完即退出）。
 
 ---

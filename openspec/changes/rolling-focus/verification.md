@@ -1,0 +1,20 @@
+# 滚动监控验收记录
+2026-12-21，macOS 开发机，使用临时目录和业务库副本。见[设计与运行方法](design.md)。
+
+|场景|图路径|实现|证据|
+|---|---|---|---|
+|S1|B_MARK → B_TIME|store/rolling.go RecordTouches、Rolling，engine/collector.go StartDay|TestRollingTouch、TestFocusCapture 通过，759 只、D3 续期至 D13、D14 退出、保留自选、旧报价不跨日|
+|S2|B_CHECK|store/rolling.go SaveCloses、Rolling|TestGainDates、TestOnlyClosingPrices 通过，精确阈值、节假日、缺日和未收盘报价|
+|S3|D_FILE → D_OUT|store/books.go AppendBooks、focus_archive.py import_history、import_pools、export|Go 集成测试、test_focus_files 通过，模拟历史文件和池接口，重复导出回读，分钟开收顺序正确|
+|S4|D_GO|config.Load，provider.HiThink、EastMoneyProvider|TestSharedPath、TestUniverseAtomic、TestEastMoneyProviderPoolsSectorsTicksAndBreaker 通过，模拟分页中断、分组熔断、密钥头及代码前导零|
+
+## 真实数据抽查
+- 用 SQLite 数据文件及 WAL 的副本，调用 Rolling 回放 2026-12-08，当时 11 月 24 日至 12 月 7 日的历史涨停数据恢复 759 只。12 月 21 日启动前恢复 91 只。源库日期不连续，仅证明恢复逻辑。
+- 13:09 至 13:10 上海时间，在隔离端口启动服务，关闭定时器，只执行预热。首次遇到东财清单和板块接口 EOF，原共享熔断导致涨停池被跳过。分组后清单仍失败，池和分笔正常。焦点接口返回 187 只，其中 83 只涨停、23 只炸板，合并历史后去重。两轮累计 278 条五档快照，回读覆盖 187 个代码，每条买卖各 5 档。分笔只抽取 6 只，共 1800 条，聚合出 112 条分钟记录。服务已停止。
+- 全市场清单、板块、累计涨幅的实盘覆盖未验收。未配置同花顺密钥，在线历史导入和账号频率未实测。未验证全天完整度、2C2G 长跑、盘后定时联跑和模型效果。未合并旧库、未部署。
+
+## 验证命令
+- server-go 下 go test -race ./... 与 go vet ./... 通过。
+- .venv/bin/python -m pytest tests -q 通过 86 项，30 条既有日期适配器弃用警告。
+- Mermaid CLI 使用 Chrome 渲染五张图成功。
+- openspec validate rolling-focus --strict --no-interactive 与 git diff --check 通过。

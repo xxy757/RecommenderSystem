@@ -103,3 +103,4 @@ Six tables, all use `(trade_date, stock_code)` as composite unique key where app
 - All public functions use full type hints and docstrings.
 - Tests are in `tests/` with one file per module (`tests/test_xxx.py`), using pytest fixtures from `conftest.py`.
 - Tests use a separate DB (`data/test_stock_advisor.db`) — never the production DB.
+- **Linear auto-sync workflow**: Project `StockAdvisor 股票监控与数据中台` lives in Linear team `XUE` (workspace `xue`, `c55d3ea1-4744-4dc8-b659-b7ebac387360`). Whenever a sub-section / task item (e.g. `C-x`, `HUB-x`, `OPS-x`, `F-x`, `SEC-x`) is completed and verified, automatically update the corresponding Linear issue status and post a concise completion comment (via `orca linear` / `orca-linear` skill or Linear MCP) and sync the matching checkbox in `docs/TODO/`.

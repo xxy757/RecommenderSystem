@@ -53,10 +53,15 @@ func main() {
 	defer cold.Close()
 
 	effDate := cal.EffectiveTradeDate(time.Now())
-	hot := store.NewHotStore(effDate, cfg.MaxFocusStocks)
+	hot := store.NewHotStore(effDate, 0)
 	wsHub := api.NewWSHub(cfg.AllowedOrigins)
 	collector := engine.NewCollector(tencentProv, emProv, hot, cold, cal, wsHub, cfg.LargeOrderThreshold)
+	collector.Rules = store.FocusRules{Hold: cfg.FocusHold, Gains: []store.GainRule{{Days: cfg.ShortDays, Percent: cfg.ShortGain}, {Days: cfg.LongDays, Percent: cfg.LongGain}}}
+	if cfg.HiThinkKey != "" {
+		collector.Universe = provider.HiThink{Key: cfg.HiThinkKey}.FetchUniverse
+	}
 	pyWorker := worker.NewPythonWorker(cfg.PythonBin, cfg.PipelineScript, time.Duration(cfg.WorkerTimeoutMin)*time.Minute)
+	pyWorker.DBPath = cfg.DBPath
 	sched := scheduler.New(cfg, cal, hot, cold, collector, pyWorker)
 
 	handler := api.NewHandler(cfg, cal, hot, cold, collector, tencentProv, emProv, pyWorker, wsHub)

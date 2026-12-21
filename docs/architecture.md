@@ -1,5 +1,7 @@
 # StockAdvisor 架构图与流程图
 
+> 2026-12-21 · [架构阅读版 D1（待评审）](../openspec/changes/define-stockadvisor-architecture/overview.html) · [现状审查](../openspec/changes/define-stockadvisor-architecture/review.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)。下方保留原阶段记录，实施与验收状态按关联任务核实。
+
 > 基于对 `app/` 全部源码的逐文件阅读整理（与 CLAUDE.md 一致，含实现细节校准）。
 
 ## 一、系统架构图（分层）

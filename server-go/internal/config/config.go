@@ -10,21 +10,23 @@ import (
 
 // Config holds all runtime settings for the Go StockAdvisor Data Hub server.
 type Config struct {
-	ListenAddr            string
-	APIToken              string
-	AllowedOrigins        []string
-	DBPath                string
-	HolidayFile           string
-	PythonBin             string
-	PipelineScript        string
-	EnableScheduler       bool
-	L1IntervalSec         int
-	L2IntervalSec         int
-	L3IntervalSec         int
-	LargeOrderThreshold   float64 // Yuan threshold for tagging large orders (default 500,000)
-	MaxFocusStocks        int     // Cap for L3 focus pool (default 150)
-	WorkerTimeoutMin      int
-	EastMoneyMinIntervalMs int
+	ListenAddr                     string
+	APIToken                       string
+	AllowedOrigins                 []string
+	DBPath                         string
+	HolidayFile                    string
+	PythonBin                      string
+	PipelineScript                 string
+	EnableScheduler                bool
+	L1IntervalSec                  int
+	L2IntervalSec                  int
+	L3IntervalSec                  int
+	LargeOrderThreshold            float64 // Yuan threshold for tagging large orders (default 500,000)
+	FocusHold, ShortDays, LongDays int
+	ShortGain, LongGain            float64
+	HiThinkKey                     string
+	WorkerTimeoutMin               int
+	EastMoneyMinIntervalMs         int
 }
 
 // Load reads optional .env files (project root or CWD) and environment variables.
@@ -32,12 +34,16 @@ func Load() Config {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
 
-	dbPath := firstNonEmpty(
-		os.Getenv("HUB_DB_PATH"),
-		os.Getenv("SQLITE_PATH"),
-		defaultDBPath(),
-	)
-
+	dbPath := os.Getenv("HUB_DB_PATH")
+	if dbPath == "" {
+		dbPath = getEnv("SQLITE_PATH", "data/stock_advisor.db")
+		if _, err := os.Stat("../run_pipeline.py"); err == nil && !filepath.IsAbs(dbPath) {
+			dbPath = filepath.Join("..", dbPath)
+		}
+	}
+	if !strings.HasPrefix(dbPath, "file:") && dbPath != ":memory:" {
+		dbPath, _ = filepath.Abs(dbPath)
+	}
 	originsRaw := getEnv("HUB_ALLOWED_ORIGINS", "tauri://localhost,http://localhost:1420,http://127.0.0.1:1420")
 	var origins []string
 	for _, o := range strings.Split(originsRaw, ",") {
@@ -55,21 +61,19 @@ func Load() Config {
 		PythonBin:              firstNonEmpty(os.Getenv("HUB_PYTHON_BIN"), defaultPythonBin()),
 		PipelineScript:         firstNonEmpty(os.Getenv("HUB_PIPELINE_SCRIPT"), defaultPipelineScript()),
 		EnableScheduler:        getEnvBool("HUB_ENABLE_SCHEDULER", true),
-		L1IntervalSec:          getEnvInt("HUB_L1_INTERVAL_SEC", 10),
+		L1IntervalSec:          getEnvInt("HUB_L1_INTERVAL_SEC", 60),
 		L2IntervalSec:          getEnvInt("HUB_L2_INTERVAL_SEC", 30),
 		L3IntervalSec:          getEnvInt("HUB_L3_INTERVAL_SEC", 5),
 		LargeOrderThreshold:    getEnvFloat("HUB_LARGE_ORDER_YUAN", 500000),
-		MaxFocusStocks:         getEnvInt("HUB_MAX_FOCUS_STOCKS", 150),
+		FocusHold:              getEnvInt("HUB_FOCUS_DAYS", 10),
+		ShortDays:              getEnvInt("HUB_SHORT_DAYS", 5),
+		ShortGain:              getEnvFloat("HUB_SHORT_GAIN_PCT", 20),
+		LongDays:               getEnvInt("HUB_LONG_DAYS", 10),
+		LongGain:               getEnvFloat("HUB_LONG_GAIN_PCT", 30),
+		HiThinkKey:             os.Getenv("HITHINK_API_KEY"),
 		WorkerTimeoutMin:       getEnvInt("HUB_WORKER_TIMEOUT_MIN", 20),
 		EastMoneyMinIntervalMs: getEnvInt("HUB_EM_MIN_INTERVAL_MS", 800),
 	}
-}
-
-func defaultDBPath() string {
-	if _, err := os.Stat(filepath.Join("..", "data", "stock_advisor.db")); err == nil {
-		return filepath.Join("..", "data", "stock_advisor.db")
-	}
-	return filepath.Join("data", "stock_advisor.db")
 }
 
 func defaultPythonBin() string {
