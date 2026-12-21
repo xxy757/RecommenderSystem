@@ -1,0 +1,32 @@
+{
+  "name": "stockadvisor-macos",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.4.0",
+    "@tauri-apps/plugin-notification": "2.2.2",
+    "echarts": "5.5.1",
+    "lucide-react": "0.475.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.4.0",
+    "@types/react": "19.0.6",
+    "@types/react-dom": "19.0.3",
+    "@vitejs/plugin-react": "4.3.4",
+    "typescript": "5.7.3",
+    "vite": "6.1.0"
+  },
+  "overrides": {
+    "rollup": "4.34.9",
+    "@babel/generator": "7.26.9"
+  }
+}

@@ -15,9 +15,15 @@ venv/
 # Runtime data & ML artifacts
 data/*.db*
 app/data/*.db*
+server-go/data/*.db*
 models/*.pkl
 models/*.csv
 server-go/bin/
+
+# macOS Tauri client build artifacts
+client-macos/node_modules/
+client-macos/dist/
+client-macos/src-tauri/target/
 
 # Logs
 *.log

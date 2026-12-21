@@ -1,0 +1,345 @@
+// Exact TypeScript mirror of server-go/internal/model/types.go & internal/api/router.go
+
+export interface OrderLevel {
+  price: number;
+  volume_lots: number;
+}
+
+export interface StockQuote {
+  code: string;
+  market: string;
+  name: string;
+  price: number;
+  pre_close: number;
+  open: number;
+  high: number;
+  low: number;
+  change: number;
+  pct_change: number;
+  volume_lots: number;
+  amount_yuan: number;
+  outer_vol_lots: number;
+  inner_vol_lots: number;
+  turnover_rate: number;
+  volume_ratio: number;
+  float_market_cap_yuan: number;
+  total_market_cap_yuan: number;
+  limit_up_price: number;
+  limit_down_price: number;
+  bids: OrderLevel[];
+  asks: OrderLevel[];
+  main_net_inflow: number;
+  super_large_net_inflow: number;
+  quote_time: string;
+  updated_at: string;
+}
+
+export interface IndexQuote {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number;
+  pre_close: number;
+  open: number;
+  high: number;
+  low: number;
+  change: number;
+  pct_change: number;
+  amount_yuan: number;
+  quote_time: string;
+}
+
+export interface DistributionBucket {
+  label: string;
+  count: number;
+}
+
+export interface MarketOverview {
+  trade_date: string;
+  phase: string;
+  updated_at: string;
+  indices: IndexQuote[];
+  total_stocks: number;
+  up_count: number;
+  down_count: number;
+  flat_count: number;
+  limit_up_count: number;
+  limit_down_count: number;
+  broken_count: number;
+  blink_rate: number; // 0..1 ratio from Go server
+  max_board_height: number;
+  prev_zt_avg_pct: number;
+  total_amount_yi: number;
+  sentiment_score: number; // 0..100 composite score from Go HotStore
+  distribution: DistributionBucket[];
+}
+
+export interface SentimentPoint {
+  trade_date: string;
+  time_label: string;
+  up_count: number;
+  down_count: number;
+  limit_up_count: number;
+  limit_down_count: number;
+  broken_count: number;
+  blink_rate: number; // 0..1
+  max_board_height: number;
+  prev_zt_avg_pct: number;
+  total_amount_yi: number;
+  sentiment_score: number;
+}
+
+export type SectorKind = "industry" | "concept";
+
+export interface SectorInfo {
+  trade_date: string;
+  code: string;
+  name: string;
+  kind: SectorKind;
+  price: number;
+  pct_change: number;
+  change: number;
+  turnover_rate: number;
+  main_net_inflow: number; // Yuan
+  super_large_inflow: number; // Yuan
+  super_large_pct: number; // %
+  up_count: number;
+  down_count: number;
+  limit_up_count: number;
+  leader_code: string;
+  leader_name: string;
+  leader_pct: number;
+  updated_at: string;
+}
+
+export type PoolType = "limit_up" | "broken" | "limit_down" | "prev_limit_up";
+
+export interface LimitPoolItem {
+  trade_date: string;
+  pool_type: PoolType;
+  code: string;
+  market: string;
+  name: string;
+  price: number;
+  pct_change: number;
+  limit_price: number;
+  amount_yuan: number;
+  float_market_cap: number;
+  turnover_rate: number;
+  board_height: number;
+  first_board_time: string;
+  last_board_time: string;
+  seal_amount_yuan: number;
+  open_count: number;
+  industry: string;
+  stat_days: number;
+  stat_boards: number;
+}
+
+export interface AlertEvent {
+  id: string;
+  trade_date: string;
+  event_time: string;
+  code: string;
+  name: string;
+  event_type: string;
+  event_name: string;
+  detail: string;
+  amount_yuan: number;
+  pct_change: number;
+  source: string; // "eastmoney" | "delta"
+  created_at: string;
+}
+
+export interface FocusTick {
+  trade_date: string;
+  code: string;
+  tick_time: string;
+  price: number;
+  volume_lots: number;
+  amount_yuan: number;
+  trade_count: number;
+  side: "B" | "S" | "N" | string;
+  is_large_order: boolean;
+}
+
+export interface SealPoint {
+  time: string;
+  price: number;
+  pct_change: number;
+  bid1_price: number;
+  bid1_volume_lots: number;
+  bid1_amount_yuan: number;
+  ask1_price: number;
+  ask1_volume_lots: number;
+  is_sealed: boolean;
+}
+
+export interface FocusStockState {
+  code: string;
+  name: string;
+  industry: string;
+  tags: string[];
+  board_height: number;
+  open_count: number;
+  quote?: StockQuote;
+  bid1_seal_yuan: number;
+  seal_float_ratio: number; // 0..1 ratio from Go server
+  large_buy_yuan: number;
+  large_sell_yuan: number;
+  net_large_yuan: number;
+  large_order_count: number;
+  seal_history?: SealPoint[];
+  recent_ticks?: FocusTick[];
+  updated_at: string;
+}
+
+export interface ProviderHealth {
+  name: string;
+  status: "ok" | "degraded" | "circuit_open" | "idle" | string;
+  last_success_at?: string;
+  last_error_at?: string;
+  last_error?: string;
+  consecutive_errors: number;
+  last_latency_ms: number;
+}
+
+export interface SystemHealth {
+  service: string;
+  version: string;
+  status: string;
+  trade_date: string;
+  phase: string;
+  uptime_sec: number;
+  mem_alloc_mb: number;
+  mem_sys_mb: number;
+  goroutines: number;
+  ws_clients: number;
+  hot_quotes_count: number;
+  focus_pool_count: number;
+  providers: ProviderHealth[];
+}
+
+export interface RecommendationItem {
+  trade_date: string;
+  stock_code: string;
+  stock_name: string;
+  reason: string;
+  risk: string;
+  model_prob: number | null;
+  rank: number | null;
+}
+
+export interface PredictionItem {
+  trade_date: string;
+  rank: number;
+  stock_code: string;
+  stock_name: string;
+  limit_up_prob: number;
+  model_version: string;
+}
+
+export interface TrackResultItem {
+  rec_date: string;
+  track_date: string;
+  stock_code: string;
+  stock_name: string;
+  open_price: number | null;
+  high_price: number | null;
+  close_price: number | null;
+  max_return: number | null;
+  close_return: number | null;
+  is_hit: number | null;
+  rec_rank: number | null;
+}
+
+export interface TrackSummary {
+  total: number;
+  evaluated: number;
+  hits: number;
+  hit_rate: number;
+  avg_max_return: number;
+  avg_close_return: number;
+  start_date: string;
+  end_date: string;
+  details: TrackResultItem[];
+}
+
+export interface WorkerStatus {
+  running: boolean;
+  last_run_date?: string;
+  last_status?: "idle" | "running" | "success" | "error" | "disabled" | string;
+  started_at?: string;
+  finished_at?: string;
+  last_output?: string;
+  last_error?: string;
+}
+
+/* API envelope responses */
+export interface SentimentIntradayResp {
+  trade_date: string;
+  points: SentimentPoint[];
+}
+
+export interface SentimentHistoryResp {
+  days: number;
+  points: SentimentPoint[];
+}
+
+export interface SectorsResp {
+  trade_date: string;
+  kind: SectorKind;
+  items: SectorInfo[];
+}
+
+export interface SectorStocksResp {
+  sector_code: string;
+  stock_codes: string[];
+  quotes: StockQuote[];
+}
+
+export interface PoolResp {
+  trade_date: string;
+  pool_type: PoolType;
+  count: number;
+  items: LimitPoolItem[];
+}
+
+export interface AlertsResp {
+  count: number;
+  items: AlertEvent[];
+}
+
+export interface FocusListResp {
+  trade_date: string;
+  count: number;
+  items: FocusStockState[];
+}
+
+export interface FocusArchiveResp {
+  trade_date: string;
+  code: string;
+  ticks: FocusTick[];
+}
+
+export interface WatchlistResp {
+  codes: string[];
+}
+
+export interface RecommendationsTodayResp {
+  trade_date: string;
+  recommendations: RecommendationItem[];
+}
+
+export interface PredictionsTopResp {
+  trade_date: string;
+  top_predictions: PredictionItem[];
+}
+
+export interface WSEnvelope<T = unknown> {
+  channel: string;
+  time: string;
+  data: T;
+}
+
+export type WorkbenchId = "market" | "sentiment" | "sectors" | "focus" | "alpha" | "settings";

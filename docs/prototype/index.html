@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockAdvisor — macOS 客户端高保真交互原型</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Unified Desktop Bar (42px) -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <div class="mac-lights" aria-hidden="true">
+          <span style="background:#ff5f57"></span>
+          <span style="background:#febc2e"></span>
+          <span style="background:#28c840"></span>
+        </div>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M2 12L6.2 7.5L9.3 10.2L14 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M10.5 4H14V7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <span class="brand-text">STOCKADVISOR</span>
+        </div>
+        <div class="ticker-strip" id="topTickers"></div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="cmdk-trigger" id="btnCmdK" type="button" title="全局跳股、板块或切换工作台">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>跳股 / 板块 / 工作台</span>
+          <span class="kbd">⌘K</span>
+        </button>
+
+        <select class="top-select" id="dateSwitcher" aria-label="选择交易日期">
+          <option value="2026-12-09">2026-12-09 · 盘中实时</option>
+          <option value="2026-12-08">2026-12-08 · 历史复盘</option>
+        </select>
+
+        <button class="top-btn" id="btnLiveSim" type="button" title="模拟盘中 WebSocket 实时 Tick 与封单刷新">
+          <span class="status-pip pip-gold" id="simPip"></span>
+          <span id="simLabel">盘中模拟</span>
+        </button>
+
+        <button class="top-btn" id="btnHealth" type="button" title="查看 Go 数据中台 /health 状态">
+          <span class="status-pip pip-ok pulse-dot"></span>
+          <span class="mono">WS 18ms</span>
+        </button>
+
+        <button class="top-btn icon-only" id="btnTheme" type="button" title="切换暗色黑曜石 / 浅色研报主题" aria-label="切换主题">
+          <svg id="iconTheme" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+
+        <button class="top-btn icon-only active" id="btnToggleAlerts" type="button" title="展开/收起右侧异动雷达 (⌘\)" aria-label="切换异动雷达">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Zone Workspace Body -->
+    <div class="workspace-body" id="workspaceBody">
+      <!-- Left Navigation Rail (52px) -->
+      <nav class="nav-rail" aria-label="主工作台导航">
+        <div class="nav-group">
+          <button class="nav-item active" data-view="market" title="全市场行情总览 (⌘1)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="nav-item" data-view="sentiment" title="市场情绪监控 (⌘2)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 17l5-5 4 4 9-10"/><path d="M16 6h5v5"/></svg>
+            <span>情绪</span>
+          </button>
+          <button class="nav-item" data-view="sectors" title="题材板块监控 (⌘3)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span>板块</span>
+          </button>
+          <button class="nav-item" data-view="focus" title="涨停焦点 L3 全量盘口 (⌘4)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+            <span>焦点</span>
+          </button>
+          <button class="nav-item" data-view="alpha" title="AI 选股推荐子模块 (⌘5)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/></svg>
+            <span>荐股</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <button class="nav-item" data-view="settings" title="远程服务端与 Keychain 设置 (⌘,)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Central Stage -->
+      <main class="stage">
+        <!-- VIEW 1: MARKET OVERVIEW (C-3) -->
+        <section class="view-page active" id="view-market">
+          <div class="kpi-strip" id="marketKpis"></div>
+
+          <div class="market-mid">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">全市场涨跌分布直方图</h2>
+                <span class="badge mono" id="distBadge">L1 · Δ 5s</span>
+              </div>
+              <div class="panel-body">
+                <div class="chart-box" id="chartDistribution" style="min-height:195px"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">连板梯队全景</h2>
+                <span class="badge gold">点击标的直达 L3 盘口</span>
+              </div>
+              <div class="panel-body flush table-scroll" id="boardLadder"></div>
+            </div>
+          </div>
+
+          <div class="panel" style="flex:1;min-height:220px;">
+            <div class="panel-head">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <h2 class="panel-title">权威特征股池</h2>
+                <div class="seg-group" id="poolTabs">
+                  <button class="seg-btn active" data-pool="limit_up">涨停池</button>
+                  <button class="seg-btn" data-pool="broken">炸板池</button>
+                  <button class="seg-btn" data-pool="limit_down">跌停池</button>
+                  <button class="seg-btn" data-pool="prev_limit_up">昨涨停表现</button>
+                </div>
+              </div>
+              <span class="muted mono" id="poolCountLabel"></span>
+            </div>
+            <div class="panel-body flush table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>股票</th>
+                    <th class="num sortable" data-pool-sort="price">现价</th>
+                    <th class="num sortable" data-pool-sort="pct_change">涨跌幅</th>
+                    <th class="num sortable" data-pool-sort="board_height">连板</th>
+                    <th class="num sortable" data-pool-sort="seal_amount_yuan">买一封单额</th>
+                    <th class="num">首次封板</th>
+                    <th class="num sortable" data-pool-sort="open_count">炸板次</th>
+                    <th class="num sortable" data-pool-sort="turnover_rate">换手率</th>
+                    <th>所属主线</th>
+                  </tr>
+                </thead>
+                <tbody id="poolTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: SENTIMENT MONITOR (C-4) -->
+        <section class="view-page" id="view-sentiment">
+          <div class="sentiment-layout">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">盘中分钟级情绪联动曲线</h2>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="badge gold">图例支持点击开关</span>
+                  <span class="badge mono">1m RingBuffer</span>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="chart-box" id="chartIntradaySentiment"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">多日情绪周期全景（连板高度 · 昨板溢价 · 情绪分）</h2>
+                <div class="seg-group" id="historyRangeTabs">
+                  <button class="seg-btn" data-days="20">近 20 日</button>
+                  <button class="seg-btn active" data-days="40">近 40 日</button>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="chart-box" id="chartHistorySentiment"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: SECTORS & THEMES (C-5a) -->
+        <section class="view-page" id="view-sectors">
+          <div class="sectors-layout">
+            <div class="panel">
+              <div class="panel-head">
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <h2 class="panel-title">板块主力资金流排行</h2>
+                  <div class="seg-group" id="sectorKindTabs">
+                    <button class="seg-btn active" data-kind="concept">概念题材 1:N</button>
+                    <button class="seg-btn" data-kind="industry">行业板块</button>
+                  </div>
+                </div>
+                <input class="input" id="sectorSearch" type="text" placeholder="筛选板块..." style="width:140px;height:25px;" />
+              </div>
+              <div class="panel-body flush table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>板块名称</th>
+                      <th class="num sortable" data-sec-sort="pct_change">涨幅</th>
+                      <th class="num sortable" data-sec-sort="main_net_inflow">主力净流入</th>
+                      <th class="num sortable" data-sec-sort="super_large">超大单</th>
+                      <th class="num sortable" data-sec-sort="limit_up_count">涨停</th>
+                      <th>领涨前排</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sectorTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="sectors-right">
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title">近 5 日主线轮动热力矩阵</h2>
+                  <span class="badge">涨幅 %</span>
+                </div>
+                <div class="panel-body" id="rotationHeatmap"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title" id="sectorConstTitle">成分股与涨停前排</h2>
+                  <span class="badge gold">星标加入 L3 自选</span>
+                </div>
+                <div class="panel-body flush table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>股票</th>
+                        <th class="num">现价</th>
+                        <th class="num">涨幅</th>
+                        <th class="num">大单净额</th>
+                        <th>状态</th>
+                        <th class="num">自选</th>
+                      </tr>
+                    </thead>
+                    <tbody id="sectorStocksBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: L3 FOCUS MONITOR (C-5b) -->
+        <section class="view-page" id="view-focus">
+          <div class="focus-layout">
+            <!-- Left: Focus Pool Queue -->
+            <div class="panel">
+              <div class="panel-head" style="flex-direction:column;align-items:stretch;gap:7px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <h2 class="panel-title">L3 焦点池</h2>
+                  <span class="muted mono" style="font-size:10.5px;">↑ / ↓ 极速切股</span>
+                </div>
+                <div class="seg-group" id="focusFilterTabs" style="width:100%;justify-content:space-between;">
+                  <button class="seg-btn active" data-ff="all" style="flex:1">全部</button>
+                  <button class="seg-btn" data-ff="limit_up" style="flex:1">涨停</button>
+                  <button class="seg-btn" data-ff="broken" style="flex:1">炸板</button>
+                  <button class="seg-btn" data-ff="watchlist" style="flex:1">自选</button>
+                </div>
+              </div>
+              <div class="focus-list-scroll" id="focusList"></div>
+            </div>
+
+            <!-- Middle: Telemetry Header + Seal Evolution Curve -->
+            <div class="panel">
+              <div class="focus-header-strip" id="focusDetailHeader"></div>
+              <div class="panel-head" style="border-bottom:none;padding-bottom:0;">
+                <h2 class="panel-title">买一封单金额与分时价格演化轨迹</h2>
+                <span class="badge gold mono" id="focusSealNow">封单 —</span>
+              </div>
+              <div class="panel-body" style="padding-top:4px;">
+                <div class="chart-box" id="chartSealCurve" style="min-height:240px;"></div>
+              </div>
+              <div class="focus-metrics-bar" id="focusMetricsBar"></div>
+            </div>
+
+            <!-- Right: 5-Level Order Book + Tick Stream -->
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">实时五档盘口</h2>
+                <span class="badge" id="bookSealBadge">封死</span>
+              </div>
+              <div class="book-section mono" id="orderBookBox"></div>
+
+              <div class="panel-head">
+                <h2 class="panel-title">分笔成交明细</h2>
+                <button class="seg-btn" id="btnLargeOnly" type="button" style="border:1px solid var(--sa-border);">仅看大单 (Space)</button>
+              </div>
+              <div class="tick-list mono" id="tickStreamBox"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: AI RECOMMENDER SUB-MODULE (C-6) -->
+        <section class="view-page" id="view-alpha">
+          <div class="worker-bar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span class="badge tech" id="workerStateBadge">Python Worker · 空闲 (0 MB)</span>
+              <span class="secondary" id="workerSummary">上次盘后流水线：<span class="mono">2026-12-08 15:46</span> · 耗时 <span class="mono">42s</span> · 8/8 步骤成功</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="btn" id="btnToggleWorkerLog" type="button">步骤日志</button>
+              <button class="btn primary" id="btnRunWorker" type="button">手动触发盘后推荐</button>
+            </div>
+          </div>
+          <div class="worker-log" id="workerLogBox">
+            [15:45:02] Step 1/8 Init DB &amp; verify Go hub archive (2026-12-08) ... OK<br/>
+            [15:45:05] Step 2/8 Load accurate limit_up(64) / broken(23) / sentiment(64.6) ... OK<br/>
+            [15:45:11] Step 3/8 Feature engineering (10 core + L3 seal stability features) ... OK<br/>
+            [15:45:18] Step 4/8 Label backfill (no future leakage, trade-date split) ... OK<br/>
+            [15:45:29] Step 5/8 LightGBM rolling train (holdout P@3=0.67, P@5=0.58) ... OK<br/>
+            [15:45:32] Step 6/8 Predict &amp; hard-filter non-tradable one-word boards ... OK<br/>
+            [15:45:41] Step 7/8 DeepSeek LLM synthesis (Top-3 picks generated) ... OK<br/>
+            [15:45:44] Step 8/8 T+1 tracking updated; Python process exited (RSS → 0 MB).
+          </div>
+
+          <div class="alpha-layout">
+            <div class="panel featured">
+              <div class="panel-head">
+                <h2 class="panel-title">DeepSeek AI 精选推荐</h2>
+                <select class="top-select" id="recDateSelect" aria-label="选择推荐日期">
+                  <option value="2026-12-08">2026-12-08 盘后</option>
+                  <option value="2026-12-05">2026-12-05 盘后</option>
+                </select>
+              </div>
+              <div class="panel-body flush table-scroll" id="recListBox"></div>
+            </div>
+
+            <div class="alpha-right">
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="seg-group" id="alphaRightTabs">
+                    <button class="seg-btn active" data-atab="top20">LightGBM Top 候选</button>
+                    <button class="seg-btn" data-atab="track">T+1 跟踪明细</button>
+                  </div>
+                  <span class="badge mono">可成交性已过滤</span>
+                </div>
+                <div class="panel-body flush table-scroll" id="alphaRightTableWrap"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h2 class="panel-title">组合净值与策略对照（F-6 / F-7）</h2>
+                  <div style="display:flex;gap:8px;" class="mono">
+                    <span class="badge gold">命中率 36.8%</span>
+                    <span class="badge up">均冲高 +4.92%</span>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <div class="chart-box" id="chartNavCurve" style="min-height:165px;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: SETTINGS (C-2) -->
+        <section class="view-page" id="view-settings">
+          <div class="settings-grid">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">远程 Go 数据中台连接与鉴权</h2>
+                <span class="badge down">Keychain 托管</span>
+              </div>
+              <div class="panel-body">
+                <div class="form-row">
+                  <label>环境预设（一键切换）</label>
+                  <div class="seg-group" id="envProfileTabs">
+                    <button class="seg-btn active" data-env="remote">远程 2C2G 正式 (Tailscale)</button>
+                    <button class="seg-btn" data-env="local">本地调试 (127.0.0.1)</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label for="inputServerUrl">服务端地址（HTTPS / Tailscale 私网）</label>
+                  <input class="input mono" id="inputServerUrl" type="text" value="https://hub.stockadvisor.ts.net:8443" />
+                </div>
+                <div class="form-row">
+                  <label for="inputToken">Bearer Token（存储于 macOS Keychain，绝不落明文配置）</label>
+                  <input class="input mono" id="inputToken" type="password" value="sa_live_9f82a10c4e77b219d03c" />
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+                  <button class="btn primary" id="btnTestConn" type="button">测试连接与鉴权</button>
+                  <span class="secondary mono" id="connTestResult">已连接 · Go Hub v0.2.0</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2 class="panel-title">macOS 原生通知与看盘偏好</h2>
+                <span class="badge">Tauri v2 Native</span>
+              </div>
+              <div class="panel-body">
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:500;">焦点股炸板即时通知</div>
+                    <div class="muted" style="font-size:11px;">L3 焦点池内连板股打开涨停时发送 macOS 通知</div>
+                  </div>
+                  <button class="switch on" type="button" aria-pressed="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:500;">大单扫板封涨停提醒</div>
+                    <div class="muted" style="font-size:11px;">单笔扫板金额 ≥ 3,000 万触发横幅提示</div>
+                  </div>
+                  <button class="switch on" type="button" aria-pressed="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:500;">盘后 AI 推荐就绪通知</div>
+                    <div class="muted" style="font-size:11px;">15:45 Python Worker 执行完毕推送今日精选摘要</div>
+                  </div>
+                  <button class="switch on" type="button" aria-pressed="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:500;">macOS 顶部菜单栏情绪摘要</div>
+                    <div class="muted" style="font-size:11px;">在系统托盘常驻显示情绪指数与涨停家数</div>
+                  </div>
+                  <button class="switch" type="button" aria-pressed="false"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right Collapsible Live Alert Radar Rail -->
+      <aside class="alerts-rail" aria-label="盘中异动雷达流">
+        <div class="alerts-head">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="status-pip pip-up pulse-dot"></span>
+            <strong style="font-size:12px;">异动雷达</strong>
+          </div>
+          <div class="seg-group" id="alertFilterTabs">
+            <button class="seg-btn active" data-af="all">全部</button>
+            <button class="seg-btn" data-af="focus">仅焦点</button>
+          </div>
+        </div>
+        <div class="alerts-scroll" id="alertsList"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- /health Data Source Popover -->
+  <div class="popover" id="healthPopover" role="dialog" aria-label="数据源健康详情">
+    <div class="panel-head">
+      <h3 class="panel-title">Go 数据中台健康状态 (/health)</h3>
+      <span class="badge down mono">200 OK</span>
+    </div>
+    <div id="healthContent"></div>
+    <div style="padding:8px 12px;border-top:1px solid var(--sa-border);display:flex;justify-content:space-between;align-items:center;">
+      <span class="muted mono" style="font-size:10.5px;">内存预算 &lt; 80 MB</span>
+      <button class="btn" id="btnManualRefresh" type="button" style="height:24px;font-size:11px;">手动触发刷新</button>
+    </div>
+  </div>
+
+  <!-- ⌘K Command Palette Modal -->
+  <div class="cmdk-backdrop" id="cmdkBackdrop">
+    <div class="cmdk-dialog" role="dialog" aria-label="全局快速跳转">
+      <div class="cmdk-input-wrap">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="cmdk-input" id="cmdkInput" type="text" placeholder="输入 6 位代码、股票简称、板块或工作台名称..." autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="cmdk-results" id="cmdkResults"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast"></div>
+
+  <script src="mock-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
