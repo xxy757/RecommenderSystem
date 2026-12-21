@@ -6,6 +6,7 @@ StockAdvisor FastAPI 后端服务入口。
     uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
 
+import os
 import sys
 from contextlib import asynccontextmanager
 
@@ -13,7 +14,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
-from app.config import LOG_LEVEL, LOG_FILE, SCHEDULE_TIME
+from app.config import (
+    LOG_LEVEL,
+    LOG_FILE,
+    SCHEDULE_TIME,
+    ENABLE_EMBEDDED_SCHEDULER,
+)
 from app.utils.logging_config import setup_logging
 from app.api.router import api_router
 
@@ -47,25 +53,40 @@ async def lifespan(app: FastAPI):
     s.close()
     logger.info("Database initialized")
 
-    # 启动 APScheduler 定时调度器
-    try:
-        from apscheduler.schedulers.background import BackgroundScheduler
-        from apscheduler.triggers.cron import CronTrigger
+    # APScheduler 内置调度默认关闭，统一由 Go Data Hub 调度
+    import app.config as app_config
 
-        hour, minute = SCHEDULE_TIME.split(":")
-        scheduler = BackgroundScheduler()
-        scheduler.add_job(
-            _run_daily_pipeline,
-            trigger=CronTrigger(day_of_week="mon-fri", hour=int(hour), minute=int(minute)),
-            id="daily_pipeline",
-            name="Daily StockAdvisor Pipeline",
-            replace_existing=True,
+    embedded_enabled = (
+        bool(ENABLE_EMBEDDED_SCHEDULER)
+        or bool(getattr(app_config, "ENABLE_EMBEDDED_SCHEDULER", False))
+        or os.getenv("ENABLE_EMBEDDED_SCHEDULER", "").strip().lower() == "true"
+    )
+    if not embedded_enabled:
+        app.state.scheduler = None
+        logger.info(
+            "Embedded scheduler disabled (ENABLE_EMBEDDED_SCHEDULER=false); "
+            "scheduling is owned by Go Data Hub"
         )
-        scheduler.start()
-        logger.info(f"Scheduler started — will run at {SCHEDULE_TIME} on trading days")
-        app.state.scheduler = scheduler
-    except ImportError:
-        logger.warning("APScheduler not installed, skipping scheduled pipeline")
+    else:
+        try:
+            from apscheduler.schedulers.background import BackgroundScheduler
+            from apscheduler.triggers.cron import CronTrigger
+
+            hour, minute = SCHEDULE_TIME.split(":")
+            scheduler = BackgroundScheduler()
+            scheduler.add_job(
+                _run_daily_pipeline,
+                trigger=CronTrigger(day_of_week="mon-fri", hour=int(hour), minute=int(minute)),
+                id="daily_pipeline",
+                name="Daily StockAdvisor Pipeline",
+                replace_existing=True,
+            )
+            scheduler.start()
+            logger.info(f"Scheduler started — will run at {SCHEDULE_TIME} on trading days")
+            app.state.scheduler = scheduler
+        except ImportError:
+            app.state.scheduler = None
+            logger.warning("APScheduler not installed, skipping scheduled pipeline")
 
     yield
 

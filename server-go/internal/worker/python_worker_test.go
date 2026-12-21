@@ -218,6 +218,67 @@ print(json.dumps({"trade_date": "2026-12-08", "overall_status": "success"}))
 	}
 }
 
+func TestWorkerPassesFromHubFlagWhenDBPathConfigured(t *testing.T) {
+	python, err := filepath.Abs("../../../.venv/bin/python")
+	if err != nil || !strings.HasSuffix(python, "python") {
+		python = "python3"
+	}
+	if _, err := os.Stat(python); err != nil {
+		python = "python3"
+	}
+	script := `import json, os, sys
+args = sys.argv[1:]
+date = args[args.index("--date")+1]
+with open(os.environ["ARGS_FILE"], "w") as f:
+    f.write("|".join(args))
+print(json.dumps({"trade_date": date, "snapshot_id": os.environ.get("HUB_SNAPSHOT_ID", ""), "overall_status": "success", "steps": [{"step": "x", "status": "success", "message": "ok"}]}))
+`
+	dir := writeWorkerScripts(t, script, "")
+	day := "2026-12-18"
+
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("ARGS_FILE", argsFile)
+	w := NewPythonWorker(python, filepath.Join(dir, "run_pipeline.py"), 5*time.Second)
+	if !w.FromHub {
+		t.Fatal("NewPythonWorker must default FromHub to true")
+	}
+	w.DBPath = "test.db"
+	w.Gate = &fakeGate{snapshot: "s1", ready: true}
+	if err := w.TriggerAsync(day); err != nil {
+		t.Fatal(err)
+	}
+	waitWorker(t, w)
+	if st := w.Status(); st.LastStatus != "success" {
+		t.Fatalf("expected success, got %+v", st)
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains("|"+string(raw)+"|", "|--from-hub|") {
+		t.Fatalf("expected --from-hub in args, got %q", string(raw))
+	}
+
+	// Explicitly disabling FromHub must omit the flag even when DBPath is set.
+	argsFile2 := filepath.Join(t.TempDir(), "args2")
+	t.Setenv("ARGS_FILE", argsFile2)
+	w2 := NewPythonWorker(python, filepath.Join(dir, "run_pipeline.py"), 5*time.Second)
+	w2.DBPath = "test.db"
+	w2.FromHub = false
+	w2.Gate = &fakeGate{snapshot: "s2", ready: true}
+	if err := w2.TriggerAsync(day); err != nil {
+		t.Fatal(err)
+	}
+	waitWorker(t, w2)
+	raw2, err := os.ReadFile(argsFile2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains("|"+string(raw2)+"|", "|--from-hub|") {
+		t.Fatalf("did not expect --from-hub when FromHub=false, got %q", string(raw2))
+	}
+}
+
 func TestWorkerRealStoreGate(t *testing.T) {
 	python, err := filepath.Abs("../../../.venv/bin/python")
 	if err != nil || !strings.HasSuffix(python, "python") {

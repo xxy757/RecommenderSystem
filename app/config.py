@@ -64,6 +64,8 @@ EARLY_STOPPING_ROUNDS = int(_get_env("EARLY_STOPPING_ROUNDS", "50"))
 # 调度器配置
 # ---------------------------------------------------------------------------
 SCHEDULE_TIME = _get_env("SCHEDULE_TIME", "15:45")
+# 默认关闭 FastAPI 内置调度，由 Go Data Hub 统一调度
+ENABLE_EMBEDDED_SCHEDULER = _get_env("ENABLE_EMBEDDED_SCHEDULER", "false").lower() == "true"
 
 # ---------------------------------------------------------------------------
 # 日志配置

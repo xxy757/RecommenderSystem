@@ -31,6 +31,7 @@ type Gate interface {
 // Once finished, the Python process exits completely, freeing 100% of its memory on 2C2G hosts.
 type PythonWorker struct {
 	DBPath         string
+	FromHub        bool
 	Gate           Gate
 	pythonBin      string
 	pipelineScript string
@@ -46,6 +47,7 @@ func NewPythonWorker(pythonBin, pipelineScript string, timeout time.Duration) *P
 		timeout = 20 * time.Minute
 	}
 	return &PythonWorker{
+		FromHub:        true,
 		pythonBin:      pythonBin,
 		pipelineScript: pipelineScript,
 		timeout:        timeout,
@@ -198,6 +200,9 @@ func (w *PythonWorker) run(tradeDate string) {
 	args := []string{script}
 	if tradeDate != "" {
 		args = append(args, "--date", tradeDate)
+	}
+	if w.FromHub && w.DBPath != "" {
+		args = append(args, "--from-hub")
 	}
 
 	cmd := exec.CommandContext(ctx, python, args...)

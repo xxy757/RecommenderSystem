@@ -3,7 +3,9 @@
 负责从 AKShare 拉取数据、清洗、去重后写入数据库。
 """
 
+import os
 from datetime import date as Date
+from typing import Optional
 
 import pandas as pd
 from loguru import logger
@@ -33,7 +35,12 @@ class DataService:
         无直接返回值，通过实例方法返回操作结果。
     """
 
-    def fetch_and_save(self, trade_date: Date) -> dict:
+    def fetch_and_save(
+        self,
+        trade_date: Date,
+        from_hub: bool = False,
+        snapshot_id: Optional[str] = None,
+    ) -> dict:
         """
         拉取并保存指定交易日的数据。
 
@@ -42,13 +49,19 @@ class DataService:
             1. 拉取涨停板股票池 → 写入daily_limit_up
             2. 拉取市场广度数据 → 写入daily_sentiment
             3. 拉取前日涨停今日表现（可选）
+            当 from_hub=True 时仅从 Go 中台只读表读取，绝不调用 AKShare。
 
         入参:
             trade_date: 目标交易日期。
+            from_hub: 是否复用中台已落库数据（--from-hub）。
+            snapshot_id: 可选的已发布快照批次号，用于校验中台数据一致性。
 
         返回值:
             dict: 包含limit_up_count（涨停记录数）和failed_tasks（失败任务列表）。
         """
+        if from_hub:
+            return self._fetch_and_save_from_hub(trade_date, snapshot_id)
+
         akshare_date = trade_date.strftime("%Y%m%d")
         failed_tasks = []
 
@@ -137,4 +150,48 @@ class DataService:
         return {
             "limit_up_count": limit_up_count,
             "failed_tasks": failed_tasks,
+        }
+
+    def _fetch_and_save_from_hub(
+        self,
+        trade_date: Date,
+        snapshot_id: Optional[str] = None,
+    ) -> dict:
+        """复用 Go 中台只读数据写入 legacy daily_limit_up / daily_sentiment 表。"""
+        from app.config import SQLITE_PATH
+        from app.repository.hub_source import load_hub_day_data
+
+        db_path = os.getenv("SQLITE_PATH") or str(SQLITE_PATH)
+        hub_data = load_hub_day_data(db_path, trade_date, snapshot_id=snapshot_id)
+        df = hub_data["limit_up_df"]
+        sentiment = hub_data.get("sentiment") or {}
+
+        with session_scope() as session:
+            limit_up_repo = LimitUpRepository(session)
+            sentiment_repo = SentimentRepository(session)
+
+            limit_up_count = 0
+            if df is not None and not df.empty:
+                limit_up_count = limit_up_repo.save_from_dataframe(df, trade_date)
+                logger.info(f"Saved {limit_up_count} hub limit-up records for {trade_date}")
+            else:
+                logger.info(f"No hub limit-up records for {trade_date}")
+
+            hub_limit_up_count = sentiment.get("limit_up_count")
+            if hub_limit_up_count is None:
+                hub_limit_up_count = limit_up_count
+            sentiment_repo.upsert(
+                trade_date=trade_date,
+                up_count=sentiment.get("up_count"),
+                down_count=sentiment.get("down_count"),
+                limit_up_count=hub_limit_up_count,
+                limit_down_count=sentiment.get("limit_down_count"),
+                blinked_count=sentiment.get("blinked_count", sentiment.get("broken_count")),
+                max_board_height=sentiment.get("max_board_height"),
+            )
+            logger.info(f"Saved hub market sentiment for {trade_date}")
+
+        return {
+            "limit_up_count": limit_up_count,
+            "failed_tasks": [],
         }

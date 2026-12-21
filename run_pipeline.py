@@ -38,6 +38,10 @@ def main():
         "--snapshot-id", type=str, default=None,
         help="已发布的 daily_bars 批次号（也可由 HUB_SNAPSHOT_ID 提供）"
     )
+    parser.add_argument(
+        "--from-hub", action="store_true", default=False,
+        help="仅复用 Go 中台已发布数据，禁止调用 AKShare"
+    )
     args = parser.parse_args()
 
     from app.utils.trade_date import validate_pipeline_date, get_effective_trade_date
@@ -67,7 +71,21 @@ def main():
 
     # ---- 执行流水线 ----
     service = PipelineService()
-    result = service.run_full_pipeline(trade_date, snapshot_id=snapshot_id)
+    import inspect
+
+    try:
+        params = inspect.signature(service.run_full_pipeline).parameters
+    except (TypeError, ValueError):
+        params = {}
+    accepts_from_hub = "from_hub" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    if accepts_from_hub:
+        result = service.run_full_pipeline(
+            trade_date, snapshot_id=snapshot_id, from_hub=args.from_hub
+        )
+    else:
+        result = service.run_full_pipeline(trade_date, snapshot_id=snapshot_id)
 
     payload = {
         "trade_date": result["trade_date"].isoformat() if hasattr(result["trade_date"], "isoformat") else str(result["trade_date"]),
@@ -88,7 +106,8 @@ def main():
         logger.info(f"  {status_icon} {step['step']}: {step['message']}")
     logger.info("=" * 50)
     _emit(payload)
-    if result["overall_status"] == "error":
+    has_error_step = any(step.get("status") == "error" for step in result["steps"])
+    if result["overall_status"] == "error" or has_error_step:
         sys.exit(1)
 
 

@@ -53,6 +53,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 	effDate := s.cal.EffectiveTradeDate(now)
 	s.collector.StartDay(ctx, effDate)
 	s.hot.SetPhase(effDate, string(s.cal.Phase(now)))
+	if _, err := s.collector.RestoreUniverseCache(ctx); err != nil {
+		slog.Warn("restore universe cache failed", "err", err)
+	}
 
 	// Run one non-blocking initial warm-up snapshot so desktop clients have fresh data immediately.
 	go func(day string) {

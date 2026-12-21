@@ -74,6 +74,7 @@ var historySchema string
 func (s *ColdStore) migrate() error {
 	stmts := []string{
 		historySchema,
+		universeSchema,
 	}
 	stmts = append(stmts, indicatorSchema...)
 	stmts = append(stmts,

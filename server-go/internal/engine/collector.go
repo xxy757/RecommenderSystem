@@ -205,6 +205,9 @@ func (c *Collector) RefreshUniverse(ctx context.Context) error {
 	}
 	if len(stocks) > 0 {
 		c.hot.SetUniverse(stocks)
+		if err := c.PersistUniverseCache(ctx, stocks); err != nil {
+			slog.Warn("persist universe cache failed", "err", err)
+		}
 		slog.Info("universe refreshed", "count", len(stocks))
 	}
 	return nil

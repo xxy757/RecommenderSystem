@@ -83,13 +83,36 @@ class PipelineService:
             return f"daily_bars snapshot {snapshot_id} quality is {row[0]}"
         return None
 
-    def run_full_pipeline(self, trade_date: Date, snapshot_id: Optional[str] = None) -> dict:
+    def _call_step1(self, trade_date: Date, from_hub: bool, snapshot_id: Optional[str]):
+        """Call _step1 with hub args while tolerating legacy 1-arg overrides in tests."""
+        import inspect
+
+        fn = self._step1
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        accepts = "from_hub" in params and "snapshot_id" in params
+        accepts_kwargs = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if accepts or accepts_kwargs:
+            return fn(trade_date, from_hub=from_hub, snapshot_id=snapshot_id)
+        return fn(trade_date)
+
+    def run_full_pipeline(
+        self,
+        trade_date: Date,
+        snapshot_id: Optional[str] = None,
+        from_hub: bool = False,
+    ) -> dict:
         """
         执行完整 8 步流水线，按依赖隔离并报告业务状态。
 
         参数:
             trade_date: 目标交易日
             snapshot_id: 可选的已发布日线批次号（Worker 传入时校验同一日期与当前指针）
+            from_hub: 是否仅复用 Go 中台已落库数据（禁止回落 AKShare）
 
         返回:
             {
@@ -112,7 +135,7 @@ class PipelineService:
 
         specs = [
             ("init", "Step 0: Init DB", self._step0, {}),
-            ("fetch", f"Step 1: Fetch & Save data for {trade_date}", lambda: self._step1(trade_date), {"init": {"success"}}),
+            ("fetch", f"Step 1: Fetch & Save data for {trade_date}", lambda: self._call_step1(trade_date, from_hub, snapshot_id), {"init": {"success"}}),
             ("features", f"Step 2: Compute Features for {trade_date}", lambda: self._step2(trade_date), {"fetch": {"success"}}),
             ("labels", f"Step 3: Build Labels up to {trade_date}", lambda: self._step3(trade_date), {"features": {"success"}}),
             ("train", f"Step 4: Train Model up to {trade_date}", lambda: self._step4(trade_date), {"features": {"success"}, "labels": {"success"}}),
@@ -169,9 +192,28 @@ class PipelineService:
         init_db()
         return "Database initialized"
 
-    def _step1(self, trade_date: Date) -> str:
+    def _step1(
+        self,
+        trade_date: Date,
+        from_hub: bool = False,
+        snapshot_id: Optional[str] = None,
+    ) -> str:
         """Step 1: 数据获取与入库。"""
-        result = self.data_service.fetch_and_save(trade_date)
+        import inspect
+
+        fetch = self.data_service.fetch_and_save
+        try:
+            params = inspect.signature(fetch).parameters
+        except (TypeError, ValueError):
+            params = {}
+        accepts = "from_hub" in params and "snapshot_id" in params
+        accepts_kwargs = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if (from_hub or snapshot_id is not None) and (accepts or accepts_kwargs):
+            result = fetch(trade_date, from_hub=from_hub, snapshot_id=snapshot_id)
+        else:
+            result = fetch(trade_date)
         limit_up_count = result["limit_up_count"]
         failed = result.get("failed_tasks", [])
         msg = f"Saved {limit_up_count} limit-up records"
