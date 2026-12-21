@@ -27,13 +27,6 @@ type UniverseRecord struct {
 	UpdatedAt        string
 }
 
-func nullableFloat(v *float64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
-}
-
 // SaveUniverse atomically replaces the persisted full-market stock universe.
 func (s *ColdStore) SaveUniverse(ctx context.Context, records []UniverseRecord) error {
 	tx, err := s.db.BeginTx(ctx, nil)

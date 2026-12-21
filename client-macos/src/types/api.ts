@@ -88,7 +88,7 @@ export interface SentimentVersionedFields {
   missing_fields?: string[];
 }
 
-export interface MarketOverview extends SentimentVersionedFields {
+export interface MarketOverview {
   trade_date: string;
   phase: string;
   updated_at: string;
@@ -106,6 +106,16 @@ export interface MarketOverview extends SentimentVersionedFields {
   total_amount_yi: number;
   sentiment_score: number | null; // 0..100 from versioned indicators; null when inputs missing
   distribution: DistributionBucket[];
+  formula_version?: string;
+  sentiment_stage?: string;
+  sentiment_stage_label?: string;
+  sentiment_quality?: string;
+  sentiment_st_scope?: string;
+  sentiment_components?: SentimentComponents | null;
+  sentiment_missing_reasons?: string[];
+  snapshot_id?: string;
+  mode?: ReplayMode;
+  missing_fields?: string[];
   quote_quality?: {
     trade_date?: string;
     requested_at: string;
@@ -127,7 +137,7 @@ export interface MarketOverview extends SentimentVersionedFields {
   >;
 }
 
-export interface SentimentPoint extends SentimentVersionedFields {
+export interface SentimentPoint {
   trade_date: string;
   time_label: string;
   up_count: number;
@@ -140,6 +150,14 @@ export interface SentimentPoint extends SentimentVersionedFields {
   prev_zt_avg_pct: number;
   total_amount_yi: number;
   sentiment_score: number | null;
+  formula_version?: string;
+  sentiment_stage?: string;
+  sentiment_stage_label?: string;
+  sentiment_quality?: string;
+  sentiment_st_scope?: string;
+  sentiment_components?: SentimentComponents | null;
+  sentiment_missing_reasons?: string[];
+  snapshot_id?: string;
 }
 
 export type SectorKind = "industry" | "concept";

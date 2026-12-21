@@ -570,3 +570,63 @@ def test_scheduler_py_default_refuses_start_and_cli_exits_nonzero(monkeypatch):
     assert proc.returncode != 0
     combined = proc.stdout + proc.stderr
     assert "scheduler.py is deprecated" in combined
+
+
+def test_hub_source_reads_go_v2_indicator_sentiment_table(tmp_path):
+    from app.repository.hub_source import load_hub_day_data
+
+    db_path = tmp_path / "integrated_hub.db"
+    con = sqlite3.connect(db_path)
+    try:
+        con.executescript(
+            """
+            CREATE TABLE hub_indicator_sentiment_daily (
+                trade_date TEXT NOT NULL,
+                formula_version TEXT NOT NULL,
+                st_scope TEXT NOT NULL,
+                snapshot_id TEXT NOT NULL DEFAULT '',
+                sentiment_score REAL,
+                sentiment_stage TEXT NOT NULL,
+                sentiment_stage_label TEXT NOT NULL,
+                sentiment_quality TEXT NOT NULL,
+                breadth_score REAL,
+                limit_strength_score REAL,
+                seal_success_score REAL,
+                prev_zt_premium_score REAL,
+                blink_rate REAL,
+                prev_zt_avg_pct REAL,
+                up_count INTEGER,
+                down_count INTEGER,
+                flat_count INTEGER,
+                limit_up_count INTEGER,
+                limit_down_count INTEGER,
+                broken_count INTEGER,
+                max_board_height INTEGER,
+                total_amount_yi REAL,
+                missing_reasons_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (trade_date, formula_version, st_scope)
+            );
+            INSERT INTO hub_indicator_sentiment_daily
+                (trade_date, formula_version, st_scope, snapshot_id, sentiment_score,
+                 sentiment_stage, sentiment_stage_label, sentiment_quality,
+                 up_count, down_count, flat_count, limit_up_count, limit_down_count,
+                 broken_count, max_board_height, total_amount_yi, updated_at)
+            VALUES
+                ('2026-12-18', 'market.sentiment.v2', 'include_st', 'snap-v2', 72.5,
+                 'climax', '高潮', 'complete',
+                 3100, 1400, 100, 0, 5, 2, 4, 9800.0, '2026-12-18T15:15:00+08:00');
+            """
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    loaded = load_hub_day_data(str(db_path), date(2026, 12, 18))
+    sent = loaded["sentiment"]
+    assert sent["formula_version"] == "market.sentiment.v2"
+    assert sent["sentiment_st_scope"] == "include_st"
+    assert sent["quality"] == "complete"
+    assert sent["sentiment_score"] == pytest.approx(72.5)
+    assert sent["up_count"] == 3100
+    assert sent["limit_up_count"] == 0

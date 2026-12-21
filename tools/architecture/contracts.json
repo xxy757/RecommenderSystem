@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026-12-21.2",
+  "version": "2026-12-21.3",
   "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
   "contracts": {
     "go.const.PoolType.PoolBroken": {
@@ -33,10 +33,15 @@
       "file": "server-go/internal/model/types.go",
       "value": "\"industry\""
     },
-    "go.formula.market.sentiment": {
+    "go.formula.market.sentiment.v1": {
       "kind": "formula",
-      "file": "server-go/internal/store/hot.go",
-      "value": "func computeSentimentScore(up, down, lu, ld int, blinkRate, prevZTAvg float64) float64 { breadthScore := 50.0 if up+down > 0 { breadthScore = float64(up) / float64(up+down) * 100.0 } limitScore := 50.0 if lu+ld > 0 { limitScore = float64(lu) / float64(lu+ld) * 100.0 } sealScore := (1.0 - blinkRate) * 100.0 prevScore := math.Max(0, math.Min(100, 50.0+prevZTAvg*8.0)) composite := 0.35*breadthScore + 0.25*limitScore + 0.20*sealScore + 0.20*prevScore return provider.Round2(math.Max(0, math.Min(100, composite))) }"
+      "file": "server-go/internal/indicators/sentiment.go",
+      "value": "func computeSentimentV1(in model.SentimentInputs, scope string) model.SentimentResult { breadth := 50.0 if in.BreadthKnown && in.UpCount+in.DownCount > 0 { breadth = float64(in.UpCount) / float64(in.UpCount+in.DownCount) * 100.0 } limit := 50.0 if in.LimitUpKnown && in.LimitDownKnown && in.LimitUpCount+in.LimitDownCount > 0 { limit = float64(in.LimitUpCount) / float64(in.LimitUpCount+in.LimitDownCount) * 100.0 } blinkRate := 0.0 if in.LimitUpKnown && in.BrokenKnown && in.LimitUpCount+in.BrokenCount > 0 { blinkRate = round4(float64(in.BrokenCount) / float64(in.LimitUpCount+in.BrokenCount)) } seal := (1.0 - blinkRate) * 100.0 prevAvg := 0.0 if in.PrevZTKnown && in.PrevZTAvgPct != nil { prevAvg = *in.PrevZTAvgPct } prev := clampScore(50.0 + prevAvg*8.0) composite := 0.35*breadth + 0.25*limit + 0.20*seal + 0.20*prev score := model.Round2(clampScore(composite)) stage, label := ClassifyStage(&score) return model.SentimentResult{ FormulaVersion: VersionSentimentV1, Score: &score, Stage: stage, StageLabel: label, Quality: \"complete\", STScope: scope, SnapshotID: in.SnapshotID, BlinkRate: floatPtr(blinkRate), PrevZTAvgPct: floatPtr(prevAvg), Components: model.SentimentComponents{ BreadthScore: floatPtr(breadth), LimitStrengthScore: floatPtr(limit), SealSuccessScore: floatPtr(seal), PrevZTPremiumScore: floatPtr(prev), }, } }"
+    },
+    "go.formula.market.sentiment.v2": {
+      "kind": "formula",
+      "file": "server-go/internal/indicators/sentiment.go",
+      "value": "func computeSentimentV2(in model.SentimentInputs, scope string) model.SentimentResult { var reasons []string var components model.SentimentComponents var blinkPtr *float64 var prevPtr *float64 if !in.BreadthKnown { reasons = append(reasons, \"breadth_missing\") } else if in.UpCount+in.DownCount <= 0 { reasons = append(reasons, \"breadth_zero_denominator\") } else { breadth := float64(in.UpCount) / float64(in.UpCount+in.DownCount) * 100.0 components.BreadthScore = floatPtr(breadth) } if !in.LimitUpKnown || !in.LimitDownKnown { reasons = append(reasons, \"limit_pool_missing\") } else if in.LimitUpCount+in.LimitDownCount <= 0 { reasons = append(reasons, \"limit_pool_zero_denominator\") } else { limit := float64(in.LimitUpCount) / float64(in.LimitUpCount+in.LimitDownCount) * 100.0 components.LimitStrengthScore = floatPtr(limit) } if !in.LimitUpKnown || !in.BrokenKnown { reasons = append(reasons, \"seal_pool_missing\") } else if in.LimitUpCount+in.BrokenCount <= 0 { reasons = append(reasons, \"seal_pool_zero_denominator\") } else { blinkRate := round4(float64(in.BrokenCount) / float64(in.LimitUpCount+in.BrokenCount)) blinkPtr = floatPtr(blinkRate) components.SealSuccessScore = floatPtr((1.0 - blinkRate) * 100.0) } if !in.PrevZTKnown || in.PrevZTAvgPct == nil { reasons = append(reasons, \"prev_zt_missing\") } else { avg := model.Round2(*in.PrevZTAvgPct) prevPtr = floatPtr(avg) components.PrevZTPremiumScore = floatPtr(clampScore(50.0 + 8.0*avg)) } valid := 0 if components.BreadthScore != nil { valid++ } if components.LimitStrengthScore != nil { valid++ } if components.SealSuccessScore != nil { valid++ } if components.PrevZTPremiumScore != nil { valid++ } res := model.SentimentResult{ FormulaVersion: VersionSentimentV2, Stage: \"unavailable\", StageLabel: \"暂无数据\", Quality: \"missing\", STScope: scope, SnapshotID: in.SnapshotID, BlinkRate: blinkPtr, PrevZTAvgPct: prevPtr, Components: components, MissingReasons: reasons, } if valid == 4 { composite := 0.35*(*components.BreadthScore) + 0.25*(*components.LimitStrengthScore) + 0.20*(*components.SealSuccessScore) + 0.20*(*components.PrevZTPremiumScore) score := model.Round2(clampScore(composite)) stage, label := ClassifyStage(&score) res.Score = &score res.Stage = stage res.StageLabel = label res.Quality = \"complete\" res.MissingReasons = nil } else if valid > 0 { res.Quality = \"partial\" } return res }"
     },
     "go.model.AlertEvent": {
       "kind": "struct",
@@ -92,6 +97,44 @@
         }
       }
     },
+    "go.model.DailyBar": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "AmountYuan": {
+          "tag": "json:\"amount_yuan\"",
+          "type": "float64"
+        },
+        "Close": {
+          "tag": "json:\"close\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "High": {
+          "tag": "json:\"high\"",
+          "type": "float64"
+        },
+        "Low": {
+          "tag": "json:\"low\"",
+          "type": "float64"
+        },
+        "Open": {
+          "tag": "json:\"open\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "VolumeShares": {
+          "tag": "json:\"volume_shares\"",
+          "type": "int64"
+        }
+      }
+    },
     "go.model.DistributionBucket": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -102,6 +145,66 @@
         },
         "Label": {
           "tag": "json:\"label\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.FocusReplayDetail": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "DailyBar": {
+          "tag": "json:\"daily_bar\"",
+          "type": "*DailyBar"
+        },
+        "MissingFields": {
+          "tag": "json:\"missing_fields\"",
+          "type": "[]string"
+        },
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "json:\"name\"",
+          "type": "string"
+        },
+        "OrderbookAvailable": {
+          "tag": "json:\"orderbook_available\"",
+          "type": "bool"
+        },
+        "SealHistory": {
+          "tag": "json:\"seal_history\"",
+          "type": "[]SealPoint"
+        },
+        "Ticks": {
+          "tag": "json:\"ticks\"",
+          "type": "[]FocusTick"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.FocusRules": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "Gains": {
+          "tag": "json:\"gains\"",
+          "type": "[]GainRule"
+        },
+        "Hold": {
+          "tag": "json:\"hold_days\"",
+          "type": "int"
+        },
+        "RuleVersion": {
+          "tag": "json:\"rule_version,omitempty\"",
           "type": "string"
         }
       }
@@ -233,6 +336,20 @@
         "TriggerReason": {
           "tag": "json:\"trigger_reason,omitempty\"",
           "type": "string"
+        }
+      }
+    },
+    "go.model.GainRule": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "Days": {
+          "tag": "json:\"days\"",
+          "type": "int"
+        },
+        "Percent": {
+          "tag": "json:\"percent\"",
+          "type": "float64"
         }
       }
     },
@@ -372,6 +489,16 @@
         }
       }
     },
+    "go.model.LiveMarketOverview": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        }
+      }
+    },
     "go.model.MarketOverview": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -395,6 +522,10 @@
         "FlatCount": {
           "tag": "json:\"flat_count\"",
           "type": "int"
+        },
+        "FormulaVersion": {
+          "tag": "json:\"formula_version,omitempty\"",
+          "type": "string"
         },
         "Indices": {
           "tag": "json:\"indices\"",
@@ -428,9 +559,37 @@
           "tag": "json:\"quote_quality,omitempty\"",
           "type": "*QuoteQuality"
         },
+        "SentimentComponents": {
+          "tag": "json:\"sentiment_components,omitempty\"",
+          "type": "*SentimentComponents"
+        },
+        "SentimentMissingReasons": {
+          "tag": "json:\"sentiment_missing_reasons,omitempty\"",
+          "type": "[]string"
+        },
+        "SentimentQuality": {
+          "tag": "json:\"sentiment_quality,omitempty\"",
+          "type": "string"
+        },
+        "SentimentSTScope": {
+          "tag": "json:\"sentiment_st_scope,omitempty\"",
+          "type": "string"
+        },
         "SentimentScore": {
           "tag": "json:\"sentiment_score\"",
-          "type": "float64"
+          "type": "*float64"
+        },
+        "SentimentStage": {
+          "tag": "json:\"sentiment_stage,omitempty\"",
+          "type": "string"
+        },
+        "SentimentStageLabel": {
+          "tag": "json:\"sentiment_stage_label,omitempty\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id,omitempty\"",
+          "type": "string"
         },
         "TotalAmountYi": {
           "tag": "json:\"total_amount_yi\"",
@@ -465,6 +624,86 @@
         "VolumeLots": {
           "tag": "json:\"volume_lots\"",
           "type": "int64"
+        }
+      }
+    },
+    "go.model.OverviewInputs": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "Indices": {
+          "tag": "json:\"indices\"",
+          "type": "[]IndexQuote"
+        },
+        "Phase": {
+          "tag": "json:\"phase\"",
+          "type": "string"
+        },
+        "PoolKnown": {
+          "tag": "json:\"pool_known\"",
+          "type": "map[PoolType]bool"
+        },
+        "PoolQuality": {
+          "tag": "json:\"pool_quality,omitempty\"",
+          "type": "map[string]PoolQuality"
+        },
+        "Pools": {
+          "tag": "json:\"pools\"",
+          "type": "map[PoolType][]LimitPoolItem"
+        },
+        "QuoteQuality": {
+          "tag": "json:\"quote_quality,omitempty\"",
+          "type": "*QuoteQuality"
+        },
+        "Quotes": {
+          "tag": "json:\"quotes\"",
+          "type": "[]StockQuote"
+        },
+        "STScope": {
+          "tag": "json:\"st_scope\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "go.model.PoolQuality": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Count": {
+          "tag": "json:\"count\"",
+          "type": "int"
+        },
+        "ObservedAt": {
+          "tag": "json:\"observed_at\"",
+          "type": "time.Time"
+        },
+        "Quality": {
+          "tag": "json:\"quality\"",
+          "type": "string"
+        },
+        "Source": {
+          "tag": "json:\"source,omitempty\"",
+          "type": "string"
+        },
+        "Stale": {
+          "tag": "json:\"stale\"",
+          "type": "bool"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date,omitempty\"",
+          "type": "string"
         }
       }
     },
@@ -532,6 +771,36 @@
         }
       }
     },
+    "go.model.QuoteQuality": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Expected": {
+          "tag": "json:\"expected\"",
+          "type": "int"
+        },
+        "Missing": {
+          "tag": "json:\"missing\"",
+          "type": "[]string"
+        },
+        "Quality": {
+          "tag": "json:\"quality\"",
+          "type": "string"
+        },
+        "RequestedAt": {
+          "tag": "json:\"requested_at\"",
+          "type": "time.Time"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date,omitempty\"",
+          "type": "string"
+        },
+        "Valid": {
+          "tag": "json:\"valid\"",
+          "type": "int"
+        }
+      }
+    },
     "go.model.RecommendationItem": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -558,6 +827,298 @@
         },
         "StockName": {
           "tag": "json:\"stock_name\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.ReplayMarketOverview": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "BlinkRate": {
+          "tag": "json:\"blink_rate\"",
+          "type": "float64"
+        },
+        "BrokenCount": {
+          "tag": "json:\"broken_count\"",
+          "type": "int"
+        },
+        "Distribution": {
+          "tag": "json:\"distribution\"",
+          "type": "[]DistributionBucket"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "FlatCount": {
+          "tag": "json:\"flat_count\"",
+          "type": "int"
+        },
+        "FormulaVersion": {
+          "tag": "json:\"formula_version\"",
+          "type": "string"
+        },
+        "Indices": {
+          "tag": "json:\"indices\"",
+          "type": "[]IndexQuote"
+        },
+        "LimitDownCount": {
+          "tag": "json:\"limit_down_count\"",
+          "type": "int"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "MaxBoardHeight": {
+          "tag": "json:\"max_board_height\"",
+          "type": "int"
+        },
+        "MissingFields": {
+          "tag": "json:\"missing_fields\"",
+          "type": "[]string"
+        },
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        },
+        "Phase": {
+          "tag": "json:\"phase\"",
+          "type": "string"
+        },
+        "PoolQuality": {
+          "tag": "json:\"pool_quality,omitempty\"",
+          "type": "map[string]PoolQuality"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct\"",
+          "type": "float64"
+        },
+        "QuoteQuality": {
+          "tag": "json:\"quote_quality,omitempty\"",
+          "type": "*QuoteQuality"
+        },
+        "SentimentComponents": {
+          "tag": "json:\"sentiment_components\"",
+          "type": "*ReplaySentimentComponents"
+        },
+        "SentimentMissingReasons": {
+          "tag": "json:\"sentiment_missing_reasons\"",
+          "type": "[]string"
+        },
+        "SentimentQuality": {
+          "tag": "json:\"sentiment_quality\"",
+          "type": "string"
+        },
+        "SentimentSTScope": {
+          "tag": "json:\"sentiment_st_scope\"",
+          "type": "string"
+        },
+        "SentimentScore": {
+          "tag": "json:\"sentiment_score\"",
+          "type": "*float64"
+        },
+        "SentimentStage": {
+          "tag": "json:\"sentiment_stage\"",
+          "type": "string"
+        },
+        "SentimentStageLabel": {
+          "tag": "json:\"sentiment_stage_label\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id\"",
+          "type": "string"
+        },
+        "TotalAmountYi": {
+          "tag": "json:\"total_amount_yi\"",
+          "type": "float64"
+        },
+        "TotalStocks": {
+          "tag": "json:\"total_stocks\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        },
+        "UpdatedAt": {
+          "tag": "json:\"updated_at\"",
+          "type": "time.Time"
+        }
+      }
+    },
+    "go.model.ReplaySentimentComponents": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "BreadthScore": {
+          "tag": "json:\"breadth_score\"",
+          "type": "*float64"
+        },
+        "LimitStrengthScore": {
+          "tag": "json:\"limit_strength_score\"",
+          "type": "*float64"
+        },
+        "PrevZTPremiumScore": {
+          "tag": "json:\"prev_zt_premium_score\"",
+          "type": "*float64"
+        },
+        "SealSuccessScore": {
+          "tag": "json:\"seal_success_score\"",
+          "type": "*float64"
+        }
+      }
+    },
+    "go.model.ReplaySentimentPoint": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "BlinkRate": {
+          "tag": "json:\"blink_rate\"",
+          "type": "float64"
+        },
+        "BrokenCount": {
+          "tag": "json:\"broken_count\"",
+          "type": "int"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "FormulaVersion": {
+          "tag": "json:\"formula_version\"",
+          "type": "string"
+        },
+        "LimitDownCount": {
+          "tag": "json:\"limit_down_count\"",
+          "type": "int"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "MaxBoardHeight": {
+          "tag": "json:\"max_board_height\"",
+          "type": "int"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct\"",
+          "type": "float64"
+        },
+        "SentimentComponents": {
+          "tag": "json:\"sentiment_components\"",
+          "type": "*ReplaySentimentComponents"
+        },
+        "SentimentMissingReasons": {
+          "tag": "json:\"sentiment_missing_reasons\"",
+          "type": "[]string"
+        },
+        "SentimentQuality": {
+          "tag": "json:\"sentiment_quality\"",
+          "type": "string"
+        },
+        "SentimentSTScope": {
+          "tag": "json:\"sentiment_st_scope\"",
+          "type": "string"
+        },
+        "SentimentScore": {
+          "tag": "json:\"sentiment_score\"",
+          "type": "*float64"
+        },
+        "SentimentStage": {
+          "tag": "json:\"sentiment_stage\"",
+          "type": "string"
+        },
+        "SentimentStageLabel": {
+          "tag": "json:\"sentiment_stage_label\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id\"",
+          "type": "string"
+        },
+        "TimeLabel": {
+          "tag": "json:\"time_label\"",
+          "type": "string"
+        },
+        "TotalAmountYi": {
+          "tag": "json:\"total_amount_yi\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.RollingAdjustment": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "Dividend": {
+          "tag": "json:\"dividend\"",
+          "type": "float64"
+        },
+        "NewShares": {
+          "tag": "json:\"new_shares\"",
+          "type": "float64"
+        },
+        "Payment": {
+          "tag": "json:\"payment\"",
+          "type": "float64"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.RollingBar": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "ClosePrice": {
+          "tag": "json:\"close_price\"",
+          "type": "float64"
+        },
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.RollingSignal": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "Reason": {
+          "tag": "json:\"reason\"",
           "type": "string"
         },
         "TradeDate": {
@@ -686,6 +1247,136 @@
         }
       }
     },
+    "go.model.SectorStocksReplayResp": {
+      "kind": "struct",
+      "file": "server-go/internal/model/replay.go",
+      "fields": {
+        "DailyBars": {
+          "tag": "json:\"daily_bars\"",
+          "type": "[]DailyBar"
+        },
+        "MissingFields": {
+          "tag": "json:\"missing_fields\"",
+          "type": "[]string"
+        },
+        "Mode": {
+          "tag": "json:\"mode\"",
+          "type": "string"
+        },
+        "Quotes": {
+          "tag": "json:\"quotes\"",
+          "type": "[]StockQuote"
+        },
+        "SectorCode": {
+          "tag": "json:\"sector_code\"",
+          "type": "string"
+        },
+        "StockCodes": {
+          "tag": "json:\"stock_codes\"",
+          "type": "[]string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.SentimentComponents": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "BreadthScore": {
+          "tag": "json:\"breadth_score\"",
+          "type": "*float64"
+        },
+        "LimitStrengthScore": {
+          "tag": "json:\"limit_strength_score\"",
+          "type": "*float64"
+        },
+        "PrevZTPremiumScore": {
+          "tag": "json:\"prev_zt_premium_score\"",
+          "type": "*float64"
+        },
+        "SealSuccessScore": {
+          "tag": "json:\"seal_success_score\"",
+          "type": "*float64"
+        }
+      }
+    },
+    "go.model.SentimentInputs": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "BreadthKnown": {
+          "tag": "json:\"breadth_known\"",
+          "type": "bool"
+        },
+        "BrokenCount": {
+          "tag": "json:\"broken_count\"",
+          "type": "int"
+        },
+        "BrokenKnown": {
+          "tag": "json:\"broken_known\"",
+          "type": "bool"
+        },
+        "DownCount": {
+          "tag": "json:\"down_count\"",
+          "type": "int"
+        },
+        "FlatCount": {
+          "tag": "json:\"flat_count\"",
+          "type": "int"
+        },
+        "LimitDownCount": {
+          "tag": "json:\"limit_down_count\"",
+          "type": "int"
+        },
+        "LimitDownKnown": {
+          "tag": "json:\"limit_down_known\"",
+          "type": "bool"
+        },
+        "LimitUpCount": {
+          "tag": "json:\"limit_up_count\"",
+          "type": "int"
+        },
+        "LimitUpKnown": {
+          "tag": "json:\"limit_up_known\"",
+          "type": "bool"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct,omitempty\"",
+          "type": "*float64"
+        },
+        "PrevZTCount": {
+          "tag": "json:\"prev_zt_count\"",
+          "type": "int"
+        },
+        "PrevZTKnown": {
+          "tag": "json:\"prev_zt_known\"",
+          "type": "bool"
+        },
+        "STScope": {
+          "tag": "json:\"st_scope\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id\"",
+          "type": "string"
+        },
+        "TimeLabel": {
+          "tag": "json:\"time_label\"",
+          "type": "string"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        },
+        "UpCount": {
+          "tag": "json:\"up_count\"",
+          "type": "int"
+        }
+      }
+    },
     "go.model.SentimentPoint": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -701,6 +1392,10 @@
         "DownCount": {
           "tag": "json:\"down_count\"",
           "type": "int"
+        },
+        "FormulaVersion": {
+          "tag": "json:\"formula_version,omitempty\"",
+          "type": "string"
         },
         "LimitDownCount": {
           "tag": "json:\"limit_down_count\"",
@@ -718,9 +1413,37 @@
           "tag": "json:\"prev_zt_avg_pct\"",
           "type": "float64"
         },
+        "SentimentComponents": {
+          "tag": "json:\"sentiment_components,omitempty\"",
+          "type": "*SentimentComponents"
+        },
+        "SentimentMissingReasons": {
+          "tag": "json:\"sentiment_missing_reasons,omitempty\"",
+          "type": "[]string"
+        },
+        "SentimentQuality": {
+          "tag": "json:\"sentiment_quality,omitempty\"",
+          "type": "string"
+        },
+        "SentimentSTScope": {
+          "tag": "json:\"sentiment_st_scope,omitempty\"",
+          "type": "string"
+        },
         "SentimentScore": {
           "tag": "json:\"sentiment_score\"",
-          "type": "float64"
+          "type": "*float64"
+        },
+        "SentimentStage": {
+          "tag": "json:\"sentiment_stage,omitempty\"",
+          "type": "string"
+        },
+        "SentimentStageLabel": {
+          "tag": "json:\"sentiment_stage_label,omitempty\"",
+          "type": "string"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id,omitempty\"",
+          "type": "string"
         },
         "TimeLabel": {
           "tag": "json:\"time_label\"",
@@ -737,6 +1460,56 @@
         "UpCount": {
           "tag": "json:\"up_count\"",
           "type": "int"
+        }
+      }
+    },
+    "go.model.SentimentResult": {
+      "kind": "struct",
+      "file": "server-go/internal/model/indicator.go",
+      "fields": {
+        "BlinkRate": {
+          "tag": "json:\"blink_rate,omitempty\"",
+          "type": "*float64"
+        },
+        "Components": {
+          "tag": "json:\"sentiment_components\"",
+          "type": "SentimentComponents"
+        },
+        "FormulaVersion": {
+          "tag": "json:\"formula_version,omitempty\"",
+          "type": "string"
+        },
+        "MissingReasons": {
+          "tag": "json:\"sentiment_missing_reasons,omitempty\"",
+          "type": "[]string"
+        },
+        "PrevZTAvgPct": {
+          "tag": "json:\"prev_zt_avg_pct,omitempty\"",
+          "type": "*float64"
+        },
+        "Quality": {
+          "tag": "json:\"sentiment_quality,omitempty\"",
+          "type": "string"
+        },
+        "STScope": {
+          "tag": "json:\"sentiment_st_scope,omitempty\"",
+          "type": "string"
+        },
+        "Score": {
+          "tag": "json:\"sentiment_score\"",
+          "type": "*float64"
+        },
+        "SnapshotID": {
+          "tag": "json:\"snapshot_id,omitempty\"",
+          "type": "string"
+        },
+        "Stage": {
+          "tag": "json:\"sentiment_stage,omitempty\"",
+          "type": "string"
+        },
+        "StageLabel": {
+          "tag": "json:\"sentiment_stage_label,omitempty\"",
+          "type": "string"
         }
       }
     },
@@ -1001,6 +1774,40 @@
         "Total": {
           "tag": "json:\"total\"",
           "type": "int"
+        }
+      }
+    },
+    "go.model.UniverseStock": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Code": {
+          "tag": "",
+          "type": "string"
+        },
+        "MainNetInflow": {
+          "tag": "",
+          "type": "float64"
+        },
+        "MainNetInflowKnown": {
+          "tag": "",
+          "type": "bool"
+        },
+        "Market": {
+          "tag": "",
+          "type": "string"
+        },
+        "Name": {
+          "tag": "",
+          "type": "string"
+        },
+        "SuperLargeInflow": {
+          "tag": "",
+          "type": "float64"
+        },
+        "SuperLargeInflowKnown": {
+          "tag": "",
+          "type": "bool"
         }
       }
     },
@@ -1894,6 +2701,45 @@
       },
       "extends": []
     },
+    "ts.DailyBar": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "trade_date": {
+          "type": "string",
+          "optional": false
+        },
+        "code": {
+          "type": "string",
+          "optional": false
+        },
+        "open": {
+          "type": "number",
+          "optional": false
+        },
+        "high": {
+          "type": "number",
+          "optional": false
+        },
+        "low": {
+          "type": "number",
+          "optional": false
+        },
+        "close": {
+          "type": "number",
+          "optional": false
+        },
+        "volume_shares": {
+          "type": "number",
+          "optional": false
+        },
+        "amount_yuan": {
+          "type": "number",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
     "ts.DistributionBucket": {
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
@@ -1913,6 +2759,10 @@
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
         "trade_date": {
           "type": "string",
           "optional": false
@@ -1921,9 +2771,29 @@
           "type": "string",
           "optional": false
         },
+        "name": {
+          "type": "string",
+          "optional": true
+        },
         "ticks": {
           "type": "FocusTick[]",
           "optional": false
+        },
+        "seal_history": {
+          "type": "SealPoint[]",
+          "optional": true
+        },
+        "daily_bar": {
+          "type": "DailyBar|null",
+          "optional": true
+        },
+        "orderbook_available": {
+          "type": "boolean",
+          "optional": true
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         }
       },
       "extends": []
@@ -1932,6 +2802,10 @@
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
         "trade_date": {
           "type": "string",
           "optional": false
@@ -1943,6 +2817,10 @@
         "items": {
           "type": "FocusStockState[]",
           "optional": false
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         }
       },
       "extends": []
@@ -2264,12 +3142,52 @@
           "optional": false
         },
         "sentiment_score": {
-          "type": "number",
+          "type": "number|null",
           "optional": false
         },
         "distribution": {
           "type": "DistributionBucket[]",
           "optional": false
+        },
+        "formula_version": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage_label": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_quality": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_st_scope": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_components": {
+          "type": "SentimentComponents|null",
+          "optional": true
+        },
+        "sentiment_missing_reasons": {
+          "type": "string[]",
+          "optional": true
+        },
+        "snapshot_id": {
+          "type": "string",
+          "optional": true
+        },
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         },
         "quote_quality": {
           "type": "{ trade_date?: string; requested_at: string; expected: number; valid: number; missing: string[]|null; quality: string; }",
@@ -2461,6 +3379,14 @@
       },
       "extends": []
     },
+    "ts.ReplayMode": {
+      "kind": "union",
+      "file": "client-macos/src/types/api.ts",
+      "values": [
+        "live",
+        "replay"
+      ]
+    },
     "ts.SealPoint": {
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
@@ -2595,6 +3521,14 @@
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
+        "trade_date": {
+          "type": "string",
+          "optional": true
+        },
         "sector_code": {
           "type": "string",
           "optional": false
@@ -2606,6 +3540,14 @@
         "quotes": {
           "type": "StockQuote[]",
           "optional": false
+        },
+        "daily_bars": {
+          "type": "DailyBar[]",
+          "optional": true
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         }
       },
       "extends": []
@@ -2614,6 +3556,10 @@
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
         "trade_date": {
           "type": "string",
           "optional": false
@@ -2629,13 +3575,48 @@
       },
       "extends": []
     },
+    "ts.SentimentComponents": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "breadth_score": {
+          "type": "number|null",
+          "optional": false
+        },
+        "limit_strength_score": {
+          "type": "number|null",
+          "optional": false
+        },
+        "seal_success_score": {
+          "type": "number|null",
+          "optional": false
+        },
+        "prev_zt_premium_score": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
     "ts.SentimentHistoryResp": {
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
         "days": {
           "type": "number",
           "optional": false
+        },
+        "end_date": {
+          "type": "string",
+          "optional": true
+        },
+        "formula_version": {
+          "type": "string",
+          "optional": true
         },
         "points": {
           "type": "SentimentPoint[]",
@@ -2648,9 +3629,21 @@
       "kind": "interface",
       "file": "client-macos/src/types/api.ts",
       "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
         "trade_date": {
           "type": "string",
           "optional": false
+        },
+        "formula_version": {
+          "type": "string",
+          "optional": true
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         },
         "points": {
           "type": "SentimentPoint[]",
@@ -2708,8 +3701,95 @@
           "optional": false
         },
         "sentiment_score": {
-          "type": "number",
+          "type": "number|null",
           "optional": false
+        },
+        "formula_version": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage_label": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_quality": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_st_scope": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_components": {
+          "type": "SentimentComponents|null",
+          "optional": true
+        },
+        "sentiment_missing_reasons": {
+          "type": "string[]",
+          "optional": true
+        },
+        "snapshot_id": {
+          "type": "string",
+          "optional": true
+        }
+      },
+      "extends": []
+    },
+    "ts.SentimentVersion": {
+      "kind": "union",
+      "file": "client-macos/src/context/HubContext.tsx",
+      "values": [
+        "market.sentiment.v2",
+        "market.sentiment.v1"
+      ]
+    },
+    "ts.SentimentVersionedFields": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "mode": {
+          "type": "ReplayMode",
+          "optional": true
+        },
+        "formula_version": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_stage_label": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_quality": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_st_scope": {
+          "type": "string",
+          "optional": true
+        },
+        "sentiment_components": {
+          "type": "SentimentComponents|null",
+          "optional": true
+        },
+        "sentiment_missing_reasons": {
+          "type": "string[]",
+          "optional": true
+        },
+        "snapshot_id": {
+          "type": "string",
+          "optional": true
+        },
+        "missing_fields": {
+          "type": "string[]",
+          "optional": true
         }
       },
       "extends": []
@@ -3107,66 +4187,6 @@
         }
       },
       "extends": []
-    },
-    "go.model.QuoteQuality": {
-      "kind": "struct",
-      "file": "server-go/internal/model/types.go",
-      "fields": {
-        "Expected": {
-          "tag": "json:\"expected\"",
-          "type": "int"
-        },
-        "Missing": {
-          "tag": "json:\"missing\"",
-          "type": "[]string"
-        },
-        "Quality": {
-          "tag": "json:\"quality\"",
-          "type": "string"
-        },
-        "RequestedAt": {
-          "tag": "json:\"requested_at\"",
-          "type": "time.Time"
-        },
-        "TradeDate": {
-          "tag": "json:\"trade_date,omitempty\"",
-          "type": "string"
-        },
-        "Valid": {
-          "tag": "json:\"valid\"",
-          "type": "int"
-        }
-      }
-    },
-    "go.model.PoolQuality": {
-      "kind": "struct",
-      "file": "server-go/internal/model/types.go",
-      "fields": {
-        "Count": {
-          "tag": "json:\"count\"",
-          "type": "int"
-        },
-        "ObservedAt": {
-          "tag": "json:\"observed_at\"",
-          "type": "time.Time"
-        },
-        "Quality": {
-          "tag": "json:\"quality\"",
-          "type": "string"
-        },
-        "Source": {
-          "tag": "json:\"source,omitempty\"",
-          "type": "string"
-        },
-        "Stale": {
-          "tag": "json:\"stale\"",
-          "type": "bool"
-        },
-        "TradeDate": {
-          "tag": "json:\"trade_date,omitempty\"",
-          "type": "string"
-        }
-      }
     }
   }
 }

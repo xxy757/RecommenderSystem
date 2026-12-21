@@ -140,12 +140,9 @@
       "github.com/stockadvisor/server-go/internal/scheduler|server-go/internal/scheduler/scheduler.go->github.com/stockadvisor/server-go/internal/worker",
       "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/books.go->github.com/stockadvisor/server-go/internal/model",
       "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/hot.go->github.com/stockadvisor/server-go/internal/model",
-      "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/hot.go->github.com/stockadvisor/server-go/internal/provider",
       "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/rolling.go->github.com/stockadvisor/server-go/internal/calendar",
       "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/rolling.go->github.com/stockadvisor/server-go/internal/model",
-      "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/rolling.go->github.com/stockadvisor/server-go/internal/provider",
       "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/sqlite.go->github.com/stockadvisor/server-go/internal/model",
-      "github.com/stockadvisor/server-go/internal/store|server-go/internal/store/sqlite.go->github.com/stockadvisor/server-go/internal/provider",
       "github.com/stockadvisor/server-go/internal/worker|server-go/internal/worker/python_worker.go->github.com/stockadvisor/server-go/internal/model"
     ],
     "ts": [

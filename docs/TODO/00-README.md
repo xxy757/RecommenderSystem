@@ -1,5 +1,7 @@
 # StockAdvisor 整改 TODO 总览
 
+> 2026-12-21 · [第三批 XUE-15、26、28 验收](../../openspec/changes/unify-hub-indicators-replay/verification.md) · 单调度与股票池缓存、独立版本化情绪/滚动指标体系、复盘隔离及架构门禁 `2026-12-21.3` 已合入 `master` 并通过全量测试与真 Chrome CDP 验证。未部署上线或改动真实业务库/模型。
+
 > 2026-12-21 · [第二批 XUE-25、24、17 验收](../../openspec/changes/publish-snapshots-and-align-training/verification.md) · [使用与回退](../../openspec/changes/publish-snapshots-and-align-training/operations.md)。仅隔离区验证，未更新生产或原有模型。
 
 > 2026-12-21 · [第一批实施与验证](../../openspec/changes/enforce-boundaries-audit-labels/verification.md) · [XUE-23 架构门禁](https://linear.app/xxxue/issue/XUE-23) · [XUE-24 隔离标签审计](https://linear.app/xxxue/issue/XUE-24)。本地交付，未切换训练与跟踪。

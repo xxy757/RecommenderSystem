@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-21.2",
+  "version": "2026-12-21.3",
   "spec_path": "openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md",
   "tickets": {
     "XUE-22": {
@@ -33,6 +33,10 @@
     "XUE-27": {
       "url": "https://linear.app/xxxue/issue/XUE-27",
       "role": "high-frequency capacity and history ingest"
+    },
+    "XUE-28": {
+      "url": "https://linear.app/xxxue/issue/XUE-28",
+      "role": "replay and live query isolation"
     },
     "XUE-29": {
       "url": "https://linear.app/xxxue/issue/XUE-29",
@@ -887,33 +891,6 @@
       "file": "app/api/tracking.py",
       "ticket": "XUE-29",
       "exit": "route tracking query through service/read view"
-    },
-    {
-      "analyzer": "go",
-      "rule": "G1-GO-STORE",
-      "from": "github.com/stockadvisor/server-go/internal/store",
-      "to": "github.com/stockadvisor/server-go/internal/provider",
-      "file": "server-go/internal/store/hot.go",
-      "ticket": "XUE-26",
-      "exit": "inject limit rules value object; remove provider dependency from persistence"
-    },
-    {
-      "analyzer": "go",
-      "rule": "G1-GO-STORE",
-      "from": "github.com/stockadvisor/server-go/internal/store",
-      "to": "github.com/stockadvisor/server-go/internal/provider",
-      "file": "server-go/internal/store/rolling.go",
-      "ticket": "XUE-26",
-      "exit": "move rolling decision out of store; remove provider dependency"
-    },
-    {
-      "analyzer": "go",
-      "rule": "G1-GO-STORE",
-      "from": "github.com/stockadvisor/server-go/internal/store",
-      "to": "github.com/stockadvisor/server-go/internal/provider",
-      "file": "server-go/internal/store/sqlite.go",
-      "ticket": "XUE-26",
-      "exit": "keep sqlite store free of provider types/limit rules"
     },
     {
       "analyzer": "go",

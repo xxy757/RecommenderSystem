@@ -13,6 +13,18 @@
     "max_board_height": 6,
     "prev_zt_avg_pct": 3.5,
     "total_amount_yi": 12345.67,
-    "sentiment_score": 79.09
+    "sentiment_score": 79.09,
+    "formula_version": "market.sentiment.v2",
+    "sentiment_stage": "climax",
+    "sentiment_stage_label": "高潮",
+    "sentiment_quality": "complete",
+    "sentiment_st_scope": "include_st",
+    "sentiment_components": {
+      "breadth_score": 68.08510638297872,
+      "limit_strength_score": 94.6236559139785,
+      "seal_success_score": 80,
+      "prev_zt_premium_score": 78
+    },
+    "snapshot_id": "market_overview-2026-12-21-sample"
   }
 }

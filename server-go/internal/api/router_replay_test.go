@@ -605,3 +605,65 @@ func TestReplaySentimentIntradayHistoryAndQuote(t *testing.T) {
 		t.Fatalf("collector missing in fixture")
 	}
 }
+
+func TestIntegratedIndicatorsStoreAndReplayVersionSwitch(t *testing.T) {
+	f := newReplayFixture(t)
+	ctx := context.Background()
+	day := "2026-12-10"
+	v1Score := 60.0
+	b50 := 50.0
+	s100 := 100.0
+	ovV1 := model.MarketOverview{
+		TradeDate:           day,
+		SentimentScore:      &v1Score,
+		FormulaVersion:      "market.sentiment.v1",
+		SentimentStage:      "ferment",
+		SentimentStageLabel: "发酵",
+		SentimentQuality:    "complete",
+		SentimentSTScope:    "include_st",
+		SentimentComponents: &model.SentimentComponents{
+			BreadthScore:       &b50,
+			LimitStrengthScore: &b50,
+			SealSuccessScore:   &s100,
+			PrevZTPremiumScore: &b50,
+		},
+	}
+	ovV2 := model.MarketOverview{
+		TradeDate:               day,
+		SentimentScore:          nil,
+		FormulaVersion:          "market.sentiment.v2",
+		SentimentStage:          "unavailable",
+		SentimentStageLabel:     "暂无数据",
+		SentimentQuality:        "missing",
+		SentimentSTScope:        "include_st",
+		SentimentComponents:     &model.SentimentComponents{},
+		SentimentMissingReasons: []string{"breadth_missing", "limit_pool_missing", "seal_pool_missing", "prev_zt_missing"},
+	}
+	if err := f.cold.UpsertVersionedSentimentDaily(ctx, ovV1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cold.UpsertVersionedSentimentDaily(ctx, ovV2); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotV2 model.ReplayMarketOverview
+	resp := f.getJSON(t, "/api/v1/market/overview?date="+day+"&version=market.sentiment.v2", &gotV2)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("v2 overview status=%d", resp.StatusCode)
+	}
+	if gotV2.SentimentScore != nil || gotV2.SentimentStage != "unavailable" || gotV2.SentimentStageLabel != "暂无数据" || gotV2.FormulaVersion != "market.sentiment.v2" {
+		t.Fatalf("unexpected v2 replay overview: %+v", gotV2)
+	}
+	if len(gotV2.SentimentMissingReasons) != 4 {
+		t.Fatalf("expected 4 missing reasons, got %+v", gotV2.SentimentMissingReasons)
+	}
+
+	var gotV1 model.ReplayMarketOverview
+	resp = f.getJSON(t, "/api/v1/market/overview?date="+day+"&version=market.sentiment.v1", &gotV1)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("v1 overview status=%d", resp.StatusCode)
+	}
+	if gotV1.SentimentScore == nil || *gotV1.SentimentScore != 60.0 || gotV1.SentimentStageLabel != "发酵" || gotV1.FormulaVersion != "market.sentiment.v1" {
+		t.Fatalf("unexpected v1 rollback overview: %+v", gotV1)
+	}
+}

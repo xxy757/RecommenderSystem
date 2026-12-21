@@ -61,7 +61,7 @@ func TestSharedSentimentEnvelopeSample(t *testing.T) {
 	if pt.BlinkRate < 0 || pt.BlinkRate > 1 {
 		t.Fatalf("blink_rate must be ratio 0..1, got %v", pt.BlinkRate)
 	}
-	if pt.SentimentScore < 0 || pt.SentimentScore > 100 {
+	if pt.SentimentScore == nil || *pt.SentimentScore < 0 || *pt.SentimentScore > 100 {
 		t.Fatalf("sentiment_score must be 0..100, got %v", pt.SentimentScore)
 	}
 	if pt.TotalAmountYi <= 0 {
@@ -201,8 +201,9 @@ def test_positive_baseline_and_runtime_probe(repo_copy):
 
 def test_python_indicator_importing_repository_fails(repo_copy):
     d = repo_copy / "app" / "indicators"
-    d.mkdir()
-    (d / "__init__.py").write_text("", encoding="utf-8")
+    d.mkdir(parents=True, exist_ok=True)
+    if not (d / "__init__.py").exists():
+        (d / "__init__.py").write_text("", encoding="utf-8")
     (d / "demo.py").write_text("from app.repository.sentiment_repo import SentimentRepository\n", encoding="utf-8")
     rc, report = run_check(repo_copy)
     assert rc == 2
@@ -214,8 +215,9 @@ def test_python_indicator_importing_repository_fails(repo_copy):
 
 def test_python_indicator_shared_schema_is_legal(repo_copy):
     d = repo_copy / "app" / "indicators"
-    d.mkdir()
-    (d / "__init__.py").write_text("", encoding="utf-8")
+    d.mkdir(parents=True, exist_ok=True)
+    if not (d / "__init__.py").exists():
+        (d / "__init__.py").write_text("", encoding="utf-8")
     (d / "pure.py").write_text("from app.schemas.responses import RecommendationOut\n\ndef score(x: int) -> int:\n    return x\n", encoding="utf-8")
     rc, report = run_check(repo_copy)
     assert rc == 0, messages(report)
@@ -223,7 +225,7 @@ def test_python_indicator_shared_schema_is_legal(repo_copy):
 
 def test_go_indicator_importing_store_fails(repo_copy):
     d = repo_copy / "server-go" / "internal" / "indicators"
-    d.mkdir(parents=True)
+    d.mkdir(parents=True, exist_ok=True)
     (d / "calc.go").write_text(
         'package indicators\n\nimport "github.com/stockadvisor/server-go/internal/store"\n\nvar _ = store.OpenSQLite\n',
         encoding="utf-8",
@@ -238,7 +240,7 @@ def test_go_indicator_importing_store_fails(repo_copy):
 
 def test_go_indicator_model_value_is_legal(repo_copy):
     d = repo_copy / "server-go" / "internal" / "indicators"
-    d.mkdir(parents=True)
+    d.mkdir(parents=True, exist_ok=True)
     (d / "calc.go").write_text(
         'package indicators\n\nimport "github.com/stockadvisor/server-go/internal/model"\n\nfunc ZeroCount(q model.StockQuote) float64 { return q.Price }\n',
         encoding="utf-8",
@@ -286,8 +288,8 @@ def test_old_exception_does_not_exempt_new_go_edge(repo_copy):
 def test_ts_contract_field_removal_fails(repo_copy):
     f = repo_copy / "client-macos" / "src" / "types" / "api.ts"
     text = f.read_text(encoding="utf-8")
-    assert "sentiment_score: number;" in text
-    f.write_text(re.sub(r"^\s*sentiment_score: number;.*\n", "", text, flags=re.M), encoding="utf-8")
+    assert "sentiment_score: number | null;" in text
+    f.write_text(re.sub(r"^\s*sentiment_score: number \| null;.*\n", "", text, flags=re.M), encoding="utf-8")
     rc, report = run_check(repo_copy)
     assert rc == 2
     hits = [d for d in report["diagnostics"] if d["severity"] == "violation" and d["code"] == "G3-CONTRACT-FIELD-REMOVED"]
@@ -498,3 +500,46 @@ def test_stock_quote_unknown_flow_cannot_silently_become_required(repo_copy):
     assert rc == 2
     assert any(item["code"] == "G3-CONTRACT-FIELD-CHANGED" and item["symbol"] == "ts.StockQuote"
                for item in report["diagnostics"]), messages(report)
+
+
+def test_retired_store_provider_exception_is_permanently_blocked(repo_copy):
+    hot_go = repo_copy / "server-go" / "internal" / "store" / "hot.go"
+    old = hot_go.read_text(encoding="utf-8")
+    hot_go.write_text(
+        old.replace(
+            '"github.com/stockadvisor/server-go/internal/model"',
+            '"github.com/stockadvisor/server-go/internal/model"\n\t_ "github.com/stockadvisor/server-go/internal/provider"',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    hits = [d for d in report["diagnostics"] if d["severity"] == "violation" and d["rule"] == "G1-GO-STORE"]
+    assert any(h["file"].endswith("internal/store/hot.go") for h in hits), messages(report)
+
+
+def test_sentiment_score_nullable_cannot_silently_become_required_number(repo_copy):
+    path = repo_copy / "client-macos" / "src" / "types" / "api.ts"
+    old = path.read_text(encoding="utf-8")
+    assert "sentiment_score: number | null;" in old
+    path.write_text(old.replace("sentiment_score: number | null;", "sentiment_score: number;"), encoding="utf-8")
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    assert any(
+        item["code"] == "G3-CONTRACT-FIELD-CHANGED" and item["symbol"] == "ts.SentimentPoint"
+        for item in report["diagnostics"]
+    ), messages(report)
+
+
+def test_sentiment_v2_formula_mutation_fails_contract_gate(repo_copy):
+    sent_go = repo_copy / "server-go" / "internal" / "indicators" / "sentiment.go"
+    old = sent_go.read_text(encoding="utf-8")
+    assert "0.35*(*components.BreadthScore)" in old
+    sent_go.write_text(old.replace("0.35*(*components.BreadthScore)", "0.40*(*components.BreadthScore)", 1), encoding="utf-8")
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    assert any(
+        item["code"] == "G3-CONTRACT-VALUE-CHANGED" and item["symbol"] == "go.formula.market.sentiment.v2"
+        for item in report["diagnostics"]
+    ), messages(report)

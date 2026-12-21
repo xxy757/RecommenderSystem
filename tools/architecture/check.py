@@ -698,8 +698,11 @@ def check_shared_samples(manifest: Dict[str, Any], snapshot: Dict[str, Any], roo
             diags.append(Diagnostic("G3-SAMPLE-DATA", "violation", "G3-SHARED-SAMPLE", f"shared sample {sid} data must be an object", ticket=sample_rule.get("ticket", ""), symbol=sid, file=rel_path))
             continue
         data_fields = set(data.keys())
-        if data_fields != ts_data_fields:
-            diags.append(Diagnostic("G3-SAMPLE-DATA", "violation", "G3-SHARED-SAMPLE", f"shared sample {sid} data fields {sorted(data_fields)} != TS {data_key} members {sorted(ts_data_fields)}", ticket=sample_rule.get("ticket", ""), symbol=sid, file=rel_path))
+        required_ts_fields = {k for k, spec in data_members.items() if not (spec or {}).get("optional")}
+        unknown_data_fields = sorted(data_fields - ts_data_fields)
+        missing_req_fields = sorted(required_ts_fields - data_fields)
+        if unknown_data_fields or missing_req_fields:
+            diags.append(Diagnostic("G3-SAMPLE-DATA", "violation", "G3-SHARED-SAMPLE", f"shared sample {sid} data fields mismatch TS {data_key} (unknown={unknown_data_fields}, missing_required={missing_req_fields})", ticket=sample_rule.get("ticket", ""), symbol=sid, file=rel_path))
         # Field type compatibility between sample JSON and Go/TS declared contracts.
         for fname, spec in data_members.items():
             if fname not in data:

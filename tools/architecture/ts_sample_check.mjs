@@ -17,7 +17,7 @@ const ts = require(tsPath);
 const sample = JSON.parse(fs.readFileSync(samplePath, "utf8"));
 const generated = path.join(clientDir, "src", "__arch_shared_sample_check.ts");
 const lit = JSON.stringify(sample, null, 2);
-const source = `import type { WSEnvelope, SentimentPoint } from "./types/api";\n\nexport const sharedSample: WSEnvelope<SentimentPoint> = ${lit};\nexport const blink_rate: number = sharedSample.data.blink_rate;\nexport const sentiment_score: number = sharedSample.data.sentiment_score;\n`;
+const source = `import type { WSEnvelope, SentimentPoint } from "./types/api";\n\nexport const sharedSample: WSEnvelope<SentimentPoint> = ${lit};\nexport const blink_rate: number = sharedSample.data.blink_rate;\nexport const sentiment_score: number | null = sharedSample.data.sentiment_score;\n`;
 fs.writeFileSync(generated, source, "utf8");
 try {
   const options = {

@@ -17,8 +17,9 @@
 2026-12-21 [第二批](../publish-snapshots-and-align-training/verification.md)已推进 XUE-25、XUE-24 精确日期读路径与 XUE-17。XUE-15 全面复用、XUE-18 至 21 仍独立待办。
 
 ## 3. 第二批 · 指标、复盘和容量
-- [ ] 3.1 [XUE-26](https://linear.app/xxxue/issue/XUE-26) G3 依赖 2.2、2.3。迁出情绪计算与监控规则，双算跨端对账，新版缺数与真实零分离，回退默认版本。
-- [ ] 3.2 [XUE-28](https://linear.app/xxxue/issue/XUE-28) G4b 在查询契约确定后与 3.1 并行。验证切日、切股、断线、旧回包、实时恢复，保留原展示入口。
+2026-12-21 [第三批](../unify-hub-indicators-replay/verification.md)已完成 XUE-15 统一调度与数据复用、XUE-26 独立版本化指标与滚动规则统一、XUE-28 复盘与实时查询彻底隔离，集成于 `master` 并通过架构门禁 `2026-12-21.3` 与真浏览器 6 项复盘验证。
+- [x] 3.1 [XUE-26](https://linear.app/xxxue/issue/XUE-26) G3 依赖 2.2、2.3。迁出情绪计算与监控规则，双算跨端对账，新版缺数与真实零分离，回退默认版本。
+- [x] 3.2 [XUE-28](https://linear.app/xxxue/issue/XUE-28) G4b 在查询契约确定后与 3.1 并行。验证切日、切股、断线、旧回包、实时恢复，保留原展示入口。
 - [ ] 3.3 [XUE-27](https://linear.app/xxxue/issue/XUE-27) G2 / G6 先离线分档，再按真实交易日测试。分别给出完整性分母与资源峰值，按证据决定 XUE-13、14、16 的部署及备源方案。不可用数据明确降级。
 
 ## 4. 研究与独立助手

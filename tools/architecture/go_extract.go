@@ -248,12 +248,20 @@ func main() {
 				return true
 			})
 			res.Functions = append(res.Functions, function)
-			if strings.HasSuffix(pkgImport, "/internal/store") && fn.Name.Name == "computeSentimentScore" {
-				var buf bytes.Buffer
-				_ = format.Node(&buf, fset, fn)
-				text := normalize(buf.String())
-				res.Contracts["go.formula.market.sentiment"] = Contract{
-					Kind: "formula", File: fi.File, Value: text,
+			if strings.HasSuffix(pkgImport, "/internal/indicators") {
+				switch fn.Name.Name {
+				case "computeSentimentV1":
+					var buf bytes.Buffer
+					_ = format.Node(&buf, fset, fn)
+					res.Contracts["go.formula.market.sentiment.v1"] = Contract{
+						Kind: "formula", File: fi.File, Value: normalize(buf.String()),
+					}
+				case "computeSentimentV2":
+					var buf bytes.Buffer
+					_ = format.Node(&buf, fset, fn)
+					res.Contracts["go.formula.market.sentiment.v2"] = Contract{
+						Kind: "formula", File: fi.File, Value: normalize(buf.String()),
+					}
 				}
 			}
 		}

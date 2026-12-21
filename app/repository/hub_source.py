@@ -429,6 +429,10 @@ def _build_sentiment(
     for optional_key in ("formula_version", "sentiment_st_scope", "sentiment_stage", "quality"):
         if optional_key in row:
             sentiment[optional_key] = row.get(optional_key)
+    if "sentiment_st_scope" not in sentiment and "st_scope" in row:
+        sentiment["sentiment_st_scope"] = row.get("st_scope")
+    if "quality" not in sentiment and "sentiment_quality" in row:
+        sentiment["quality"] = row.get("sentiment_quality")
     return sentiment
 
 
