@@ -49,21 +49,31 @@ export class HubApiClient {
     init: RequestInit = {},
     skipAuth = false
   ): Promise<T> {
+    const { signal: externalSignal, ...restInit } = init;
     const headers: Record<string, string> = {
       Accept: "application/json",
-      ...(init.headers as Record<string, string> | undefined),
+      ...(restInit.headers as Record<string, string> | undefined),
     };
     if (!skipAuth && this.token) {
       headers.Authorization = `Bearer ${this.token}`;
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15000);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     try {
       const resp = await fetch(`${this.baseUrl}${path}`, {
-        ...init,
+        ...restInit,
         headers,
-        signal: init.signal ?? controller.signal,
+        signal: controller.signal,
       });
       if (!resp.ok) {
         let msg = `HTTP ${resp.status}`;
@@ -79,11 +89,14 @@ export class HubApiClient {
     } catch (err) {
       if (err instanceof ApiError) throw err;
       if (err instanceof DOMException && err.name === "AbortError") {
-        throw new ApiError(0, "请求超时，请检查服务端是否在线");
+        if (externalSignal?.aborted) throw new ApiError(499, "请求已取消");
+        if (timedOut) throw new ApiError(0, "请求超时，请检查服务端是否在线");
+        throw new ApiError(0, "请求已取消");
       }
       throw new ApiError(0, err instanceof Error ? err.message : "网络连接失败");
     } finally {
       clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
@@ -91,58 +104,135 @@ export class HubApiClient {
     return this.request<SystemHealth>("/health", {}, true);
   }
 
-  getMarketOverview(): Promise<MarketOverview> {
-    return this.request<MarketOverview>("/api/v1/market/overview");
+  getMarketOverview(opts?: {
+    date?: string;
+    version?: string;
+    stScope?: string;
+    readonly?: boolean;
+    signal?: AbortSignal;
+  }): Promise<MarketOverview> {
+    const params = new URLSearchParams();
+    if (opts?.date) params.set("date", opts.date);
+    if (opts?.version) params.set("version", opts.version);
+    if (opts?.stScope) params.set("st_scope", opts.stScope);
+    if (opts?.readonly) params.set("readonly", "true");
+    const qs = params.toString();
+    return this.request<MarketOverview>(
+      `/api/v1/market/overview${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
   }
 
-  getMarketQuote(code: string, refresh = false): Promise<StockQuote> {
-    const q = refresh ? "?refresh=true" : "";
-    return this.request<StockQuote>(`/api/v1/market/quote/${encodeURIComponent(code)}${q}`);
+  getMarketQuote(
+    code: string,
+    refresh = false,
+    opts?: { date?: string; readonly?: boolean; signal?: AbortSignal }
+  ): Promise<StockQuote> {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "true");
+    if (opts?.date) params.set("date", opts.date);
+    if (opts?.readonly) params.set("readonly", "true");
+    const qs = params.toString();
+    return this.request<StockQuote>(
+      `/api/v1/market/quote/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
   }
 
-  getSentimentIntraday(date?: string): Promise<SentimentIntradayResp> {
-    const q = date ? `?date=${encodeURIComponent(date)}` : "";
-    return this.request<SentimentIntradayResp>(`/api/v1/sentiment/intraday${q}`);
+  getSentimentIntraday(
+    date?: string,
+    opts?: { version?: string; stScope?: string; signal?: AbortSignal }
+  ): Promise<SentimentIntradayResp> {
+    const params = new URLSearchParams();
+    if (date) params.set("date", date);
+    if (opts?.version) params.set("version", opts.version);
+    if (opts?.stScope) params.set("st_scope", opts.stScope);
+    const qs = params.toString();
+    return this.request<SentimentIntradayResp>(
+      `/api/v1/sentiment/intraday${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
   }
 
-  getSentimentHistory(days = 60): Promise<SentimentHistoryResp> {
-    return this.request<SentimentHistoryResp>(`/api/v1/sentiment/history?days=${days}`);
+  getSentimentHistory(
+    days = 60,
+    opts?: {
+      endDate?: string;
+      version?: string;
+      stScope?: string;
+      signal?: AbortSignal;
+    }
+  ): Promise<SentimentHistoryResp> {
+    const params = new URLSearchParams({ days: String(days) });
+    if (opts?.endDate) params.set("end_date", opts.endDate);
+    if (opts?.version) params.set("version", opts.version);
+    if (opts?.stScope) params.set("st_scope", opts.stScope);
+    return this.request<SentimentHistoryResp>(
+      `/api/v1/sentiment/history?${params.toString()}`,
+      { signal: opts?.signal }
+    );
   }
 
-  getSectors(kind: SectorKind, limit = 50, date?: string): Promise<SectorsResp> {
+  getSectors(
+    kind: SectorKind,
+    limit = 50,
+    date?: string,
+    signal?: AbortSignal
+  ): Promise<SectorsResp> {
     const params = new URLSearchParams({ kind, limit: String(limit) });
     if (date) params.set("date", date);
-    return this.request<SectorsResp>(`/api/v1/sectors?${params.toString()}`);
+    return this.request<SectorsResp>(`/api/v1/sectors?${params.toString()}`, { signal });
   }
 
-  getSectorStocks(code: string): Promise<SectorStocksResp> {
-    return this.request<SectorStocksResp>(`/api/v1/sectors/${encodeURIComponent(code)}/stocks`);
+  getSectorStocks(
+    code: string,
+    opts?: { date?: string; readonly?: boolean; signal?: AbortSignal }
+  ): Promise<SectorStocksResp> {
+    const params = new URLSearchParams();
+    if (opts?.date) params.set("date", opts.date);
+    if (opts?.readonly) params.set("readonly", "true");
+    const qs = params.toString();
+    return this.request<SectorStocksResp>(
+      `/api/v1/sectors/${encodeURIComponent(code)}/stocks${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
   }
 
-  getPool(poolType: PoolType, date?: string): Promise<PoolResp> {
+  getPool(poolType: PoolType, date?: string, signal?: AbortSignal): Promise<PoolResp> {
     const q = date ? `?date=${encodeURIComponent(date)}` : "";
-    return this.request<PoolResp>(`/api/v1/pools/${encodeURIComponent(poolType)}${q}`);
+    return this.request<PoolResp>(`/api/v1/pools/${encodeURIComponent(poolType)}${q}`, {
+      signal,
+    });
   }
 
   getAlerts(limit = 60): Promise<AlertsResp> {
     return this.request<AlertsResp>(`/api/v1/alerts?limit=${limit}`);
   }
 
-  getFocusList(): Promise<FocusListResp> {
-    return this.request<FocusListResp>("/api/v1/focus");
+  getFocusList(date?: string, signal?: AbortSignal): Promise<FocusListResp> {
+    const q = date ? `?date=${encodeURIComponent(date)}` : "";
+    return this.request<FocusListResp>(`/api/v1/focus${q}`, { signal });
   }
 
   getFocusDetail(
     code: string,
-    opts?: { date?: string; refresh?: boolean; largeOnly?: boolean }
+    opts?: {
+      date?: string;
+      refresh?: boolean;
+      largeOnly?: boolean;
+      readonly?: boolean;
+      signal?: AbortSignal;
+    }
   ): Promise<FocusStockState | FocusArchiveResp> {
     const params = new URLSearchParams();
     if (opts?.date) params.set("date", opts.date);
     if (opts?.refresh) params.set("refresh", "true");
     if (opts?.largeOnly) params.set("large_only", "true");
+    if (opts?.readonly) params.set("readonly", "true");
     const qs = params.toString();
     return this.request<FocusStockState | FocusArchiveResp>(
-      `/api/v1/focus/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`
+      `/api/v1/focus/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
     );
   }
 

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { useHub } from "../../context/HubContext";
-import type { SectorInfo, SectorKind, StockQuote } from "../../types/api";
+import { ApiError } from "../../services/api";
+import type { DailyBar, SectorInfo, SectorKind, StockQuote } from "../../types/api";
 import { fmtPct, fmtPrice, fmtYuan, pctClass } from "../../utils/format";
 
 type SectorSortKey = "pct_change" | "main_net_inflow" | "super_large_inflow" | "limit_up_count";
@@ -15,6 +16,7 @@ export function SectorsPage() {
   const {
     api,
     selectedDate,
+    isReplayMode,
     liveConceptSectors,
     liveIndustrySectors,
     watchlist,
@@ -27,45 +29,80 @@ export function SectorsPage() {
   const [sortKey, setSortKey] = useState<SectorSortKey>("main_net_inflow");
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [fetchedSectors, setFetchedSectors] = useState<SectorInfo[]>([]);
+  const [sectorsBoundKey, setSectorsBoundKey] = useState<string>("");
   const [selectedCode, setSelectedCode] = useState<string>("");
   const [constituents, setConstituents] = useState<StockQuote[]>([]);
+  const [constituentBars, setConstituentBars] = useState<DailyBar[]>([]);
+  const [constituentMissing, setConstituentMissing] = useState<string[]>([]);
+  const [constituentsBoundKey, setConstituentsBoundKey] = useState<string>("");
   const [loadingConst, setLoadingConst] = useState(false);
   const [rotationDays, setRotationDays] = useState<RotationDay[]>([]);
+  const sectorsSeqRef = useRef(0);
+  const rotationSeqRef = useRef(0);
+  const constSeqRef = useRef(0);
+  const activeSectorCodeRef = useRef(selectedCode);
+  activeSectorCodeRef.current = selectedCode;
+  const activeDateRef = useRef(selectedDate);
+  activeDateRef.current = selectedDate;
+  const inReplay = isReplayMode || Boolean(selectedDate);
+  const sectorsKey = `${kind}|${selectedDate || ""}`;
+  const constituentsKey = `${selectedCode}|${selectedDate || ""}|${inReplay ? "replay" : "live"}`;
 
-  // Fetch sectors for active kind/date
+  // Fetch sectors for active kind/date with seq + AbortController guard
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++sectorsSeqRef.current;
+    const controller = new AbortController();
+    setSectorsBoundKey(sectorsKey);
+    setFetchedSectors([]);
     api
-      .getSectors(kind, 60, selectedDate || undefined)
+      .getSectors(kind, 60, selectedDate || undefined, controller.signal)
       .then((res) => {
-        if (!cancelled) setFetchedSectors(res.items ?? []);
+        if (controller.signal.aborted || seq !== sectorsSeqRef.current) return;
+        if (selectedDate) {
+          if (res.mode && res.mode !== "replay") {
+            setFetchedSectors([]);
+            return;
+          }
+          if (res.trade_date && res.trade_date !== selectedDate) {
+            setFetchedSectors([]);
+            return;
+          }
+        }
+        setFetchedSectors(res.items ?? []);
       })
-      .catch(() => {
-        if (!cancelled) setFetchedSectors([]);
+      .catch((err) => {
+        if (controller.signal.aborted || seq !== sectorsSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setFetchedSectors([]);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, kind, selectedDate]);
+  }, [api, kind, selectedDate, sectorsKey]);
 
   // Real 5-day rotation matrix loaded from cold SQLite archived dates (zero fake data)
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++rotationSeqRef.current;
+    const controller = new AbortController();
+    setRotationDays([]);
     api
-      .getSentimentHistory(10)
+      .getSentimentHistory(10, {
+        endDate: selectedDate || undefined,
+        signal: controller.signal,
+      })
       .then(async (hist) => {
+        if (controller.signal.aborted || seq !== rotationSeqRef.current) return;
         const recentDates = (hist.points ?? [])
           .map((p) => p.trade_date)
           .filter(Boolean)
           .slice(-5);
         if (recentDates.length < 2) {
-          if (!cancelled) setRotationDays([]);
           return;
         }
         const results = await Promise.all(
           recentDates.map(async (d) => {
             try {
-              const r = await api.getSectors(kind, 30, d);
+              const r = await api.getSectors(kind, 30, d, controller.signal);
               const m = new Map<string, number>();
               (r.items ?? []).forEach((item) => m.set(item.name, item.pct_change));
               return { date: d, map: m };
@@ -74,19 +111,23 @@ export function SectorsPage() {
             }
           })
         );
-        if (!cancelled) {
-          setRotationDays(results.filter((r) => r.map.size > 0));
-        }
+        if (controller.signal.aborted || seq !== rotationSeqRef.current) return;
+        setRotationDays(results.filter((r) => r.map.size > 0));
       })
-      .catch(() => {
-        if (!cancelled) setRotationDays([]);
+      .catch((err) => {
+        if (controller.signal.aborted || seq !== rotationSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setRotationDays([]);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, kind]);
+  }, [api, kind, selectedDate]);
 
   const sectors = useMemo(() => {
+    if (sectorsBoundKey !== sectorsKey) return [];
+    // Replay mode must never merge or fall back to live WebSocket sector slots.
+    if (inReplay) return fetchedSectors;
     if (!selectedDate) {
       const live = kind === "concept" ? liveConceptSectors : liveIndustrySectors;
       if (live.length > 0 && fetchedSectors.length === 0) return live;
@@ -97,7 +138,16 @@ export function SectorsPage() {
       }
     }
     return fetchedSectors;
-  }, [selectedDate, kind, liveConceptSectors, liveIndustrySectors, fetchedSectors]);
+  }, [
+    selectedDate,
+    inReplay,
+    kind,
+    liveConceptSectors,
+    liveIndustrySectors,
+    fetchedSectors,
+    sectorsBoundKey,
+    sectorsKey,
+  ]);
 
   const filtered = useMemo(() => {
     const q = search.trim();
@@ -112,32 +162,69 @@ export function SectorsPage() {
     }
   }, [filtered, selectedCode]);
 
-  // Fetch constituents when selected sector changes
+  // Fetch constituents when selected sector/date/kind changes with seq + AbortController guard
   useEffect(() => {
+    const seq = ++constSeqRef.current;
+    const controller = new AbortController();
+    setConstituents([]);
+    setConstituentBars([]);
+    setConstituentMissing([]);
+    setConstituentsBoundKey(constituentsKey);
     if (!selectedCode) {
-      setConstituents([]);
+      setLoadingConst(false);
       return;
     }
-    let cancelled = false;
+    const reqReplay = inReplay;
     setLoadingConst(true);
     api
-      .getSectorStocks(selectedCode)
+      .getSectorStocks(selectedCode, {
+        date: selectedDate || undefined,
+        readonly: reqReplay || undefined,
+        signal: controller.signal,
+      })
       .then((res) => {
-        if (!cancelled) {
-          const sorted = [...(res.quotes ?? [])].sort((a, b) => b.pct_change - a.pct_change);
-          setConstituents(sorted);
+        if (controller.signal.aborted || seq !== constSeqRef.current) return;
+        if (selectedCode !== activeSectorCodeRef.current) return;
+        if ((selectedDate || "") !== activeDateRef.current) return;
+        const respReplay = reqReplay || res.mode === "replay";
+        if (respReplay) {
+          if (res.mode && res.mode !== "replay") {
+            setConstituents([]);
+            setConstituentBars([]);
+            return;
+          }
+          if (res.trade_date && res.trade_date !== selectedDate) {
+            setConstituents([]);
+            setConstituentBars([]);
+            return;
+          }
+          // Historical mode never displays live constituents quotes.
+          setConstituents([]);
+          setConstituentBars(res.daily_bars ?? []);
+          setConstituentMissing(res.missing_fields ?? []);
+        } else {
+          setConstituents(
+            [...(res.quotes ?? [])].sort((a, b) => b.pct_change - a.pct_change)
+          );
+          setConstituentBars(res.daily_bars ?? []);
+          setConstituentMissing(res.missing_fields ?? []);
         }
       })
-      .catch(() => {
-        if (!cancelled) setConstituents([]);
+      .catch((err) => {
+        if (controller.signal.aborted || seq !== constSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setConstituents([]);
+        setConstituentBars([]);
+        setConstituentMissing([]);
       })
       .finally(() => {
-        if (!cancelled) setLoadingConst(false);
+        if (controller.signal.aborted || seq !== constSeqRef.current) return;
+        setLoadingConst(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, selectedCode]);
+  }, [api, selectedCode, selectedDate, inReplay, constituentsKey]);
 
   const toggleSort = (k: SectorSortKey) => {
     if (sortKey === k) setSortDir((d) => (d === -1 ? 1 : -1));
@@ -153,6 +240,12 @@ export function SectorsPage() {
   );
 
   const selectedSector = filtered.find((s) => s.code === selectedCode);
+  const activeConstituents =
+    constituentsBoundKey === constituentsKey ? constituents : [];
+  const activeConstituentBars =
+    constituentsBoundKey === constituentsKey ? constituentBars : [];
+  const activeConstituentMissing =
+    constituentsBoundKey === constituentsKey ? constituentMissing : [];
   const top5Names = useMemo(() => filtered.slice(0, 5).map((s) => s.name), [filtered]);
   const wlSet = useMemo(() => new Set(watchlist), [watchlist]);
 
@@ -333,10 +426,66 @@ export function SectorsPage() {
             <h2 className="panel-title">
               {selectedSector ? `${selectedSector.name} · 成分股` : "成分股与涨停前排"}
             </h2>
-            <span className="badge gold">星标加入 L3 自选</span>
+            <span className="badge gold">{inReplay ? "历史归档只读" : "星标加入 L3 自选"}</span>
           </div>
           <div className="panel-body flush table-scroll">
-            {constituents.length === 0 ? (
+            {inReplay ? (
+              <div style={{ padding: 10 }}>
+                <div
+                  className="status-banner gold-banner"
+                  data-testid="sector-quotes-unavailable"
+                  style={{ marginBottom: 8 }}
+                >
+                  <span>
+                    历史复盘模式不展示实时成分股报价；缺失盘中报价已明确标注，仅展示冷库归档日线。
+                  </span>
+                </div>
+                {activeConstituentBars.length === 0 ? (
+                  <div className="empty-state">
+                    <span>
+                      {loadingConst
+                        ? "正在加载历史成分股归档..."
+                        : "历史复盘暂无成分股实时报价与归档日线"}
+                    </span>
+                    <span>复盘模式绝不回落实时行情或触发上游成分股刷新与写库</span>
+                    {activeConstituentMissing.length > 0 && (
+                      <span className="mono muted">
+                        missing_fields: {activeConstituentMissing.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>股票代码</th>
+                        <th className="num">开盘</th>
+                        <th className="num">最高</th>
+                        <th className="num">最低</th>
+                        <th className="num">收盘</th>
+                        <th className="num">成交量(手)</th>
+                        <th className="num">成交额</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeConstituentBars.map((b) => (
+                        <tr key={b.code} onClick={() => jumpToFocusStock(b.code)}>
+                          <td>
+                            <strong>{b.code}</strong>
+                          </td>
+                          <td className="num mono">{fmtPrice(b.open)}</td>
+                          <td className="num mono up">{fmtPrice(b.high)}</td>
+                          <td className="num mono down">{fmtPrice(b.low)}</td>
+                          <td className="num mono">{fmtPrice(b.close)}</td>
+                          <td className="num mono">{(b.volume_shares / 100).toLocaleString()}</td>
+                          <td className="num mono">{fmtYuan(b.amount_yuan)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            ) : constituents.length === 0 ? (
               <div className="empty-state">
                 <span>{loadingConst ? "正在拉取板块成分股..." : "点击左侧任意板块下钻成分股"}</span>
               </div>
@@ -353,7 +502,7 @@ export function SectorsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {constituents.map((q) => {
+                  {activeConstituents.map((q) => {
                     const starred = wlSet.has(q.code);
                     return (
                       <tr key={q.code} onClick={() => jumpToFocusStock(q.code)}>

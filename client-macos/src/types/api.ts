@@ -1,4 +1,6 @@
-// Exact TypeScript mirror of server-go/internal/model/types.go & internal/api/router.go
+// Exact TypeScript mirror of server-go/internal/model/types.go, model/replay.go & internal/api/router.go
+
+export type ReplayMode = "live" | "replay";
 
 export interface OrderLevel {
   price: number;
@@ -55,7 +57,38 @@ export interface DistributionBucket {
   count: number;
 }
 
-export interface MarketOverview {
+export interface SentimentComponents {
+  breadth_score: number | null;
+  limit_strength_score: number | null;
+  seal_success_score: number | null;
+  prev_zt_premium_score: number | null;
+}
+
+export interface DailyBar {
+  trade_date: string;
+  code: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume_shares: number;
+  amount_yuan: number;
+}
+
+export interface SentimentVersionedFields {
+  mode?: ReplayMode;
+  formula_version?: string;
+  sentiment_stage?: string;
+  sentiment_stage_label?: string;
+  sentiment_quality?: string;
+  sentiment_st_scope?: string;
+  sentiment_components?: SentimentComponents | null;
+  sentiment_missing_reasons?: string[];
+  snapshot_id?: string;
+  missing_fields?: string[];
+}
+
+export interface MarketOverview extends SentimentVersionedFields {
   trade_date: string;
   phase: string;
   updated_at: string;
@@ -71,7 +104,7 @@ export interface MarketOverview {
   max_board_height: number;
   prev_zt_avg_pct: number;
   total_amount_yi: number;
-  sentiment_score: number; // 0..100 composite score from Go HotStore
+  sentiment_score: number | null; // 0..100 from versioned indicators; null when inputs missing
   distribution: DistributionBucket[];
   quote_quality?: {
     trade_date?: string;
@@ -94,7 +127,7 @@ export interface MarketOverview {
   >;
 }
 
-export interface SentimentPoint {
+export interface SentimentPoint extends SentimentVersionedFields {
   trade_date: string;
   time_label: string;
   up_count: number;
@@ -106,7 +139,7 @@ export interface SentimentPoint {
   max_board_height: number;
   prev_zt_avg_pct: number;
   total_amount_yi: number;
-  sentiment_score: number;
+  sentiment_score: number | null;
 }
 
 export type SectorKind = "industry" | "concept";
@@ -307,25 +340,36 @@ export interface WorkerStatus {
 
 /* API envelope responses */
 export interface SentimentIntradayResp {
+  mode?: ReplayMode;
   trade_date: string;
+  formula_version?: string;
+  missing_fields?: string[];
   points: SentimentPoint[];
 }
 
 export interface SentimentHistoryResp {
+  mode?: ReplayMode;
   days: number;
+  end_date?: string;
+  formula_version?: string;
   points: SentimentPoint[];
 }
 
 export interface SectorsResp {
+  mode?: ReplayMode;
   trade_date: string;
   kind: SectorKind;
   items: SectorInfo[];
 }
 
 export interface SectorStocksResp {
+  mode?: ReplayMode;
+  trade_date?: string;
   sector_code: string;
   stock_codes: string[];
   quotes: StockQuote[];
+  daily_bars?: DailyBar[];
+  missing_fields?: string[];
 }
 
 export interface PoolResp {
@@ -341,15 +385,23 @@ export interface AlertsResp {
 }
 
 export interface FocusListResp {
+  mode?: ReplayMode;
   trade_date: string;
   count: number;
   items: FocusStockState[];
+  missing_fields?: string[];
 }
 
 export interface FocusArchiveResp {
+  mode?: ReplayMode;
   trade_date: string;
   code: string;
+  name?: string;
   ticks: FocusTick[];
+  seal_history?: SealPoint[];
+  daily_bar?: DailyBar | null;
+  orderbook_available?: boolean;
+  missing_fields?: string[];
 }
 
 export interface WatchlistResp {

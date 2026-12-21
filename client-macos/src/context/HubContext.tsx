@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, HubApiClient } from "../services/api";
 import {
   type AppSettings,
@@ -24,6 +32,8 @@ import type {
   WorkbenchId,
 } from "../types/api";
 
+export type SentimentVersion = "market.sentiment.v2" | "market.sentiment.v1";
+
 interface HubContextValue {
   settings: AppSettings;
   updateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
@@ -45,6 +55,9 @@ interface HubContextValue {
   selectedDate: string; // "" means live / effective trade date
   setSelectedDate: (d: string) => void;
   isReplayMode: boolean;
+  replayLoading: boolean;
+  sentimentVersion: SentimentVersion;
+  setSentimentVersion: (v: SentimentVersion) => void;
 
   overview: MarketOverview | null;
   intradaySentiment: SentimentPoint[];
@@ -65,14 +78,22 @@ interface HubContextValue {
 
 const HubContext = createContext<HubContextValue | null>(null);
 
+function isReplayResponseFor(responseDate: string, reqDate: string, mode?: string): boolean {
+  if (mode && mode !== "replay") return false;
+  return responseDate === reqDate;
+}
+
 export function HubProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [token, setToken] = useState<string>("");
   const [tokenLoaded, setTokenLoaded] = useState<boolean>(false);
 
   const [activeView, setActiveView] = useState<WorkbenchId>("market");
-  const [selectedDate, setSelectedDate] = useState<string>("");
+  const [selectedDate, setSelectedDateState] = useState<string>("");
   const [selectedFocusCode, setSelectedFocusCode] = useState<string>("");
+  const [sentimentVersion, setSentimentVersion] = useState<SentimentVersion>(
+    "market.sentiment.v2"
+  );
 
   const [wsStatus, setWsStatus] = useState<WSStatus>("disconnected");
   const [wsReconnectAttempt, setWsReconnectAttempt] = useState<number>(0);
@@ -81,11 +102,18 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [connError, setConnError] = useState<string | null>(null);
 
-  const [overview, setOverview] = useState<MarketOverview | null>(null);
-  const [intradaySentiment, setIntradaySentiment] = useState<SentimentPoint[]>([]);
+  // Live slots are only mutated by live fetch + WebSocket frames.
+  const [liveOverview, setLiveOverview] = useState<MarketOverview | null>(null);
+  const [liveIntradaySentiment, setLiveIntradaySentiment] = useState<SentimentPoint[]>([]);
+  const [liveFocusList, setLiveFocusList] = useState<FocusStockState[]>([]);
+  // Replay slots are bound strictly to selectedDate + sentimentVersion.
+  const [replayOverview, setReplayOverview] = useState<MarketOverview | null>(null);
+  const [replayFocusList, setReplayFocusList] = useState<FocusStockState[]>([]);
+  const [replayIntradaySentiment, setReplayIntradaySentiment] = useState<SentimentPoint[]>([]);
+  const [replayLoading, setReplayLoading] = useState<boolean>(false);
+
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
-  const [focusList, setFocusList] = useState<FocusStockState[]>([]);
   const [liveConceptSectors, setLiveConceptSectors] = useState<SectorInfo[]>([]);
   const [liveIndustrySectors, setLiveIndustrySectors] = useState<SectorInfo[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -94,6 +122,12 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
   settingsRef.current = settings;
   const watchlistRef = useRef(watchlist);
   watchlistRef.current = watchlist;
+  const selectedFocusCodeRef = useRef(selectedFocusCode);
+  selectedFocusCodeRef.current = selectedFocusCode;
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
+  const replaySeqRef = useRef(0);
+  const replayAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -178,12 +212,13 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
         api.getFocusList(),
       ]);
       setAuthError(null);
-      setOverview(ov);
-      setIntradaySentiment(sent.points ?? []);
+      // Only live slots are refreshed here; replay slots remain isolated.
+      setLiveOverview(ov);
+      setLiveIntradaySentiment(sent.points ?? []);
       setAlerts(al.items ?? []);
       setWatchlist(wl.codes ?? []);
-      setFocusList(fl.items ?? []);
-      if (fl.items?.length && !selectedFocusCode) {
+      setLiveFocusList(fl.items ?? []);
+      if (fl.items?.length && !selectedFocusCodeRef.current) {
         setSelectedFocusCode(fl.items[0].code);
       }
     } catch (err) {
@@ -193,7 +228,7 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
         setConnError(err instanceof Error ? err.message : "数据加载失败");
       }
     }
-  }, [selectedFocusCode]);
+  }, []);
 
   // Connect WebSocket + initial fetch once Keychain token is loaded
   useEffect(() => {
@@ -216,11 +251,12 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     });
 
     const offMsg = ws.onMessage((env) => {
+      // Incoming WS frames ONLY update live slots, never replay state.
       if (env.channel === "market_overview" && env.data) {
-        setOverview(env.data as MarketOverview);
+        setLiveOverview(env.data as MarketOverview);
       } else if (env.channel === "sentiment" && env.data) {
         const pt = env.data as SentimentPoint;
-        setIntradaySentiment((prev) => {
+        setLiveIntradaySentiment((prev) => {
           if (prev.length > 0 && prev[prev.length - 1].time_label === pt.time_label) {
             return [...prev.slice(0, -1), pt];
           }
@@ -237,8 +273,12 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
           const cfg = settingsRef.current;
           const wlSet = new Set(watchlistRef.current);
           for (const ev of fresh) {
-            const isBroken = ev.event_type.includes("broken") || ev.event_name.includes("炸板") || ev.event_name.includes("打开涨停");
-            const isSweep = ev.event_type.includes("limit_up") || ev.event_name.includes("封涨停");
+            const isBroken =
+              ev.event_type.includes("broken") ||
+              ev.event_name.includes("炸板") ||
+              ev.event_name.includes("打开涨停");
+            const isSweep =
+              ev.event_type.includes("limit_up") || ev.event_name.includes("封涨停");
             if (cfg.notifyBrokenLimit && isBroken && (wlSet.has(ev.code) || ev.source === "delta")) {
               void sendDesktopNotification(
                 `炸板提醒 · ${ev.name} (${ev.code})`,
@@ -259,7 +299,7 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
         setLiveIndustrySectors(env.data as SectorInfo[]);
       } else if (env.channel.startsWith("focus:") && env.data) {
         const updated = env.data as FocusStockState;
-        setFocusList((prev) => {
+        setLiveFocusList((prev) => {
           const idx = prev.findIndex((x) => x.code === updated.code);
           if (idx < 0) return [updated, ...prev];
           const copy = [...prev];
@@ -292,17 +332,110 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     };
   }, [baseUrl, token, tokenLoaded, fetchCoreData, showToast]);
 
-  // Sync macOS menu bar tray summary when enabled (C-6)
+  // Selected date change: immediately clear stale replay slots, invalidate in-flight
+  // replay queries, then fetch the exact historical slice for this date/version.
+  const setSelectedDate = useCallback(
+    (d: string) => {
+      const next = d || "";
+      if (selectedDateRef.current === next) return;
+      const prev = selectedDateRef.current;
+      selectedDateRef.current = next;
+
+      replayAbortRef.current?.abort();
+      replayAbortRef.current = null;
+      replaySeqRef.current += 1;
+
+      setReplayOverview(null);
+      setReplayFocusList([]);
+      setReplayIntradaySentiment([]);
+      setReplayLoading(Boolean(next));
+      setSelectedDateState(next);
+
+      if (prev !== "" && next === "") {
+        // Switching back from replay: immediately restore live slots and refresh live data.
+        void fetchCoreData();
+      }
+    },
+    [fetchCoreData]
+  );
+
+  useEffect(() => {
+    replayAbortRef.current?.abort();
+    replayAbortRef.current = null;
+    const seq = ++replaySeqRef.current;
+    const date = selectedDate;
+
+    // Clear immediately on every date/version change so D1 data never renders under D2.
+    setReplayOverview(null);
+    setReplayFocusList([]);
+    setReplayIntradaySentiment([]);
+
+    if (!date || !tokenLoaded) {
+      setReplayLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    replayAbortRef.current = controller;
+    setReplayLoading(true);
+    const api = apiRef.current;
+    const version = sentimentVersion;
+
+    Promise.all([
+      api.getMarketOverview({ date, version, readonly: true, signal: controller.signal }),
+      api.getFocusList(date, controller.signal),
+      api.getSentimentIntraday(date, { version, signal: controller.signal }),
+    ])
+      .then(([ov, fl, intra]) => {
+        if (seq !== replaySeqRef.current || date !== selectedDateRef.current) return;
+        if (isReplayResponseFor(ov.trade_date, date, ov.mode)) {
+          setReplayOverview(ov);
+        } else {
+          setReplayOverview(null);
+        }
+        if (isReplayResponseFor(fl.trade_date, date, fl.mode)) {
+          setReplayFocusList(fl.items ?? []);
+        } else {
+          setReplayFocusList([]);
+        }
+        if (isReplayResponseFor(intra.trade_date, date, intra.mode)) {
+          setReplayIntradaySentiment(intra.points ?? []);
+        } else {
+          setReplayIntradaySentiment([]);
+        }
+      })
+      .catch((err) => {
+        if (seq !== replaySeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setReplayOverview(null);
+        setReplayFocusList([]);
+        setReplayIntradaySentiment([]);
+      })
+      .finally(() => {
+        if (seq === replaySeqRef.current) setReplayLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [selectedDate, sentimentVersion, tokenLoaded, baseUrl, token]);
+
+  // Sync macOS menu bar tray summary when enabled (C-6) using live overview only.
   useEffect(() => {
     if (!settings.traySummaryEnabled) {
       void updateTraySummary(false, "");
       return;
     }
-    const label = overview
-      ? `情绪 ${overview.sentiment_score.toFixed(0)} · 涨停 ${overview.limit_up_count}`
-      : "StockAdvisor";
+    let label = "StockAdvisor";
+    if (liveOverview) {
+      const scoreText =
+        liveOverview.sentiment_score === null || liveOverview.sentiment_score === undefined
+          ? "暂无数据"
+          : liveOverview.sentiment_score.toFixed(0);
+      label = `情绪 ${scoreText} · 涨停 ${liveOverview.limit_up_count}`;
+    }
     void updateTraySummary(true, label);
-  }, [settings.traySummaryEnabled, overview]);
+  }, [settings.traySummaryEnabled, liveOverview]);
 
   const jumpToFocusStock = useCallback((code: string) => {
     setSelectedFocusCode(code);
@@ -322,9 +455,9 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
           setWatchlist((prev) => (prev.includes(code) ? prev : [...prev, code]));
           showToast(`已加入 L3 自选关注池：${code}`);
         }
-        // Refresh focus list so tags reflect watchlist change
+        // Refresh live focus list so tags reflect watchlist change
         const fl = await apiRef.current.getFocusList();
-        setFocusList(fl.items ?? []);
+        setLiveFocusList(fl.items ?? []);
       } catch (err) {
         showToast(err instanceof Error ? `自选操作失败：${err.message}` : "自选操作失败");
       }
@@ -333,8 +466,12 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
   );
 
   const isReplayMode = Boolean(
-    selectedDate && health?.trade_date && selectedDate !== health.trade_date
+    selectedDate && (!health?.trade_date || selectedDate !== health.trade_date)
   );
+
+  const overview = isReplayMode ? replayOverview : liveOverview;
+  const intradaySentiment = isReplayMode ? replayIntradaySentiment : liveIntradaySentiment;
+  const focusList = isReplayMode ? replayFocusList : liveFocusList;
 
   const value: HubContextValue = {
     settings,
@@ -356,6 +493,9 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     selectedDate,
     setSelectedDate,
     isReplayMode,
+    replayLoading,
+    sentimentVersion,
+    setSentimentVersion,
     overview,
     intradaySentiment,
     alerts,

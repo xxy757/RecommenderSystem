@@ -132,14 +132,59 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isReadOnlyQuery(r *http.Request) bool {
+	v := strings.TrimSpace(r.URL.Query().Get("readonly"))
+	return v == "true" || v == "1"
+}
+
 func (s *Server) handleMarketOverview(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.hot.Overview())
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	effDate := s.cal.EffectiveTradeDate(time.Now())
+	if reqDate != "" && reqDate != effDate {
+		version := strings.TrimSpace(r.URL.Query().Get("version"))
+		stScope := strings.TrimSpace(r.URL.Query().Get("st_scope"))
+		ov, err := s.cold.GetMarketOverviewByDate(r.Context(), reqDate, version, stScope)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, ov)
+		return
+	}
+	writeJSON(w, http.StatusOK, model.LiveMarketOverview{
+		MarketOverview: s.hot.Overview(),
+		Mode:           "live",
+	})
 }
 
 func (s *Server) handleMarketQuote(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))
 	if code == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing stock code")
+		return
+	}
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	effDate := s.cal.EffectiveTradeDate(time.Now())
+	if reqDate != "" && reqDate != effDate {
+		bar, err := s.cold.GetDailyBarByDateCode(r.Context(), reqDate, code)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if bar == nil {
+			writeJSONError(w, http.StatusNotFound, "daily bar not found for date")
+			return
+		}
+		writeJSON(w, http.StatusOK, bar)
+		return
+	}
+	if isReadOnlyQuery(r) {
+		q, ok := s.hot.Quote(code)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "quote not found in cache")
+			return
+		}
+		writeJSON(w, http.StatusOK, q)
 		return
 	}
 	if r.URL.Query().Get("refresh") != "true" {
@@ -162,10 +207,42 @@ func (s *Server) handleMarketQuote(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSentimentIntraday(w http.ResponseWriter, r *http.Request) {
 	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	version := strings.TrimSpace(r.URL.Query().Get("version"))
+	stScope := strings.TrimSpace(r.URL.Query().Get("st_scope"))
 	effDate := s.cal.EffectiveTradeDate(time.Now())
+	if reqDate != "" && reqDate != effDate {
+		pts, err := s.cold.GetIntradaySentimentVersioned(r.Context(), reqDate, version, stScope)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		formulaVersion := version
+		if len(pts) > 0 && pts[0].FormulaVersion != "" {
+			formulaVersion = pts[0].FormulaVersion
+		}
+		if formulaVersion == "" {
+			formulaVersion = "market.sentiment.v2"
+		}
+		missing := []string{}
+		if len(pts) == 0 {
+			missing = append(missing, "intraday_sentiment")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mode":            "replay",
+			"trade_date":      reqDate,
+			"formula_version": formulaVersion,
+			"points":          nonNilSlice(pts),
+			"missing_fields":  missing,
+		})
+		return
+	}
 	if reqDate == "" || reqDate == effDate {
 		if hotPts := s.hot.IntradaySentiment(); len(hotPts) > 0 {
-			writeJSON(w, http.StatusOK, map[string]any{"trade_date": effDate, "points": hotPts})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"mode":       "live",
+				"trade_date": effDate,
+				"points":     hotPts,
+			})
 			return
 		}
 		reqDate = effDate
@@ -175,17 +252,42 @@ func (s *Server) handleSentimentIntraday(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"trade_date": reqDate, "points": nonNilSlice(pts)})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":       "live",
+		"trade_date": reqDate,
+		"points":     nonNilSlice(pts),
+	})
 }
 
 func (s *Server) handleSentimentHistory(w http.ResponseWriter, r *http.Request) {
 	days := parseQueryInt(r, "days", 60)
-	pts, err := s.cold.GetSentimentHistory(r.Context(), days)
+	endDate := strings.TrimSpace(r.URL.Query().Get("end_date"))
+	if endDate == "" {
+		endDate = strings.TrimSpace(r.URL.Query().Get("date"))
+	}
+	if endDate == "" {
+		endDate = strings.TrimSpace(r.URL.Query().Get("as_of"))
+	}
+	version := strings.TrimSpace(r.URL.Query().Get("version"))
+	stScope := strings.TrimSpace(r.URL.Query().Get("st_scope"))
+	pts, err := s.cold.GetSentimentHistoryUntil(r.Context(), days, endDate, version, stScope)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"days": days, "points": nonNilSlice(pts)})
+	formulaVersion := version
+	if len(pts) > 0 && pts[0].FormulaVersion != "" {
+		formulaVersion = pts[0].FormulaVersion
+	}
+	if formulaVersion == "" {
+		formulaVersion = "market.sentiment.v2"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"days":            days,
+		"end_date":        endDate,
+		"formula_version": formulaVersion,
+		"points":          nonNilSlice(pts),
+	})
 }
 
 func (s *Server) handleSectors(w http.ResponseWriter, r *http.Request) {
@@ -196,10 +298,16 @@ func (s *Server) handleSectors(w http.ResponseWriter, r *http.Request) {
 	limit := parseQueryInt(r, "limit", 50)
 	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
 	effDate := s.cal.EffectiveTradeDate(time.Now())
+	replay := reqDate != "" && reqDate != effDate
 
-	if reqDate == "" || reqDate == effDate {
+	if !replay {
 		if items := s.hot.Sectors(kind, limit); len(items) > 0 {
-			writeJSON(w, http.StatusOK, map[string]any{"trade_date": effDate, "kind": kind, "items": items})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"mode":       "live",
+				"trade_date": effDate,
+				"kind":       kind,
+				"items":      items,
+			})
 			return
 		}
 		reqDate = effDate
@@ -210,7 +318,16 @@ func (s *Server) handleSectors(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"trade_date": reqDate, "kind": kind, "items": nonNilSlice(items)})
+	mode := "live"
+	if replay {
+		mode = "replay"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":       mode,
+		"trade_date": reqDate,
+		"kind":       kind,
+		"items":      nonNilSlice(items),
+	})
 }
 
 func (s *Server) handleSectorStocks(w http.ResponseWriter, r *http.Request) {
@@ -219,19 +336,46 @@ func (s *Server) handleSectorStocks(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing sector code")
 		return
 	}
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	effDate := s.cal.EffectiveTradeDate(time.Now())
+	replay := reqDate != "" && reqDate != effDate
+	readonly := isReadOnlyQuery(r)
+
 	stocks, err := s.cold.GetSectorStocks(r.Context(), code)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if len(stocks) == 0 && s.hubProv != nil {
+	if len(stocks) == 0 && !replay && !readonly && s.hubProv != nil {
 		if fetched, ferr := s.hubProv.FetchSectorConstituents(r.Context(), code); ferr == nil && len(fetched) > 0 {
 			stocks = fetched
 			_ = s.cold.UpsertStockSectorMappings(r.Context(), code, code, model.SectorConcept, fetched)
 		}
 	}
 
-	// Enrich with live hot quotes when available.
+	if replay {
+		bars, err := s.cold.GetDailyBarsByDateCodes(r.Context(), reqDate, stocks)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		missing := []string{"quotes"}
+		if len(bars) == 0 {
+			missing = append(missing, "daily_bars")
+		}
+		writeJSON(w, http.StatusOK, model.SectorStocksReplayResp{
+			Mode:          "replay",
+			TradeDate:     reqDate,
+			SectorCode:    code,
+			StockCodes:    nonNilSlice(stocks),
+			Quotes:        []model.StockQuote{},
+			DailyBars:     nonNilSlice(bars),
+			MissingFields: missing,
+		})
+		return
+	}
+
+	// Enrich with live hot quotes when available (read-only live view).
 	quotes := make([]model.StockQuote, 0, len(stocks))
 	for _, sc := range stocks {
 		if q, ok := s.hot.Quote(sc); ok {
@@ -239,6 +383,8 @@ func (s *Server) handleSectorStocks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":        "live",
+		"trade_date":  effDate,
 		"sector_code": code,
 		"stock_codes": nonNilSlice(stocks),
 		"quotes":      quotes,
@@ -280,9 +426,27 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFocusList(w http.ResponseWriter, r *http.Request) {
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	effDate := s.cal.EffectiveTradeDate(time.Now())
+	if reqDate != "" && reqDate != effDate {
+		items, err := s.cold.GetFocusListByDate(r.Context(), reqDate)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mode":           "replay",
+			"trade_date":     reqDate,
+			"count":          len(items),
+			"items":          nonNilSlice(items),
+			"missing_fields": []string{"orderbook"},
+		})
+		return
+	}
 	list := s.hot.FocusList()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"trade_date": s.cal.EffectiveTradeDate(time.Now()),
+		"mode":       "live",
+		"trade_date": effDate,
 		"count":      len(list),
 		"items":      nonNilSlice(list),
 	})
@@ -298,18 +462,63 @@ func (s *Server) handleFocusDetail(w http.ResponseWriter, r *http.Request) {
 	effDate := s.cal.EffectiveTradeDate(time.Now())
 	largeOnly := r.URL.Query().Get("large_only") == "true"
 
-	// Historical replay from cold archive
+	// Historical replay from cold archive only: ignore refresh and never touch HotStore.
 	if reqDate != "" && reqDate != effDate {
 		ticks, err := s.cold.GetFocusTicks(r.Context(), reqDate, code, largeOnly)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"trade_date": reqDate,
-			"code":       code,
-			"ticks":      nonNilSlice(ticks),
+		sealHistory, err := s.cold.GetFocusSealHistory(r.Context(), reqDate, code)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		dailyBar, err := s.cold.GetDailyBarByDateCode(r.Context(), reqDate, code)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		name, err := s.cold.GetFocusNameByDate(r.Context(), reqDate, code)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		missing := []string{"orderbook"}
+		if len(ticks) == 0 {
+			missing = append(missing, "ticks")
+		}
+		if len(sealHistory) == 0 {
+			missing = append(missing, "seal_history")
+		}
+		if dailyBar == nil {
+			missing = append(missing, "daily_bar")
+		}
+		writeJSON(w, http.StatusOK, model.FocusReplayDetail{
+			Mode:               "replay",
+			TradeDate:          reqDate,
+			Code:               code,
+			Name:               name,
+			Ticks:              nonNilSlice(ticks),
+			SealHistory:        nonNilSlice(sealHistory),
+			DailyBar:           dailyBar,
+			OrderbookAvailable: false,
+			MissingFields:      missing,
 		})
+		return
+	}
+
+	// Live read-only query: read hot projection only, never trigger on-demand fetch.
+	if isReadOnlyQuery(r) {
+		state, ok := s.hot.FocusDetail(code)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "focus stock not found in cache")
+			return
+		}
+		if largeOnly {
+			state.RecentTicks = filterLargeTicks(state.RecentTicks)
+		}
+		writeJSON(w, http.StatusOK, state)
 		return
 	}
 

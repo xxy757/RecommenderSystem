@@ -3,7 +3,8 @@ import type { EChartsOption } from "echarts";
 import { RefreshCw, Star } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
 import { useHub } from "../../context/HubContext";
-import type { FocusArchiveResp, FocusStockState, FocusTick, OrderLevel } from "../../types/api";
+import { ApiError } from "../../services/api";
+import type { FocusArchiveResp, FocusStockState, OrderLevel } from "../../types/api";
 import { fmtPct, fmtPrice, fmtRatioPct, fmtYuan, pctClass } from "../../utils/format";
 
 type FocusFilter = "all" | "limit_up" | "broken" | "watchlist";
@@ -22,6 +23,7 @@ export function FocusMonitorPage() {
     setSelectedFocusCode,
     selectedDate,
     isReplayMode,
+    replayLoading,
     settings,
     toggleWatchlist,
     showToast,
@@ -31,12 +33,21 @@ export function FocusMonitorPage() {
   const [searchCode, setSearchCode] = useState("");
   const [largeOnly, setLargeOnly] = useState(false);
   const [detail, setDetail] = useState<FocusStockState | null>(null);
-  const [archiveTicks, setArchiveTicks] = useState<FocusTick[] | null>(null);
+  const [archiveDetail, setArchiveDetail] = useState<FocusArchiveResp | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [flashDir, setFlashDir] = useState<"up" | "down" | null>(null);
 
   const prevSealRef = useRef<number>(0);
+  const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const activeCodeRef = useRef(selectedFocusCode);
+  activeCodeRef.current = selectedFocusCode;
+  const activeDateRef = useRef(selectedDate);
+  activeDateRef.current = selectedDate;
+  const isReplayModeRef = useRef(isReplayMode);
+  isReplayModeRef.current = isReplayMode;
+
   const wlSet = useMemo(() => new Set(watchlist), [watchlist]);
 
   const filteredList = useMemo(() => {
@@ -64,63 +75,102 @@ export function FocusMonitorPage() {
   const loadDetail = useCallback(
     async (code: string, forceRefresh = false) => {
       if (!code) return;
-      if (forceRefresh) setRefreshing(true);
+      detailAbortRef.current?.abort();
+      const controller = new AbortController();
+      detailAbortRef.current = controller;
+      const seq = ++detailSeqRef.current;
+      const reqDate = selectedDate || "";
+      const reqReplay = isReplayMode || Boolean(selectedDate);
+
+      if (forceRefresh && !reqReplay) setRefreshing(true);
       else setLoadingDetail(true);
+
       try {
         const res = await api.getFocusDetail(code, {
-          date: selectedDate || undefined,
-          refresh: forceRefresh,
+          date: reqDate || undefined,
+          // Historical replay always ignores refresh; server also enforces this.
+          refresh: forceRefresh && !reqReplay,
           largeOnly: false,
+          readonly: reqReplay || undefined,
+          signal: controller.signal,
         });
+        if (seq !== detailSeqRef.current) return;
+        if (code !== activeCodeRef.current) return;
+        if (reqDate !== (activeDateRef.current || "")) return;
+        if ((selectedDate || "") !== activeDateRef.current) return;
+
         if (isArchiveResp(res)) {
-          setArchiveTicks(res.ticks ?? []);
+          setArchiveDetail(res);
           setDetail(null);
-        } else {
-          setArchiveTicks(null);
+        } else if (!reqReplay && !isReplayModeRef.current) {
+          setArchiveDetail(null);
           setDetail(res);
           prevSealRef.current = res.bid1_seal_yuan;
+        } else {
+          // Never let a live-shaped response populate replay detail.
+          setDetail(null);
         }
       } catch (err) {
+        if (seq !== detailSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        if (code !== activeCodeRef.current) return;
+        if ((selectedDate || "") !== activeDateRef.current) return;
         setDetail(null);
-        setArchiveTicks(null);
-        if (forceRefresh) {
+        setArchiveDetail(null);
+        if (forceRefresh && !reqReplay) {
           showToast(err instanceof Error ? `强刷失败：${err.message}` : "强刷失败");
         }
       } finally {
-        setLoadingDetail(false);
-        setRefreshing(false);
+        if (seq === detailSeqRef.current) {
+          setLoadingDetail(false);
+          setRefreshing(false);
+        }
       }
     },
-    [api, selectedDate, showToast]
+    [api, selectedDate, isReplayMode, showToast]
   );
 
+  // Whenever stock/date/mode changes, immediately clear old detail and refetch.
   useEffect(() => {
-    if (!selectedFocusCode) return;
+    detailAbortRef.current?.abort();
+    detailAbortRef.current = null;
+    detailSeqRef.current += 1;
+    setDetail(null);
+    setArchiveDetail(null);
+    setRefreshing(false);
+    if (!selectedFocusCode) {
+      setLoadingDetail(false);
+      return;
+    }
     void loadDetail(selectedFocusCode, false);
-  }, [selectedFocusCode, loadDetail]);
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, [selectedFocusCode, selectedDate, isReplayMode, loadDetail]);
 
-  // Dynamic WebSocket subscription for the selected L3 focus stock
+  // Dynamic WebSocket subscription for the selected L3 focus stock (live mode only).
+  const noLiveSubscription = Boolean(selectedDate) || isReplayMode;
   useEffect(() => {
-    if (!selectedFocusCode || isReplayMode) return;
+    if (!selectedFocusCode || noLiveSubscription) return;
     const channel = `focus:${selectedFocusCode}`;
     ws.subscribe([channel]);
     const off = ws.onMessage((env) => {
-      if (env.channel === channel && env.data) {
-        const incoming = env.data as FocusStockState;
-        const delta = incoming.bid1_seal_yuan - prevSealRef.current;
-        if (Math.abs(delta) > 1000) {
-          setFlashDir(delta > 0 ? "up" : "down");
-          setTimeout(() => setFlashDir(null), 200);
-        }
-        prevSealRef.current = incoming.bid1_seal_yuan;
-        setDetail(incoming);
+      if (env.channel !== channel || !env.data) return;
+      const incoming = env.data as FocusStockState;
+      if (isReplayModeRef.current || incoming.code !== activeCodeRef.current) return;
+      const delta = incoming.bid1_seal_yuan - prevSealRef.current;
+      if (Math.abs(delta) > 1000) {
+        setFlashDir(delta > 0 ? "up" : "down");
+        setTimeout(() => setFlashDir(null), 200);
       }
+      prevSealRef.current = incoming.bid1_seal_yuan;
+      setDetail(incoming);
     });
     return () => {
       off();
       ws.unsubscribe([channel]);
     };
-  }, [selectedFocusCode, isReplayMode, ws]);
+  }, [selectedFocusCode, noLiveSubscription, ws]);
 
   // Keyboard navigation: ↑ / ↓ fast stock switch, Space toggle large orders only
   useEffect(() => {
@@ -144,15 +194,52 @@ export function FocusMonitorPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [filteredList, selectedFocusCode, setSelectedFocusCode]);
 
-  const activeSummary = focusList.find((f) => f.code === selectedFocusCode);
-  const merged = detail ?? activeSummary ?? null;
-  const quote = merged?.quote;
-  const isSealed = (merged?.bid1_seal_yuan ?? 0) > 0 && (quote?.asks?.[0]?.volume_lots ?? 0) === 0;
+  // In replay mode only the replay item bound to (selectedDate, selectedFocusCode)
+  // is eligible; never fall back to a live summary or live quote.
+  const activeDetail =
+    !isReplayMode && detail && detail.code === selectedFocusCode ? detail : null;
+  const activeArchive =
+    isReplayMode &&
+    archiveDetail &&
+    archiveDetail.code === selectedFocusCode &&
+    (archiveDetail.trade_date || "") === (selectedDate || "")
+      ? archiveDetail
+      : null;
+  const liveSummary = !isReplayMode
+    ? focusList.find((f) => f.code === selectedFocusCode) ?? null
+    : null;
+  const replaySummary = isReplayMode
+    ? focusList.find((f) => f.code === selectedFocusCode) ?? null
+    : null;
+  const merged = isReplayMode ? replaySummary : activeDetail ?? liveSummary ?? null;
+  const quote = isReplayMode ? undefined : merged?.quote;
+  const displayName = isReplayMode
+    ? activeArchive?.name || replaySummary?.name || selectedFocusCode
+    : merged?.name || selectedFocusCode;
+
+  const dailyBar = isReplayMode ? activeArchive?.daily_bar ?? null : null;
+  const missingFields = activeArchive?.missing_fields ?? [];
+  const sealHistory = isReplayMode
+    ? activeArchive?.seal_history ?? []
+    : activeDetail?.seal_history ?? [];
+  const orderbookUnavailable =
+    Boolean(selectedDate) || isReplayMode || activeArchive?.orderbook_available === false;
+  const isSealed =
+    !isReplayMode &&
+    (merged?.bid1_seal_yuan ?? 0) > 0 &&
+    (quote?.asks?.[0]?.volume_lots ?? 0) === 0;
+
+  const headerPrice = isReplayMode
+    ? dailyBar
+      ? fmtPrice(dailyBar.close)
+      : "—"
+    : fmtPrice(quote?.price);
+  const headerPct = isReplayMode ? replaySummary?.quote?.pct_change : quote?.pct_change;
 
   // Dual-axis Seal Amount & Intraday PctChange chart
   const sealOption = useMemo<EChartsOption>(() => {
     const c = getThemeColors();
-    const pts = detail?.seal_history ?? [];
+    const pts = sealHistory;
     return {
       animationDuration: 180,
       tooltip: {
@@ -207,7 +294,7 @@ export function FocusMonitorPage() {
         },
       ],
     };
-  }, [detail?.seal_history, settings.theme]);
+  }, [sealHistory, settings.theme]);
 
   // Prepare 5-level order book (asks 5->1, bids 1->5)
   const asks: OrderLevel[] = useMemo(() => {
@@ -226,20 +313,22 @@ export function FocusMonitorPage() {
     [asks, bids]
   );
 
-  // Ticks (live or historical cold archive)
-  const rawTicks = archiveTicks ?? detail?.recent_ticks ?? [];
+  // Ticks (live detail or historical cold archive only)
+  const rawTicks = isReplayMode
+    ? activeArchive?.ticks ?? []
+    : activeDetail?.recent_ticks ?? [];
   const visibleTicks = useMemo(() => {
     const base = largeOnly ? rawTicks.filter((t) => t.is_large_order) : rawTicks;
     return [...base].reverse(); // newest on top
   }, [rawTicks, largeOnly]);
 
-  // Compute large-order breakdown for historical replay mode if archiveTicks is active
   const largeSummary = useMemo(() => {
-    if (archiveTicks) {
+    if (isReplayMode) {
+      const ticks = activeArchive?.ticks ?? [];
       let buy = 0;
       let sell = 0;
       let count = 0;
-      for (const tk of archiveTicks) {
+      for (const tk of ticks) {
         if (tk.is_large_order) {
           count++;
           if (tk.side === "B") buy += tk.amount_yuan;
@@ -254,9 +343,10 @@ export function FocusMonitorPage() {
       net: merged?.net_large_yuan ?? 0,
       count: merged?.large_order_count ?? 0,
     };
-  }, [archiveTicks, merged]);
+  }, [isReplayMode, activeArchive?.ticks, merged]);
 
   const isStarred = selectedFocusCode ? wlSet.has(selectedFocusCode) : false;
+  const replayPending = isReplayMode && !activeArchive && (loadingDetail || replayLoading);
 
   const handleQuickLookup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,7 +404,11 @@ export function FocusMonitorPage() {
           {filteredList.length === 0 ? (
             <div className="empty-state">
               <span>当前筛选下暂无焦点股</span>
-              <span>可在上方直接输入任意 6 位股票代码按需拉取</span>
+              <span>
+                {isReplayMode
+                  ? `历史复盘日 ${selectedDate} 冷库暂无匹配焦点归档`
+                  : "可在上方直接输入任意 6 位股票代码按需拉取"}
+              </span>
             </div>
           ) : (
             filteredList.map((s) => {
@@ -376,11 +470,11 @@ export function FocusMonitorPage() {
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 16 }}>
-                    {merged?.name || selectedFocusCode}
+                    {displayName}
                   </strong>
                   <span className="mono muted">
                     {selectedFocusCode}
-                    {quote?.market ? ` · ${quote.market.toUpperCase()}` : ""}
+                    {!isReplayMode && quote?.market ? ` · ${quote.market.toUpperCase()}` : ""}
                   </span>
                   {merged?.board_height ? (
                     <span className="badge gold">{merged.board_height}连板</span>
@@ -395,19 +489,21 @@ export function FocusMonitorPage() {
                   >
                     <Star size={14} fill={isStarred ? "currentColor" : "none"} />
                   </button>
-                  {!isReplayMode && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
-                      disabled={refreshing}
-                      onClick={() => void loadDetail(selectedFocusCode, true)}
-                      title="按需立即强刷五档与当日完整分笔"
-                    >
-                      <RefreshCw size={11} />
-                      {refreshing ? "拉取中" : "强刷"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
+                    disabled={refreshing || isReplayMode}
+                    onClick={() => void loadDetail(selectedFocusCode, true)}
+                    title={
+                      isReplayMode
+                        ? "历史复盘模式禁用强制刷新"
+                        : "按需立即强刷五档与当日完整分笔"
+                    }
+                  >
+                    <RefreshCw size={11} />
+                    {refreshing ? "拉取中" : "强刷"}
+                  </button>
                 </div>
 
                 <div className="secondary" style={{ marginTop: 5, fontSize: 11 }}>
@@ -428,14 +524,14 @@ export function FocusMonitorPage() {
               </div>
 
               <div style={{ textAlign: "right" }}>
-                <div className={`focus-price-big mono ${pctClass(quote?.pct_change)}`}>
-                  {fmtPrice(quote?.price)}
+                <div className={`focus-price-big mono ${pctClass(headerPct)}`}>
+                  {headerPrice}
                 </div>
                 <div
-                  className={`mono ${pctClass(quote?.pct_change)}`}
+                  className={`mono ${pctClass(headerPct)}`}
                   style={{ fontSize: 11.5, marginTop: 2 }}
                 >
-                  {fmtPct(quote?.pct_change)}
+                  {isReplayMode ? (headerPct === undefined ? "归档日线" : fmtPct(headerPct)) : fmtPct(headerPct)}
                 </div>
               </div>
             </div>
@@ -454,7 +550,7 @@ export function FocusMonitorPage() {
             </div>
 
             <div className="panel-body" style={{ paddingTop: 4 }}>
-              {(detail?.seal_history?.length ?? 0) > 0 ? (
+              {sealHistory.length > 0 ? (
                 <EChart option={sealOption} themeKey={settings.theme} style={{ minHeight: 240 }} />
               ) : (
                 <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
@@ -462,12 +558,39 @@ export function FocusMonitorPage() {
                     {loadingDetail
                       ? "正在加载 L3 封单与盘口轨迹..."
                       : isReplayMode
-                      ? "历史归档模式保留完整分笔大单（右侧可查看全天分笔）"
+                      ? `历史复盘日 ${selectedDate} 冷库暂无封单轨迹归档`
                       : "盘中 L3 采集器每 5 秒采样买一封单，累积 2 个采样点后绘制曲线"}
                   </span>
                 </div>
               )}
             </div>
+
+            {isReplayMode && (
+              <div
+                className="panel-body"
+                style={{ paddingTop: 0, paddingBottom: 8 }}
+                data-testid="replay-daily-bar"
+              >
+                {dailyBar ? (
+                  <div className="secondary mono" style={{ fontSize: 11 }}>
+                    归档日线 {dailyBar.trade_date} · 开 {fmtPrice(dailyBar.open)} · 高{" "}
+                    {fmtPrice(dailyBar.high)} · 低 {fmtPrice(dailyBar.low)} · 收{" "}
+                    {fmtPrice(dailyBar.close)} · 量{" "}
+                    {(dailyBar.volume_shares / 100).toLocaleString()}手 · 额{" "}
+                    {fmtYuan(dailyBar.amount_yuan)}
+                  </div>
+                ) : (
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    历史复盘暂无归档日线快照
+                  </div>
+                )}
+                {missingFields.length > 0 && (
+                  <div className="muted mono" style={{ fontSize: 10.5, marginTop: 4 }}>
+                    missing_fields: {missingFields.join(", ")}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="focus-metrics-bar">
               <div className="focus-metric-cell">
@@ -502,65 +625,76 @@ export function FocusMonitorPage() {
       {/* Right: 5-Level Order Book + Tick Stream */}
       <div className="panel">
         <div className="panel-head">
-          <h2 className="panel-title">实时五档盘口</h2>
-          <span className={`badge ${isSealed ? "up" : "warn"}`}>
-            {quote ? (isSealed ? "涨停封死" : "盘口撮合") : "待拉取"}
+          <h2 className="panel-title">{isReplayMode ? "历史复盘五档盘口" : "实时五档盘口"}</h2>
+          <span className={`badge ${isReplayMode ? "warn" : isSealed ? "up" : "warn"}`}>
+            {isReplayMode ? "无五档" : quote ? (isSealed ? "涨停封死" : "盘口撮合") : "待拉取"}
           </span>
         </div>
 
-        <div className="book-section mono">
-          {asks.map((lv, i) => {
-            const label = ["卖五", "卖四", "卖三", "卖二", "卖一"][i];
-            const w = lv.volume_lots > 0 ? Math.max(6, (lv.volume_lots / maxBookVol) * 100) : 0;
-            return (
-              <div className="book-row" key={label}>
-                <div
-                  className="book-depth"
-                  style={{ width: `${w}%`, background: "var(--sa-down-bg)" }}
-                />
-                <span className="muted">{label}</span>
-                <span className={lv.price > 0 ? "down" : "muted"}>
-                  {lv.price > 0 ? lv.price.toFixed(2) : "—"}
-                </span>
-                <span className={`num ${lv.volume_lots > 0 ? "" : "muted"}`}>
-                  {lv.volume_lots > 0 ? lv.volume_lots.toLocaleString() : "0"}
-                </span>
-              </div>
-            );
-          })}
+        {orderbookUnavailable ? (
+          <div
+            className="empty-state"
+            data-testid="orderbook-unavailable"
+            style={{ padding: "24px 14px", justifyContent: "center" }}
+          >
+            <span style={{ fontWeight: 500 }}>历史复盘暂无五档盘口快照</span>
+            <span>复盘模式仅展示归档分笔成交与归档日线，绝不使用实时行情补全</span>
+          </div>
+        ) : (
+          <div className="book-section mono">
+            {asks.map((lv, i) => {
+              const label = ["卖五", "卖四", "卖三", "卖二", "卖一"][i];
+              const w = lv.volume_lots > 0 ? Math.max(6, (lv.volume_lots / maxBookVol) * 100) : 0;
+              return (
+                <div className="book-row" key={label}>
+                  <div
+                    className="book-depth"
+                    style={{ width: `${w}%`, background: "var(--sa-down-bg)" }}
+                  />
+                  <span className="muted">{label}</span>
+                  <span className={lv.price > 0 ? "down" : "muted"}>
+                    {lv.price > 0 ? lv.price.toFixed(2) : "—"}
+                  </span>
+                  <span className={`num ${lv.volume_lots > 0 ? "" : "muted"}`}>
+                    {lv.volume_lots > 0 ? lv.volume_lots.toLocaleString() : "0"}
+                  </span>
+                </div>
+              );
+            })}
 
-          <div className="book-mid-line" />
+            <div className="book-mid-line" />
 
-          {bids.map((lv, i) => {
-            const label = ["买一", "买二", "买三", "买四", "买五"][i];
-            const w = lv.volume_lots > 0 ? Math.max(6, (lv.volume_lots / maxBookVol) * 100) : 0;
-            const highlightBid1 = i === 0 && isSealed;
-            return (
-              <div
-                className={`book-row ${highlightBid1 ? "bid1-sealed" : ""}`}
-                key={label}
-              >
+            {bids.map((lv, i) => {
+              const label = ["买一", "买二", "买三", "买四", "买五"][i];
+              const w = lv.volume_lots > 0 ? Math.max(6, (lv.volume_lots / maxBookVol) * 100) : 0;
+              const highlightBid1 = i === 0 && isSealed;
+              return (
                 <div
-                  className="book-depth"
-                  style={{
-                    width: `${w}%`,
-                    background: highlightBid1 ? "var(--sa-gold-dim)" : "var(--sa-up-bg)",
-                  }}
-                />
-                <span className={highlightBid1 ? "gold" : "muted"}>{label}</span>
-                <span className={lv.price > 0 ? "up" : "muted"}>
-                  {lv.price > 0 ? lv.price.toFixed(2) : "—"}
-                </span>
-                <span
-                  className={`num ${highlightBid1 ? "gold" : lv.volume_lots > 0 ? "" : "muted"}`}
-                  style={highlightBid1 ? { fontWeight: 600 } : undefined}
+                  className={`book-row ${highlightBid1 ? "bid1-sealed" : ""}`}
+                  key={label}
                 >
-                  {lv.volume_lots > 0 ? lv.volume_lots.toLocaleString() : "0"}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+                  <div
+                    className="book-depth"
+                    style={{
+                      width: `${w}%`,
+                      background: highlightBid1 ? "var(--sa-gold-dim)" : "var(--sa-up-bg)",
+                    }}
+                  />
+                  <span className={highlightBid1 ? "gold" : "muted"}>{label}</span>
+                  <span className={lv.price > 0 ? "up" : "muted"}>
+                    {lv.price > 0 ? lv.price.toFixed(2) : "—"}
+                  </span>
+                  <span
+                    className={`num ${highlightBid1 ? "gold" : lv.volume_lots > 0 ? "" : "muted"}`}
+                    style={highlightBid1 ? { fontWeight: 600 } : undefined}
+                  >
+                    {lv.volume_lots > 0 ? lv.volume_lots.toLocaleString() : "0"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <div className="panel-head">
           <h2 className="panel-title">分笔成交 ({visibleTicks.length})</h2>
@@ -577,7 +711,15 @@ export function FocusMonitorPage() {
         <div className="tick-list mono">
           {visibleTicks.length === 0 ? (
             <div className="empty-state">
-              <span>{largeOnly ? "暂无符合大单阈值的成交明细" : "暂无分笔成交明细"}</span>
+              <span>
+                {isReplayMode
+                  ? replayPending
+                    ? "正在加载历史复盘分笔归档..."
+                    : `历史复盘日 ${selectedDate} 暂无归档分笔成交明细`
+                  : largeOnly
+                  ? "暂无符合大单阈值的成交明细"
+                  : "暂无分笔成交明细"}
+              </span>
             </div>
           ) : (
             visibleTicks.slice(0, 200).map((tk, idx) => (

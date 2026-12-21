@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { Info } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
@@ -42,42 +42,57 @@ export function MarketOverviewPage() {
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
 
   const reqDate = selectedDate || undefined;
+  // Replay mode must never depend on live hot overview counts to trigger refetch loops.
+  const poolRefreshKey = isReplayMode
+    ? ""
+    : `${overview?.limit_up_count ?? 0}:${overview?.broken_count ?? 0}`;
+  const limitUpSeqRef = useRef(0);
+  const poolSeqRef = useRef(0);
 
   // Fetch limit-up pool for Board Ladder
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++limitUpSeqRef.current;
+    const controller = new AbortController();
+    setLimitUpPool([]);
     api
-      .getPool("limit_up", reqDate)
+      .getPool("limit_up", reqDate, controller.signal)
       .then((res) => {
-        if (!cancelled) setLimitUpPool(res.items ?? []);
+        if (controller.signal.aborted || seq !== limitUpSeqRef.current) return;
+        setLimitUpPool(res.items ?? []);
       })
       .catch(() => {
-        if (!cancelled) setLimitUpPool([]);
+        if (controller.signal.aborted || seq !== limitUpSeqRef.current) return;
+        setLimitUpPool([]);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, reqDate, overview?.limit_up_count]);
+  }, [api, reqDate, poolRefreshKey]);
 
   // Fetch active pool tab
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++poolSeqRef.current;
+    const controller = new AbortController();
+    setPoolItems([]);
     setLoadingPool(true);
     api
-      .getPool(activePoolTab, reqDate)
+      .getPool(activePoolTab, reqDate, controller.signal)
       .then((res) => {
-        if (!cancelled) setPoolItems(res.items ?? []);
+        if (controller.signal.aborted || seq !== poolSeqRef.current) return;
+        setPoolItems(res.items ?? []);
       })
       .catch(() => {
-        if (!cancelled) setPoolItems([]);
+        if (controller.signal.aborted || seq !== poolSeqRef.current) return;
+        setPoolItems([]);
       })
       .finally(() => {
-        if (!cancelled) setLoadingPool(false);
+        if (controller.signal.aborted || seq !== poolSeqRef.current) return;
+        setLoadingPool(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, activePoolTab, reqDate, overview?.limit_up_count, overview?.broken_count]);
+  }, [api, activePoolTab, reqDate, poolRefreshKey]);
 
   // Distribution histogram ECharts option
   const distOption = useMemo<EChartsOption>(() => {
@@ -161,6 +176,15 @@ export function MarketOverviewPage() {
   };
 
   const totalStocks = overview?.total_stocks ?? 0;
+  const sentimentScore = overview?.sentiment_score;
+  const hasSentimentScore =
+    overview !== null &&
+    sentimentScore !== null &&
+    sentimentScore !== undefined &&
+    !Number.isNaN(sentimentScore);
+  const sentimentStage = overview
+    ? sentimentCycleLabel(overview.sentiment_score, overview.sentiment_stage_label)
+    : "—";
   const upPct = totalStocks > 0 ? ((overview!.up_count / totalStocks) * 100).toFixed(1) : "0";
   const flatPct = totalStocks > 0 ? ((overview!.flat_count / totalStocks) * 100).toFixed(1) : "0";
   const downPct =
@@ -173,7 +197,7 @@ export function MarketOverviewPage() {
       {isReplayMode && (
         <div className="status-banner gold-banner">
           <span>
-            历史复盘模式 · 当前股池展示 <strong className="mono">{selectedDate}</strong> 归档数据（顶栏宏观分布与指数仅盘中热态保留）
+            历史复盘模式 · 当前展示 <strong className="mono">{selectedDate}</strong> 冷库归档切片；实时行情、五档与涨跌分布缺失将明确标注，不触发采集或写入
           </span>
           <span className="badge gold mono">REPLAY</span>
         </div>
@@ -215,17 +239,38 @@ export function MarketOverviewPage() {
             <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               综合情绪指数 <Info size={11} className="muted" />
             </span>
-            <span className="badge gold">
-              {overview ? sentimentCycleLabel(overview.sentiment_score) : "—"}
+            <span className="badge gold" data-testid="sentiment-stage-label">
+              {sentimentStage}
             </span>
           </div>
-          <div className="kpi-main mono gold">
-            {overview && overview.total_stocks > 0 ? overview.sentiment_score.toFixed(1) : "—"}
+          <div className="kpi-main mono gold" data-testid="sentiment-score">
+            {hasSentimentScore ? sentimentScore.toFixed(1) : "—"}
           </div>
           <div className="kpi-meta">
-            <span>四因子合成 (0–100)</span>
+            <span>
+              四因子合成 (0–100)
+              {overview?.formula_version ? ` · ${overview.formula_version}` : ""}
+            </span>
             <span className="mono">{overview?.trade_date || health?.trade_date || "—"}</span>
           </div>
+          {overview && !hasSentimentScore && (
+            <div
+              className="kpi-meta warn"
+              data-testid="sentiment-missing-notice"
+              style={{ marginTop: 4, fontSize: 10.5 }}
+            >
+              <span>
+                {overview.sentiment_missing_reasons && overview.sentiment_missing_reasons.length > 0
+                  ? `缺失分项：${overview.sentiment_missing_reasons.join("、")}`
+                  : "关键情绪分项缺失，后端返回暂无数据（未伪造 60 分）"}
+              </span>
+            </div>
+          )}
+          {overview?.sentiment_missing_reasons && overview.sentiment_missing_reasons.length > 0 && hasSentimentScore && (
+            <div className="kpi-meta warn" style={{ marginTop: 4, fontSize: 10.5 }}>
+              <span>缺失说明：{overview.sentiment_missing_reasons.join("、")}</span>
+            </div>
+          )}
         </div>
 
         <div className="kpi-box">
@@ -285,15 +330,23 @@ export function MarketOverviewPage() {
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">全市场涨跌分布直方图</h2>
-            <span className="badge mono">L1 实时快照</span>
+            <span className="badge mono">{isReplayMode ? "历史归档" : "L1 实时快照"}</span>
           </div>
           <div className="panel-body">
             {(overview?.distribution?.length ?? 0) > 0 && totalStocks > 0 ? (
               <EChart option={distOption} themeKey={settings.theme} style={{ minHeight: 195 }} />
             ) : (
               <div className="empty-state" style={{ height: 195, justifyContent: "center" }}>
-                <span>暂无全市场 L1 快照分布</span>
-                <span>点击顶栏健康灯中的「立即采集刷新」或等待开盘自动采集</span>
+                <span>
+                  {isReplayMode
+                    ? `历史复盘日 ${selectedDate} 暂无全市场涨跌分布归档`
+                    : "暂无全市场 L1 快照分布"}
+                </span>
+                <span>
+                  {isReplayMode
+                    ? "复盘仅读取冷库切片，不回落实时热态、不触发采集刷新"
+                    : "点击顶栏健康灯中的「立即采集刷新」或等待开盘自动采集"}
+                </span>
               </div>
             )}
           </div>

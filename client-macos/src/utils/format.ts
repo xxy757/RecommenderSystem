@@ -1,7 +1,7 @@
 // Formatting helpers calibrated strictly to server-go real units
 
 export const SENTIMENT_FORMULA_TIP =
-  "后端综合情绪公式（server-go HotStore）：35%×涨跌广度 + 25%×涨跌停比 + 20%×封板率(1-炸板率) + 20%×昨涨停溢价映射，范围 0–100";
+  "后端版本化综合情绪公式 market.sentiment.v2：4 项必需分项（广度 35%、涨跌停强度 25%、封板成功度 20%、昨涨停溢价 20%）按 ST 口径统一计算。任一必需分项缺失或分母为 0 时 sentiment_score 返回 null 并明确显示「暂无数据」，真实零分返回 0.0；阶段由后端统一划分（<30 冰点 / <50 修复 / <70 发酵 / ≥70 高潮），market.sentiment.v1 保留对照。";
 
 export function fmtYuan(yuan: number | null | undefined, showPlus = false): string {
   if (yuan === null || yuan === undefined || Number.isNaN(yuan) || yuan === 0) {
@@ -42,8 +42,12 @@ export function pctClass(v: number | null | undefined): string {
   return v > 0 ? "up" : "down";
 }
 
-export function sentimentCycleLabel(score: number): string {
-  if (score <= 0) return "暂无数据";
+export function sentimentCycleLabel(
+  score: number | null | undefined,
+  backendStageLabel?: string
+): string {
+  if (backendStageLabel && backendStageLabel.trim()) return backendStageLabel.trim();
+  if (score === null || score === undefined || Number.isNaN(score)) return "暂无数据";
   if (score < 30) return "冰点";
   if (score < 50) return "修复";
   if (score < 70) return "发酵";

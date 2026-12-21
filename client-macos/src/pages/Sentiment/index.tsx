@@ -1,58 +1,117 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { EChart, getThemeColors } from "../../components/EChart";
 import { useHub } from "../../context/HubContext";
+import { ApiError } from "../../services/api";
 import type { SentimentPoint } from "../../types/api";
 import { SENTIMENT_FORMULA_TIP } from "../../utils/format";
 
 export function SentimentPage() {
-  const { api, intradaySentiment, selectedDate, settings } = useHub();
+  const { api, intradaySentiment, selectedDate, isReplayMode, sentimentVersion, settings } =
+    useHub();
   const [replayIntraday, setReplayIntraday] = useState<SentimentPoint[] | null>(null);
+  const [replayIntradayDate, setReplayIntradayDate] = useState<string>("");
+  const [loadingIntraday, setLoadingIntraday] = useState(false);
   const [historyDays, setHistoryDays] = useState<30 | 60>(60);
   const [historyPoints, setHistoryPoints] = useState<SentimentPoint[]>([]);
+  const [historyBoundKey, setHistoryBoundKey] = useState<string>("");
   const [loadingHist, setLoadingHist] = useState(false);
+  const intradaySeqRef = useRef(0);
+  const intradayAbortRef = useRef<AbortController | null>(null);
+  const historySeqRef = useRef(0);
+  const historyAbortRef = useRef<AbortController | null>(null);
 
-  // If user picks a historical replay date, fetch that date's 1m intraday curve
+  const inReplay = isReplayMode || Boolean(selectedDate);
+
+  // Historical replay intraday curve: strictly date+version bound with seq/abort guards.
   useEffect(() => {
+    intradayAbortRef.current?.abort();
+    intradayAbortRef.current = null;
+    const seq = ++intradaySeqRef.current;
     if (!selectedDate) {
       setReplayIntraday(null);
+      setReplayIntradayDate("");
+      setLoadingIntraday(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    intradayAbortRef.current = controller;
+    // Clear stale replay curve immediately on date/version switch.
+    setReplayIntradayDate(selectedDate);
+    setReplayIntraday([]);
+    setLoadingIntraday(true);
     api
-      .getSentimentIntraday(selectedDate)
-      .then((res) => {
-        if (!cancelled) setReplayIntraday(res.points ?? []);
+      .getSentimentIntraday(selectedDate, {
+        version: sentimentVersion,
+        signal: controller.signal,
       })
-      .catch(() => {
-        if (!cancelled) setReplayIntraday([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, selectedDate]);
-
-  // Fetch multi-day sentiment cycle history
-  useEffect(() => {
-    let cancelled = false;
-    setLoadingHist(true);
-    api
-      .getSentimentHistory(historyDays)
       .then((res) => {
-        if (!cancelled) setHistoryPoints(res.points ?? []);
+        if (seq !== intradaySeqRef.current) return;
+        if (res.mode && res.mode !== "replay") {
+          setReplayIntraday([]);
+          return;
+        }
+        if (res.trade_date && res.trade_date !== selectedDate) {
+          setReplayIntraday([]);
+          return;
+        }
+        setReplayIntraday(res.points ?? []);
       })
-      .catch(() => {
-        if (!cancelled) setHistoryPoints([]);
+      .catch((err) => {
+        if (seq !== intradaySeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setReplayIntraday([]);
       })
       .finally(() => {
-        if (!cancelled) setLoadingHist(false);
+        if (seq === intradaySeqRef.current) setLoadingIntraday(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [api, historyDays]);
+  }, [api, selectedDate, sentimentVersion]);
 
-  const activeIntraday = replayIntraday ?? intradaySentiment;
+  // Fetch multi-day sentiment cycle history bounded by selectedDate end_date + version.
+  useEffect(() => {
+    historyAbortRef.current?.abort();
+    historyAbortRef.current = null;
+    const seq = ++historySeqRef.current;
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+    const key = `${selectedDate || ""}|${sentimentVersion}`;
+    setHistoryBoundKey(key);
+    setLoadingHist(true);
+    setHistoryPoints([]);
+    api
+      .getSentimentHistory(historyDays, {
+        endDate: selectedDate || undefined,
+        version: sentimentVersion,
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (seq !== historySeqRef.current) return;
+        setHistoryPoints(res.points ?? []);
+      })
+      .catch((err) => {
+        if (seq !== historySeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        setHistoryPoints([]);
+      })
+      .finally(() => {
+        if (seq === historySeqRef.current) setLoadingHist(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [api, historyDays, selectedDate, sentimentVersion]);
+
+  // Never fall back to live intradaySentiment in replay mode; also guard stale D1 curve.
+  const activeIntraday = inReplay
+    ? replayIntradayDate === selectedDate
+      ? replayIntraday ?? []
+      : []
+    : intradaySentiment;
+  const activeHistoryPoints =
+    historyBoundKey === `${selectedDate || ""}|${sentimentVersion}` ? historyPoints : [];
 
   const intradayOption = useMemo<EChartsOption>(() => {
     const c = getThemeColors();
@@ -97,6 +156,7 @@ export function SentimentPage() {
           name: "综合情绪分",
           type: "line",
           smooth: true,
+          connectNulls: false,
           symbol: "circle",
           symbolSize: 4,
           data: activeIntraday.map((p) => p.sentiment_score),
@@ -165,7 +225,7 @@ export function SentimentPage() {
       ],
       xAxis: {
         type: "category",
-        data: historyPoints.map((p) => p.trade_date || p.time_label),
+        data: activeHistoryPoints.map((p) => p.trade_date || p.time_label),
         axisLine: { lineStyle: { color: c.border } },
         axisLabel: { color: c.textMuted, fontSize: 10, fontFamily: "SF Mono, Menlo, monospace" },
       },
@@ -190,7 +250,7 @@ export function SentimentPage() {
           name: "最高连板",
           type: "bar",
           barMaxWidth: 16,
-          data: historyPoints.map((p) => ({
+          data: activeHistoryPoints.map((p) => ({
             value: p.max_board_height,
             itemStyle: {
               color: p.max_board_height >= 6 ? c.gold : c.tech,
@@ -206,7 +266,7 @@ export function SentimentPage() {
           smooth: true,
           symbol: "circle",
           symbolSize: 4,
-          data: historyPoints.map((p) => p.prev_zt_avg_pct),
+          data: activeHistoryPoints.map((p) => p.prev_zt_avg_pct),
           lineStyle: { color: c.up, width: 2 },
           itemStyle: { color: c.up },
         },
@@ -215,14 +275,15 @@ export function SentimentPage() {
           type: "line",
           yAxisIndex: 1,
           smooth: true,
+          connectNulls: false,
           symbol: "none",
-          data: historyPoints.map((p) => p.sentiment_score),
+          data: activeHistoryPoints.map((p) => p.sentiment_score),
           lineStyle: { color: c.gold, width: 1.5, type: "dashed" },
           itemStyle: { color: c.gold },
         },
       ],
     };
-  }, [historyPoints, settings.theme]);
+  }, [activeHistoryPoints, settings.theme]);
 
   return (
     <div className="sentiment-layout">
@@ -233,6 +294,7 @@ export function SentimentPage() {
           </h2>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className="badge gold">图例支持点击开关</span>
+            <span className="badge mono">{sentimentVersion === "market.sentiment.v1" ? "v1 对照" : "v2"}</span>
             <span className="badge mono">
               {selectedDate ? `复盘 ${selectedDate}` : `${activeIntraday.length} 分钟点`}
             </span>
@@ -242,9 +304,23 @@ export function SentimentPage() {
           {activeIntraday.length > 0 ? (
             <EChart option={intradayOption} themeKey={settings.theme} />
           ) : (
-            <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
-              <span>暂无当日分钟级情绪轨迹点</span>
-              <span>盘中每分钟由 Go 调度器记录并通过 WS 实时追加</span>
+            <div
+              className="empty-state"
+              style={{ height: "100%", justifyContent: "center" }}
+              data-testid="intraday-empty"
+            >
+              <span>
+                {inReplay && selectedDate
+                  ? loadingIntraday
+                    ? `正在加载历史复盘日 ${selectedDate} 分钟级情绪归档...`
+                    : `历史复盘日 ${selectedDate} 暂无归档分钟级情绪轨迹`
+                  : "暂无当日分钟级情绪轨迹点"}
+              </span>
+              <span>
+                {inReplay && selectedDate
+                  ? "复盘模式绝不回落实时情绪曲线，也不虚构缺失分时"
+                  : "盘中每分钟由 Go 调度器记录并通过 WS 实时追加"}
+              </span>
             </div>
           )}
         </div>
@@ -271,7 +347,7 @@ export function SentimentPage() {
           </div>
         </div>
         <div className="panel-body">
-          {historyPoints.length > 0 ? (
+          {activeHistoryPoints.length > 0 ? (
             <EChart option={historyOption} themeKey={settings.theme} />
           ) : (
             <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
