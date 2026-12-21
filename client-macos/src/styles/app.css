@@ -455,6 +455,7 @@ html, body, #root {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 .panel.featured {
   border-color: var(--sa-gold-border);
@@ -828,9 +829,12 @@ html, body, #root {
 .focus-layout {
   display: grid;
   grid-template-columns: 256px 1fr 278px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   flex: 1;
-  min-height: 520px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 .focus-list-scroll {
   overflow-y: auto;
@@ -872,6 +876,14 @@ html, body, #root {
   gap: 12px;
   padding: 11px 14px;
   border-bottom: 1px solid var(--sa-border);
+  flex-shrink: 0;
+}
+.focus-chart-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  flex: 1;
 }
 .focus-price-big {
   font-size: 22px;

@@ -1,8 +1,10 @@
 import type {
   AlertsResp,
+  DailyKlineResp,
   FocusArchiveResp,
   FocusListResp,
   FocusStockState,
+  IntradayMinuteResp,
   MarketOverview,
   PoolResp,
   PoolType,
@@ -135,6 +137,41 @@ export class HubApiClient {
     const qs = params.toString();
     return this.request<StockQuote>(
       `/api/v1/market/quote/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
+  }
+
+  getIntradayMinute(
+    code: string,
+    opts?: { date?: string; readonly?: boolean; signal?: AbortSignal }
+  ): Promise<IntradayMinuteResp> {
+    const params = new URLSearchParams();
+    if (opts?.date) params.set("date", opts.date);
+    if (opts?.readonly) params.set("readonly", "true");
+    const qs = params.toString();
+    return this.request<IntradayMinuteResp>(
+      `/api/v1/market/minute/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
+  }
+
+  getDailyKline(
+    code: string,
+    opts?: {
+      days?: number;
+      date?: string;
+      adjust?: string;
+      readonly?: boolean;
+      signal?: AbortSignal;
+    }
+  ): Promise<DailyKlineResp> {
+    const params = new URLSearchParams();
+    params.set("days", String(opts?.days ?? 320));
+    params.set("adjust", opts?.adjust ?? "qfq");
+    if (opts?.date) params.set("date", opts.date);
+    if (opts?.readonly) params.set("readonly", "true");
+    return this.request<DailyKlineResp>(
+      `/api/v1/market/kline/${encodeURIComponent(code)}?${params.toString()}`,
       { signal: opts?.signal }
     );
   }

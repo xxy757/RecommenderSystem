@@ -1,6 +1,24 @@
 import { useMemo, useState } from "react";
 import { useHub } from "../context/HubContext";
-import { fmtPct, fmtYuan, pctClass } from "../utils/format";
+import { fmtPct, formatAlertDetail, pctClass } from "../utils/format";
+
+const RAW_NUMERIC_DETAIL_RE = /^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){2,}$/;
+
+function effectiveAlertPct(detail: string, pctChange: number): number {
+  if (Number.isFinite(pctChange) && Math.abs(pctChange) > 0.0001) return pctChange;
+  const raw = (detail || "").trim();
+  if (!RAW_NUMERIC_DETAIL_RE.test(raw)) return pctChange;
+  const nums = raw.split(",").map((s) => Number(s));
+  if (!nums.every((n) => Number.isFinite(n))) return pctChange;
+  if (nums.length === 3) return Number((nums[0] * 100).toFixed(2));
+  for (const idx of [3, 2]) {
+    const v = nums[idx];
+    if (v !== undefined && Math.abs(v) > 0.0001 && Math.abs(v) <= 1.2) {
+      return Number((v * 100).toFixed(2));
+    }
+  }
+  return pctChange;
+}
 
 export function AlertsRail() {
   const { alerts, focusList, watchlist, jumpToFocusStock } = useHub();
@@ -74,6 +92,8 @@ export function AlertsRail() {
               ? "tech"
               : "up";
 
+            const alertPct = effectiveAlertPct(a.detail, a.pct_change);
+            const alertDetail = formatAlertDetail(a.detail, a.amount_yuan, a.pct_change);
             return (
               <div
                 key={a.id}
@@ -96,14 +116,11 @@ export function AlertsRail() {
                       {a.code}
                     </span>
                   </span>
-                  <span className={`mono ${pctClass(a.pct_change)}`}>
-                    {fmtPct(a.pct_change)}
+                  <span className={`mono ${pctClass(alertPct)}`}>
+                    {fmtPct(alertPct)}
                   </span>
                 </div>
-                <div className="alert-detail">
-                  {a.detail}
-                  {a.amount_yuan > 0 ? ` · ${fmtYuan(a.amount_yuan)}` : ""}
-                </div>
+                <div className="alert-detail">{alertDetail}</div>
               </div>
             );
           })

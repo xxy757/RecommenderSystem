@@ -1,13 +1,58 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
+import * as echarts from "echarts/core";
+import { CandlestickChart } from "echarts/charts";
+import { AxisPointerComponent, MarkLineComponent } from "echarts/components";
 import { RefreshCw, Star } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
 import { useHub } from "../../context/HubContext";
 import { ApiError } from "../../services/api";
-import type { FocusArchiveResp, FocusStockState, OrderLevel } from "../../types/api";
-import { fmtPct, fmtPrice, fmtRatioPct, fmtYuan, pctClass } from "../../utils/format";
+import type {
+  DailyKlineResp,
+  FocusArchiveResp,
+  FocusStockState,
+  IntradayMinuteResp,
+  MinutePoint,
+  OrderLevel,
+} from "../../types/api";
+import { calcMA, fmtPct, fmtPrice, fmtRatioPct, fmtYuan, pctClass } from "../../utils/format";
+
+echarts.use([CandlestickChart, MarkLineComponent, AxisPointerComponent]);
 
 type FocusFilter = "all" | "limit_up" | "broken" | "watchlist";
+type FocusChartTab = "minute" | "kline" | "seal";
+
+const MINUTE_SLOTS: string[] = (() => {
+  const slots: string[] = [];
+  const pushRange = (startMin: number, endMin: number) => {
+    for (let m = startMin; m <= endMin; m++) {
+      const h = Math.floor(m / 60);
+      const mm = m % 60;
+      slots.push(`${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
+    }
+  };
+  pushRange(9 * 60 + 30, 11 * 60 + 30);
+  pushRange(13 * 60 + 1, 15 * 60);
+  return slots;
+})();
+const MINUTE_SLOT_INDEX = new Map<string, number>(MINUTE_SLOTS.map((t, i) => [t, i]));
+const MINUTE_TICK_LABELS = new Set(["09:30", "10:30", "11:30", "14:00", "15:00"]);
+const MA_COLORS = { ma5: "#f59e0b", ma10: "#38bdf8", ma20: "#c084fc", ma60: "#22c55e" };
+const KLINE_UP = "#ef4444";
+const KLINE_DOWN = "#10b981";
+const CHART_MONO_FONT = "SF Mono, Menlo, monospace";
+
+function normalizeMinuteTime(time: string): string {
+  const t = (time || "").trim().slice(0, 5);
+  if (t === "13:00") return "13:01";
+  return t;
+}
+
+function parseQuoteDateTime(raw: string): { date: string; hhmm: string } | null {
+  const m = (raw || "").trim().match(/^(\d{4})-?(\d{2})-?(\d{2})[ T]?(\d{2}):?(\d{2})/);
+  if (!m) return null;
+  return { date: `${m[1]}-${m[2]}-${m[3]}`, hhmm: `${m[4]}:${m[5]}` };
+}
 
 function isArchiveResp(x: FocusStockState | FocusArchiveResp): x is FocusArchiveResp {
   return "ticks" in x && !("recent_ticks" in x) && !("bid1_seal_yuan" in x);
@@ -37,16 +82,24 @@ export function FocusMonitorPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [flashDir, setFlashDir] = useState<"up" | "down" | null>(null);
+  const [chartTab, setChartTab] = useState<FocusChartTab>("minute");
+  const [minuteData, setMinuteData] = useState<IntradayMinuteResp | null>(null);
+  const [klineData, setKlineData] = useState<DailyKlineResp | null>(null);
+  const [loadingChart, setLoadingChart] = useState(false);
 
   const prevSealRef = useRef<number>(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const chartSeqRef = useRef(0);
+  const chartAbortRef = useRef<AbortController | null>(null);
   const activeCodeRef = useRef(selectedFocusCode);
   activeCodeRef.current = selectedFocusCode;
   const activeDateRef = useRef(selectedDate);
   activeDateRef.current = selectedDate;
   const isReplayModeRef = useRef(isReplayMode);
   isReplayModeRef.current = isReplayMode;
+  const chartTabRef = useRef(chartTab);
+  chartTabRef.current = chartTab;
 
   const wlSet = useMemo(() => new Set(watchlist), [watchlist]);
 
@@ -130,6 +183,62 @@ export function FocusMonitorPage() {
     [api, selectedDate, isReplayMode, showToast]
   );
 
+  const loadChart = useCallback(
+    async (code: string, tab: Exclude<FocusChartTab, "seal">) => {
+      if (!code) return;
+      chartAbortRef.current?.abort();
+      const controller = new AbortController();
+      chartAbortRef.current = controller;
+      const seq = ++chartSeqRef.current;
+      const reqDate = selectedDate || "";
+      const reqReplay = isReplayMode || Boolean(selectedDate);
+      setLoadingChart(true);
+
+      const stillCurrent = () => {
+        if (seq !== chartSeqRef.current) return false;
+        if (code !== activeCodeRef.current) return false;
+        if (tab !== chartTabRef.current) return false;
+        if (reqDate !== (activeDateRef.current || "")) return false;
+        if (reqReplay !== (isReplayModeRef.current || Boolean(activeDateRef.current))) return false;
+        return true;
+      };
+
+      try {
+        if (tab === "minute") {
+          const res = await api.getIntradayMinute(code, {
+            date: reqDate || undefined,
+            readonly: reqReplay || undefined,
+            signal: controller.signal,
+          });
+          if (!stillCurrent()) return;
+          if (res && res.code && res.code !== code) return;
+          if (reqReplay && reqDate && res?.trade_date && res.trade_date !== reqDate) return;
+          setMinuteData(res);
+        } else {
+          const res = await api.getDailyKline(code, {
+            days: 320,
+            date: reqDate || undefined,
+            adjust: "qfq",
+            readonly: reqReplay || undefined,
+            signal: controller.signal,
+          });
+          if (!stillCurrent()) return;
+          if (res && res.code && res.code !== code) return;
+          setKlineData(res);
+        }
+      } catch (err) {
+        if (seq !== chartSeqRef.current) return;
+        if (err instanceof ApiError && err.status === 499) return;
+        if (!stillCurrent()) return;
+        if (tab === "minute") setMinuteData(null);
+        else setKlineData(null);
+      } finally {
+        if (seq === chartSeqRef.current) setLoadingChart(false);
+      }
+    },
+    [api, selectedDate, isReplayMode]
+  );
+
   // Whenever stock/date/mode changes, immediately clear old detail and refetch.
   useEffect(() => {
     detailAbortRef.current?.abort();
@@ -147,6 +256,21 @@ export function FocusMonitorPage() {
       detailAbortRef.current?.abort();
     };
   }, [selectedFocusCode, selectedDate, isReplayMode, loadDetail]);
+
+  // Chart data is bound to (code, tab, date, mode); late responses are discarded.
+  useEffect(() => {
+    chartAbortRef.current?.abort();
+    chartAbortRef.current = null;
+    chartSeqRef.current += 1;
+    setMinuteData(null);
+    setKlineData(null);
+    setLoadingChart(false);
+    if (!selectedFocusCode || chartTab === "seal") return;
+    void loadChart(selectedFocusCode, chartTab);
+    return () => {
+      chartAbortRef.current?.abort();
+    };
+  }, [selectedFocusCode, selectedDate, isReplayMode, chartTab, loadChart]);
 
   // Dynamic WebSocket subscription for the selected L3 focus stock (live mode only).
   const noLiveSubscription = Boolean(selectedDate) || isReplayMode;
@@ -296,6 +420,484 @@ export function FocusMonitorPage() {
     };
   }, [sealHistory, settings.theme]);
 
+  const activeMinuteRaw = useMemo(() => {
+    if (!minuteData) return null;
+    if (minuteData.code && minuteData.code !== selectedFocusCode) return null;
+    if (selectedDate && minuteData.trade_date && minuteData.trade_date !== selectedDate) return null;
+    return minuteData;
+  }, [minuteData, selectedFocusCode, selectedDate]);
+
+  // Live quote tail overlay: gently update/extend the final minute point without refetching.
+  const activeMinutePoints = useMemo<MinutePoint[]>(() => {
+    const base = activeMinuteRaw?.available ? activeMinuteRaw.points ?? [] : [];
+    if (base.length === 0) return [];
+    if (selectedDate || isReplayMode || !quote) return base;
+    const qdt = parseQuoteDateTime(quote.quote_time);
+    if (!qdt || !activeMinuteRaw || qdt.date !== activeMinuteRaw.trade_date) return base;
+    const qTime = normalizeMinuteTime(qdt.hhmm);
+    const qIdx = MINUTE_SLOT_INDEX.get(qTime);
+    if (qIdx === undefined) return base;
+    const sorted = [...base].sort((a, b) =>
+      normalizeMinuteTime(a.time).localeCompare(normalizeMinuteTime(b.time))
+    );
+    const last = sorted[sorted.length - 1];
+    const lastIdx = MINUTE_SLOT_INDEX.get(normalizeMinuteTime(last.time));
+    if (lastIdx === undefined) return sorted;
+    const nextPrice = quote.price > 0 ? quote.price : last.price;
+    const rawVwap =
+      quote.volume_lots > 0 && quote.amount_yuan > 0
+        ? quote.amount_yuan / (quote.volume_lots * 100)
+        : 0;
+    const vwap =
+      rawVwap > 0 && rawVwap >= nextPrice * 0.4 && rawVwap <= nextPrice * 2.5
+        ? Number(rawVwap.toFixed(3))
+        : null;
+    if (qIdx <= lastIdx) {
+      const updated: MinutePoint = {
+        ...last,
+        price: nextPrice,
+        avg_price: vwap !== null ? vwap : last.avg_price,
+      };
+      return [...sorted.slice(0, -1), updated];
+    }
+    if (qIdx > lastIdx && qTime <= "15:00") {
+      const baseVol = sorted.reduce((s, p) => s + p.volume_lots, 0);
+      const baseAmt = sorted.reduce((s, p) => s + p.amount_yuan, 0);
+      const volDelta = Math.max(0, quote.volume_lots - baseVol);
+      const amtDelta = Math.max(0, quote.amount_yuan - baseAmt);
+      const tail: MinutePoint = {
+        time: qTime,
+        price: nextPrice,
+        avg_price: vwap !== null ? vwap : last.avg_price,
+        volume_lots: volDelta,
+        amount_yuan: amtDelta > 0 ? amtDelta : volDelta * nextPrice * 100,
+      };
+      return [...sorted, tail];
+    }
+    return sorted;
+  }, [activeMinuteRaw, quote, isReplayMode, selectedDate]);
+
+  const activeKline = useMemo(() => {
+    if (!klineData) return null;
+    if (klineData.code && klineData.code !== selectedFocusCode) return null;
+    const sorted = [...(klineData.bars ?? [])].sort((a, b) =>
+      a.trade_date.localeCompare(b.trade_date)
+    );
+    const closesAll = sorted.map((b) => b.close);
+    const ma5All = calcMA(closesAll, 5);
+    const ma10All = calcMA(closesAll, 10);
+    const ma20All = calcMA(closesAll, 20);
+    const ma60All = calcMA(closesAll, 60);
+    const idxs: number[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      if (selectedDate && sorted[i].trade_date > selectedDate) continue;
+      idxs.push(i);
+    }
+    return {
+      resp: klineData,
+      bars: idxs.map((i) => sorted[i]),
+      ma5: idxs.map((i) => ma5All[i]),
+      ma10: idxs.map((i) => ma10All[i]),
+      ma20: idxs.map((i) => ma20All[i]),
+      ma60: idxs.map((i) => ma60All[i]),
+    };
+  }, [klineData, selectedFocusCode, selectedDate]);
+
+  const minuteOption = useMemo<EChartsOption>(() => {
+    const c = getThemeColors();
+    const pts = activeMinutePoints;
+    const preClose =
+      activeMinuteRaw && activeMinuteRaw.pre_close > 0 ? activeMinuteRaw.pre_close : 0;
+    const priceColor = settings.theme === "light" ? c.tech : "#38bdf8";
+    const priceData: (number | null)[] = new Array(MINUTE_SLOTS.length).fill(null);
+    const avgData: (number | null)[] = new Array(MINUTE_SLOTS.length).fill(null);
+    const volData: Array<{ value: number; itemStyle: { color: string } } | null> = new Array(
+      MINUTE_SLOTS.length
+    ).fill(null);
+    const pointByIndex = new Map<number, MinutePoint>();
+    const sortedPts = [...pts].sort((a, b) =>
+      normalizeMinuteTime(a.time).localeCompare(normalizeMinuteTime(b.time))
+    );
+    let prevPrice = preClose > 0 ? preClose : 0;
+    let maxAbsPct = 2;
+    for (const p of sortedPts) {
+      const idx = MINUTE_SLOT_INDEX.get(normalizeMinuteTime(p.time));
+      if (idx === undefined) continue;
+      priceData[idx] = p.price;
+      avgData[idx] = p.avg_price > 0 ? p.avg_price : null;
+      const isUp = prevPrice > 0 ? p.price >= prevPrice : true;
+      volData[idx] = {
+        value: p.volume_lots,
+        itemStyle: { color: isUp ? c.up : c.down },
+      };
+      pointByIndex.set(idx, p);
+      if (p.price > 0) prevPrice = p.price;
+      if (preClose > 0) {
+        const absPct = Math.abs(((p.price - preClose) / preClose) * 100);
+        if (absPct > maxAbsPct) maxAbsPct = absPct;
+      }
+    }
+    const pctBound = Math.ceil(maxAbsPct * 100) / 100;
+    const priceMin =
+      preClose > 0 ? Number((preClose * (1 - pctBound / 100)).toFixed(2)) : undefined;
+    const priceMax =
+      preClose > 0 ? Number((preClose * (1 + pctBound / 100)).toFixed(2)) : undefined;
+    const axisText = { color: c.textMuted, fontSize: 10, fontFamily: CHART_MONO_FONT };
+
+    return {
+      animationDuration: 180,
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: c.bgPanel,
+        borderColor: c.borderStrong,
+        textStyle: { color: c.textPrimary, fontSize: 11.5, fontFamily: CHART_MONO_FONT },
+        formatter: (raw: any) => {
+          const arr = Array.isArray(raw) ? raw : [raw];
+          const dataIndex =
+            arr[0] && typeof arr[0].dataIndex === "number" ? arr[0].dataIndex : -1;
+          const p = pointByIndex.get(dataIndex);
+          if (!p) return "";
+          const pct = preClose > 0 ? ((p.price - preClose) / preClose) * 100 : null;
+          const pctColor =
+            pct === null
+              ? c.textSecondary
+              : pct > 0
+              ? c.up
+              : pct < 0
+              ? c.down
+              : c.textSecondary;
+          return (
+            `<div style="font-family:${CHART_MONO_FONT};font-size:11.5px;line-height:1.65">` +
+            `<div style="color:${c.textMuted};margin-bottom:2px">${p.time}</div>` +
+            `<div>价格 <b style="color:${pctColor}">${p.price.toFixed(2)}</b>${
+              pct === null ? "" : ` <span style="color:${pctColor}">${fmtPct(pct)}</span>`
+            }</div>` +
+            `<div>均价 <span style="color:#f59e0b">${
+              p.avg_price > 0 ? p.avg_price.toFixed(2) : "—"
+            }</span></div>` +
+            `<div>成交量 <b>${p.volume_lots.toLocaleString()}手</b></div>` +
+            `</div>`
+          );
+        },
+      },
+      grid: [
+        { left: 52, right: 52, top: 14, height: "62%" },
+        { left: 52, right: 52, top: "74%", height: "20%" },
+      ],
+      xAxis: [
+        {
+          type: "category",
+          gridIndex: 0,
+          data: MINUTE_SLOTS,
+          boundaryGap: false,
+          axisLine: { lineStyle: { color: c.border } },
+          axisTick: { show: false },
+          axisLabel: { show: false },
+          splitLine: { show: false },
+        },
+        {
+          type: "category",
+          gridIndex: 1,
+          data: MINUTE_SLOTS,
+          boundaryGap: false,
+          axisLine: { lineStyle: { color: c.border } },
+          axisTick: { show: false },
+          axisLabel: {
+            color: c.textMuted,
+            fontSize: 10,
+            fontFamily: CHART_MONO_FONT,
+            interval: 0,
+            formatter: (value: string) => (MINUTE_TICK_LABELS.has(value) ? value : ""),
+          },
+          splitLine: { show: false },
+        },
+      ],
+      yAxis: [
+        {
+          type: "value",
+          gridIndex: 0,
+          scale: true,
+          min: priceMin,
+          max: priceMax,
+          splitNumber: 3,
+          axisLabel: { ...axisText, formatter: (v: number) => v.toFixed(2) },
+          splitLine: { lineStyle: { color: c.border, type: "dashed" } },
+        },
+        {
+          type: "value",
+          gridIndex: 0,
+          min: preClose > 0 ? -pctBound : undefined,
+          max: preClose > 0 ? pctBound : undefined,
+          splitNumber: 3,
+          axisLabel: {
+            ...axisText,
+            formatter: (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`,
+          },
+          splitLine: { show: false },
+        },
+        {
+          type: "value",
+          gridIndex: 1,
+          splitNumber: 2,
+          axisLabel: {
+            color: c.textMuted,
+            fontSize: 9,
+            fontFamily: CHART_MONO_FONT,
+            formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : String(v)),
+          },
+          splitLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          name: "分时价",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: priceData,
+          smooth: false,
+          symbol: "none",
+          connectNulls: false,
+          lineStyle: { color: priceColor, width: 1.8 },
+          itemStyle: { color: priceColor },
+          areaStyle: { color: priceColor, opacity: 0.12 },
+          markLine:
+            preClose > 0
+              ? {
+                  silent: true,
+                  symbol: "none",
+                  lineStyle: { color: c.textMuted, type: "dashed", width: 1 },
+                  label: { show: false },
+                  data: [{ yAxis: preClose }],
+                }
+              : undefined,
+        },
+        {
+          name: "均价",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: avgData,
+          smooth: false,
+          symbol: "none",
+          connectNulls: false,
+          lineStyle: { color: "#f59e0b", width: 1.4 },
+          itemStyle: { color: "#f59e0b" },
+        },
+        {
+          name: "成交量",
+          type: "bar",
+          xAxisIndex: 1,
+          yAxisIndex: 2,
+          data: volData,
+          barWidth: "65%",
+        },
+      ],
+    };
+  }, [activeMinutePoints, activeMinuteRaw, settings.theme]);
+
+  const klineOption = useMemo<EChartsOption>(() => {
+    const c = getThemeColors();
+    const kd = activeKline;
+    if (!kd || kd.bars.length === 0) return {};
+    const bars = kd.bars;
+    const dates = bars.map((b) => b.trade_date);
+    const startValue = Math.max(0, bars.length - 90);
+    const endValue = Math.max(0, bars.length - 1);
+    const axisText = { color: c.textMuted, fontSize: 10, fontFamily: CHART_MONO_FONT };
+    const fmtMa = (v: number | null | undefined) =>
+      v === null || v === undefined ? "—" : v.toFixed(2);
+
+    return {
+      animationDuration: 180,
+      legend: {
+        top: 0,
+        left: 52,
+        itemWidth: 14,
+        itemHeight: 8,
+        itemGap: 10,
+        textStyle: { color: c.textSecondary, fontSize: 10, fontFamily: CHART_MONO_FONT },
+        data: ["MA5", "MA10", "MA20", "MA60"],
+      },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "cross" },
+        backgroundColor: c.bgPanel,
+        borderColor: c.borderStrong,
+        textStyle: { color: c.textPrimary, fontSize: 11.5, fontFamily: CHART_MONO_FONT },
+        formatter: (raw: any) => {
+          const arr = Array.isArray(raw) ? raw : [raw];
+          const dataIndex =
+            arr[0] && typeof arr[0].dataIndex === "number" ? arr[0].dataIndex : -1;
+          const bar = bars[dataIndex];
+          if (!bar) return "";
+          const pctColor = bar.pct_change >= 0 ? KLINE_UP : KLINE_DOWN;
+          return (
+            `<div style="font-family:${CHART_MONO_FONT};font-size:11.5px;line-height:1.65">` +
+            `<div style="color:${c.textMuted};margin-bottom:2px">${bar.trade_date}</div>` +
+            `<div>开 ${bar.open.toFixed(2)} · 高 ${bar.high.toFixed(2)}</div>` +
+            `<div>低 ${bar.low.toFixed(2)} · 收 <b style="color:${pctColor}">${bar.close.toFixed(
+              2
+            )}</b></div>` +
+            `<div>涨幅 <span style="color:${pctColor}">${fmtPct(bar.pct_change)}</span></div>` +
+            `<div>成交量 <b>${bar.volume_lots.toLocaleString()}手</b></div>` +
+            `<div style="margin-top:3px">MA5 <span style="color:${MA_COLORS.ma5}">${fmtMa(
+              kd.ma5[dataIndex]
+            )}</span> · MA10 <span style="color:${MA_COLORS.ma10}">${fmtMa(
+              kd.ma10[dataIndex]
+            )}</span></div>` +
+            `<div>MA20 <span style="color:${MA_COLORS.ma20}">${fmtMa(
+              kd.ma20[dataIndex]
+            )}</span> · MA60 <span style="color:${MA_COLORS.ma60}">${fmtMa(
+              kd.ma60[dataIndex]
+            )}</span></div>` +
+            `</div>`
+          );
+        },
+      },
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      grid: [
+        { left: 52, right: 16, top: 26, height: "56%" },
+        { left: 52, right: 16, top: "72%", height: "16%" },
+      ],
+      xAxis: [
+        {
+          type: "category",
+          gridIndex: 0,
+          data: dates,
+          boundaryGap: true,
+          axisLine: { lineStyle: { color: c.border } },
+          axisTick: { show: false },
+          axisLabel: { show: false },
+          splitLine: { show: false },
+        },
+        {
+          type: "category",
+          gridIndex: 1,
+          data: dates,
+          boundaryGap: true,
+          axisLine: { lineStyle: { color: c.border } },
+          axisTick: { show: false },
+          axisLabel: { ...axisText, formatter: (value: string) => value.slice(5) },
+          splitLine: { show: false },
+        },
+      ],
+      yAxis: [
+        {
+          type: "value",
+          gridIndex: 0,
+          scale: true,
+          splitNumber: 3,
+          axisLabel: { ...axisText, formatter: (v: number) => v.toFixed(2) },
+          splitLine: { lineStyle: { color: c.border, type: "dashed" } },
+        },
+        {
+          type: "value",
+          gridIndex: 1,
+          scale: true,
+          splitNumber: 2,
+          axisLabel: {
+            color: c.textMuted,
+            fontSize: 9,
+            fontFamily: CHART_MONO_FONT,
+            formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : String(v)),
+          },
+          splitLine: { show: false },
+        },
+      ],
+      dataZoom: [
+        { type: "inside", xAxisIndex: [0, 1], startValue, endValue },
+        {
+          type: "slider",
+          xAxisIndex: [0, 1],
+          bottom: 4,
+          height: 14,
+          startValue,
+          endValue,
+          borderColor: c.border,
+          backgroundColor: "transparent",
+          fillerColor: "rgba(78,140,255,0.14)",
+          handleStyle: { color: c.tech },
+          textStyle: { color: c.textMuted, fontSize: 9 },
+          dataBackground: {
+            lineStyle: { color: c.border },
+            areaStyle: { color: "rgba(78,140,255,0.08)" },
+          },
+        },
+      ],
+      series: [
+        {
+          name: "日K",
+          type: "candlestick",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: bars.map((b) => [b.open, b.close, b.low, b.high]),
+          itemStyle: {
+            color: KLINE_UP,
+            color0: KLINE_DOWN,
+            borderColor: KLINE_UP,
+            borderColor0: KLINE_DOWN,
+          },
+        },
+        {
+          name: "MA5",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: kd.ma5,
+          symbol: "none",
+          smooth: true,
+          lineStyle: { color: MA_COLORS.ma5, width: 1.2 },
+          itemStyle: { color: MA_COLORS.ma5 },
+        },
+        {
+          name: "MA10",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: kd.ma10,
+          symbol: "none",
+          smooth: true,
+          lineStyle: { color: MA_COLORS.ma10, width: 1.2 },
+          itemStyle: { color: MA_COLORS.ma10 },
+        },
+        {
+          name: "MA20",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: kd.ma20,
+          symbol: "none",
+          smooth: true,
+          lineStyle: { color: MA_COLORS.ma20, width: 1.2 },
+          itemStyle: { color: MA_COLORS.ma20 },
+        },
+        {
+          name: "MA60",
+          type: "line",
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: kd.ma60,
+          symbol: "none",
+          smooth: true,
+          lineStyle: { color: MA_COLORS.ma60, width: 1.2 },
+          itemStyle: { color: MA_COLORS.ma60 },
+        },
+        {
+          name: "成交量",
+          type: "bar",
+          xAxisIndex: 1,
+          yAxisIndex: 1,
+          barWidth: "65%",
+          data: bars.map((b) => ({
+            value: b.volume_lots,
+            itemStyle: { color: b.close >= b.open ? KLINE_UP : KLINE_DOWN },
+          })),
+        },
+      ],
+    };
+  }, [activeKline, settings.theme]);
+
   // Prepare 5-level order book (asks 5->1, bids 1->5)
   const asks: OrderLevel[] = useMemo(() => {
     const raw = quote?.asks ?? [];
@@ -354,6 +956,14 @@ export function FocusMonitorPage() {
     if (/^\d{6}$/.test(clean)) {
       setSelectedFocusCode(clean);
       setSearchCode("");
+    }
+  };
+
+  const handleForceRefresh = () => {
+    if (!selectedFocusCode) return;
+    void loadDetail(selectedFocusCode, true);
+    if (!isReplayMode && !selectedDate && chartTab === "minute") {
+      void loadChart(selectedFocusCode, "minute");
     }
   };
 
@@ -494,7 +1104,7 @@ export function FocusMonitorPage() {
                     className="btn"
                     style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
                     disabled={refreshing || isReplayMode}
-                    onClick={() => void loadDetail(selectedFocusCode, true)}
+                    onClick={handleForceRefresh}
                     title={
                       isReplayMode
                         ? "历史复盘模式禁用强制刷新"
@@ -536,30 +1146,165 @@ export function FocusMonitorPage() {
               </div>
             </div>
 
-            <div className="panel-head" style={{ borderBottom: "none", paddingBottom: 0 }}>
-              <h2 className="panel-title">买一封单金额与分时涨幅演化轨迹</h2>
-              <span
-                className={`badge gold mono ${
-                  flashDir === "up" ? "flash-up" : flashDir === "down" ? "flash-down" : ""
-                }`}
+            <div
+              className="panel-head"
+              style={{ borderBottom: "none", paddingBottom: 0, flexWrap: "wrap" }}
+            >
+              <div
+                className="seg-group"
+                role="tablist"
+                aria-label="焦点图表模式"
+                data-testid="focus-chart-tabs"
               >
-                {merged && merged.bid1_seal_yuan > 0
-                  ? `买一封单 ${fmtYuan(merged.bid1_seal_yuan)}`
-                  : "当前未封板"}
-              </span>
+                {(
+                  [
+                    ["minute", "分时"],
+                    ["kline", "日K"],
+                    ["seal", "封单轨迹"],
+                  ] as Array<[FocusChartTab, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={chartTab === id}
+                    data-testid={`chart-tab-${id}`}
+                    className={`seg-btn ${chartTab === id ? "active" : ""}`}
+                    onClick={() => setChartTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  justifyContent: "flex-end",
+                }}
+              >
+                {chartTab === "kline" && (
+                  <>
+                    <span className="mono" style={{ fontSize: 10, color: MA_COLORS.ma5 }}>
+                      MA5
+                    </span>
+                    <span className="mono" style={{ fontSize: 10, color: MA_COLORS.ma10 }}>
+                      MA10
+                    </span>
+                    <span className="mono" style={{ fontSize: 10, color: MA_COLORS.ma20 }}>
+                      MA20
+                    </span>
+                    <span className="mono" style={{ fontSize: 10, color: MA_COLORS.ma60 }}>
+                      MA60
+                    </span>
+                    <span className="badge mono">
+                      {activeKline?.resp.adjust === "none" ? "不复权" : "前复权"} ·{" "}
+                      {selectedDate ? `截至 ${selectedDate}` : "320日"}
+                    </span>
+                  </>
+                )}
+                <span
+                  className={`badge gold mono ${
+                    flashDir === "up" ? "flash-up" : flashDir === "down" ? "flash-down" : ""
+                  }`}
+                >
+                  {merged && merged.bid1_seal_yuan > 0
+                    ? `买一封单 ${fmtYuan(merged.bid1_seal_yuan)}`
+                    : "当前未封板"}
+                </span>
+              </div>
             </div>
 
-            <div className="panel-body" style={{ paddingTop: 4 }}>
-              {sealHistory.length > 0 ? (
-                <EChart option={sealOption} themeKey={settings.theme} style={{ minHeight: 240 }} />
-              ) : (
+            <div
+              className="panel-body focus-chart-body"
+              style={{ paddingTop: 6 }}
+              data-testid="focus-chart-body"
+            >
+              {chartTab === "seal" ? (
+                sealHistory.length > 0 ? (
+                  <EChart
+                    option={sealOption}
+                    themeKey={settings.theme}
+                    style={{ flex: 1, minHeight: 0, height: "auto" }}
+                  />
+                ) : (
+                  <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
+                    <span>
+                      {loadingDetail
+                        ? "正在加载 L3 封单与盘口轨迹..."
+                        : isReplayMode
+                        ? `历史复盘日 ${selectedDate} 冷库暂无封单轨迹归档`
+                        : "盘中 L3 采集器每 5 秒采样买一封单，累积 2 个采样点后绘制曲线"}
+                    </span>
+                  </div>
+                )
+              ) : chartTab === "minute" ? (
+                loadingChart && activeMinutePoints.length === 0 ? (
+                  <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
+                    <span>正在加载分时数据...</span>
+                  </div>
+                ) : activeMinuteRaw && !activeMinuteRaw.available ? (
+                  <div
+                    className="empty-state"
+                    data-testid="minute-unavailable"
+                    style={{ height: "100%", justifyContent: "center" }}
+                  >
+                    <span>
+                      {isReplayMode || selectedDate
+                        ? `历史复盘日 ${selectedDate} 暂未归档分钟分时，可切换「日K」查看截至当日的历史走势`
+                        : `分时数据暂不可用${
+                            activeMinuteRaw.missing_reason
+                              ? `：${activeMinuteRaw.missing_reason}`
+                              : ""
+                          }`}
+                    </span>
+                  </div>
+                ) : activeMinutePoints.length > 0 ? (
+                  <EChart
+                    option={minuteOption}
+                    themeKey={settings.theme}
+                    style={{ flex: 1, minHeight: 0, height: "auto" }}
+                  />
+                ) : (
+                  <div
+                    className="empty-state"
+                    data-testid="minute-empty"
+                    style={{ height: "100%", justifyContent: "center" }}
+                  >
+                    <span>
+                      {isReplayMode || selectedDate
+                        ? `历史复盘日 ${selectedDate} 暂未归档分钟分时，可切换「日K」查看截至当日的历史走势`
+                        : `暂无当日分时数据${
+                            minuteData?.missing_reason ? `：${minuteData.missing_reason}` : ""
+                          }`}
+                    </span>
+                  </div>
+                )
+              ) : loadingChart && !activeKline ? (
                 <div className="empty-state" style={{ height: "100%", justifyContent: "center" }}>
+                  <span>正在加载前复权日 K 线...</span>
+                </div>
+              ) : activeKline && activeKline.bars.length > 0 ? (
+                <EChart
+                  option={klineOption}
+                  themeKey={settings.theme}
+                  style={{ flex: 1, minHeight: 0, height: "auto" }}
+                />
+              ) : (
+                <div
+                  className="empty-state"
+                  data-testid="kline-empty"
+                  style={{ height: "100%", justifyContent: "center" }}
+                >
                   <span>
-                    {loadingDetail
-                      ? "正在加载 L3 封单与盘口轨迹..."
-                      : isReplayMode
-                      ? `历史复盘日 ${selectedDate} 冷库暂无封单轨迹归档`
-                      : "盘中 L3 采集器每 5 秒采样买一封单，累积 2 个采样点后绘制曲线"}
+                    {isReplayMode || selectedDate
+                      ? `历史复盘日 ${selectedDate} 冷库暂无截至当日的历史日 K 归档`
+                      : `暂无日 K 数据${
+                          klineData?.missing_reason ? `：${klineData.missing_reason}` : ""
+                        }`}
                   </span>
                 </div>
               )}
@@ -568,7 +1313,7 @@ export function FocusMonitorPage() {
             {isReplayMode && (
               <div
                 className="panel-body"
-                style={{ paddingTop: 0, paddingBottom: 8 }}
+                style={{ paddingTop: 0, paddingBottom: 8, flex: "0 0 auto" }}
                 data-testid="replay-daily-bar"
               >
                 {dailyBar ? (

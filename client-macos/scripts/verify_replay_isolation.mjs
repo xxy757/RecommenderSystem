@@ -217,6 +217,99 @@ function makeReplayDetail(date, code, tag, tickTime, tickPrice) {
   };
 }
 
+function makeMinuteResp(code, date, mode, available = true) {
+  if (!available) {
+    return {
+      code,
+      market: "sz",
+      name: "MOCK_MINUTE",
+      trade_date: date,
+      pre_close: 0,
+      mode,
+      source: "mock",
+      available: false,
+      points: [],
+      missing_reason: "historical_minute_unavailable",
+    };
+  }
+  const base = code === "000001" ? 11.11 : 22.22;
+  const preClose = Number((base / 1.1).toFixed(2));
+  const mid = Number(((preClose + base) / 2).toFixed(2));
+  const points = [
+    {
+      time: "09:30",
+      price: Number((preClose * 1.01).toFixed(2)),
+      avg_price: Number((preClose * 1.005).toFixed(2)),
+      volume_lots: 1200,
+      amount_yuan: Math.round(1200 * 100 * preClose * 1.01),
+    },
+    {
+      time: "10:30",
+      price: mid,
+      avg_price: mid,
+      volume_lots: 800,
+      amount_yuan: Math.round(800 * 100 * mid),
+    },
+    {
+      time: "14:00",
+      price: base,
+      avg_price: Number(((mid + base) / 2).toFixed(2)),
+      volume_lots: 650,
+      amount_yuan: Math.round(650 * 100 * base),
+    },
+  ];
+  return {
+    code,
+    market: "sz",
+    name: "MOCK_MINUTE",
+    trade_date: date,
+    pre_close: preClose,
+    mode,
+    source: "mock",
+    available: true,
+    points,
+  };
+}
+
+function makeKlineResp(code, endDate, days, adjust, mode) {
+  const bars = [];
+  const basePrice = code === "000001" ? 11.0 : 22.0;
+  const endMs = Date.parse(`${endDate}T00:00:00Z`);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(endMs - i * 86400000);
+    const tradeDate = d.toISOString().slice(0, 10);
+    const step = days - i;
+    const wave = Math.sin(step / 11) * 0.08 + step * 0.0004;
+    const close = Number((basePrice * (1 + wave)).toFixed(2));
+    const open = Number((close * (0.992 + ((i % 5) * 0.002))).toFixed(2));
+    const high = Number((Math.max(open, close) * 1.015).toFixed(2));
+    const low = Number((Math.min(open, close) * 0.985).toFixed(2));
+    const volumeLots = 5000 + ((i * 137) % 9000);
+    const amountYuan = Math.round(volumeLots * 100 * close);
+    const pctChange = Number((((close - open) / open) * 100).toFixed(2));
+    bars.push({
+      trade_date: tradeDate,
+      open,
+      high,
+      low,
+      close,
+      volume_lots: volumeLots,
+      amount_yuan: amountYuan,
+      pct_change: pctChange,
+    });
+  }
+  return {
+    code,
+    market: "sz",
+    name: "MOCK_KLINE",
+    adjust,
+    as_of_date: endDate,
+    mode,
+    source: "mock",
+    bars,
+  };
+}
+
 function makeOverview(date, mode, extras = {}) {
   const isReplay = mode === "replay";
   return {
@@ -483,6 +576,37 @@ function createMockServer() {
         });
       }
       return sendJson(makeQuote(code, "LIVE_QUOTE", 22.22, 4.44));
+    }
+
+    const minuteMatch = pathname.match(/^\/api\/v1\/market\/minute\/([^/]+)$/);
+    if (minuteMatch) {
+      const code = decodeURIComponent(minuteMatch[1]);
+      const date = url.searchParams.get("date") || "";
+      if (date && date !== EFF_DATE) {
+        return sendJson(makeMinuteResp(code, date, "replay", false));
+      }
+      return sendJson(makeMinuteResp(code, EFF_DATE, "live", true));
+    }
+
+    const klineMatch = pathname.match(/^\/api\/v1\/market\/kline\/([^/]+)$/);
+    if (klineMatch) {
+      const code = decodeURIComponent(klineMatch[1]);
+      const date = url.searchParams.get("date") || "";
+      const days = Math.max(
+        1,
+        Math.min(640, Number(url.searchParams.get("days") || "320") || 320)
+      );
+      const adjust = url.searchParams.get("adjust") || "qfq";
+      const isReplay = Boolean(date && date !== EFF_DATE);
+      return sendJson(
+        makeKlineResp(
+          code,
+          isReplay ? date : EFF_DATE,
+          days,
+          adjust,
+          isReplay ? "replay" : "live"
+        )
+      );
     }
 
     if (pathname === "/api/v1/focus") {
@@ -957,6 +1081,22 @@ async function main() {
     await cdp.open();
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
+    const consoleErrors = [];
+    cdp.listeners.set("Runtime.exceptionThrown", [
+      (params) => {
+        const d = params?.exceptionDetails;
+        consoleErrors.push(
+          `exception: ${d?.text || d?.exception?.description || "unknown"}`
+        );
+      },
+    ]);
+    cdp.listeners.set("Log.entryAdded", [
+      (params) => {
+        const e = params?.entry;
+        if (e && e.level === "error") consoleErrors.push(`console: ${e.text}`);
+      },
+    ]);
+    await cdp.send("Log.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 1000,
@@ -1275,6 +1415,133 @@ async function main() {
     pass(
       "R2-5",
       "replay->live: WS focus channel resubscribed, live frame updated DOM (88.88 / 11:44:55 / LIVE_RESUMED_B)"
+    );
+
+    // ---------------------------------------------------------------------
+    // Scenario U1: three-tab chart switch + bottom metrics bar not clipped
+    // ---------------------------------------------------------------------
+    console.log("---- Scenario U1: chart tabs (minute / kline / seal) & metrics bar layout ----");
+    const clickChartTab = async (id) => {
+      const ok = await evaluate(`(() => {
+        const btn = document.querySelector('[data-testid="chart-tab-${id}"]');
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      if (!ok) throw new Error(`chart tab not found: ${id}`);
+    };
+    await waitUntil(
+      "live minute API requested for selected stock",
+      () =>
+        state.requestLog.some(
+          (r) => r.path === "/api/v1/market/minute/000002" && !r.search.includes("readonly")
+        ),
+      6000,
+      50
+    );
+    await waitExpr(
+      "minute chart canvas rendered",
+      `Boolean(document.querySelector('[data-testid="focus-chart-body"] canvas'))`
+    );
+    await clickChartTab("kline");
+    await waitUntil(
+      "live kline API requested with days=320&adjust=qfq",
+      () =>
+        state.requestLog.some(
+          (r) =>
+            r.path === "/api/v1/market/kline/000002" &&
+            r.search.includes("days=320") &&
+            r.search.includes("adjust=qfq")
+        ),
+      6000,
+      50
+    );
+    await waitExpr(
+      "kline chart canvas rendered with adjust badge",
+      `Boolean(document.querySelector('[data-testid="focus-chart-body"] canvas')) && document.body.innerText.includes('前复权 · 320日')`
+    );
+    const metricsBarWithinPanel = () =>
+      evaluate(`(() => {
+        const bar = document.querySelector('.focus-metrics-bar');
+        const panel = bar ? bar.closest('.panel') : null;
+        if (!bar || !panel) return { ok: false, reason: 'missing bar or panel' };
+        const b = bar.getBoundingClientRect();
+        const p = panel.getBoundingClientRect();
+        const cells = [...bar.querySelectorAll('.focus-metric-cell')];
+        const vh = window.innerHeight;
+        const within = (child, parent, tol = 0.6) =>
+          child.top >= parent.top - tol &&
+          child.bottom <= parent.bottom + tol &&
+          child.left >= parent.left - tol &&
+          child.right <= parent.right + tol;
+        return {
+          ok:
+            b.height > 0 &&
+            within(b, p) &&
+            b.bottom <= vh + 0.6 &&
+            b.top >= 0 &&
+            cells.length === 4 &&
+            cells.every((c) => within(c.getBoundingClientRect(), b, 1)),
+          bar: { top: b.top, bottom: b.bottom, height: b.height },
+          panel: { top: p.top, bottom: p.bottom, height: p.height },
+          vh,
+          text: bar.innerText.replace(/\s+/g, " ").trim(),
+        };
+      })()`);
+    const assertMetricsBarFits = async (label) => {
+      const res = await metricsBarWithinPanel();
+      assert(res.ok, `${label}: .focus-metrics-bar clipped or missing: ${JSON.stringify(res)}`);
+      assert(
+        res.text.includes("大单主动买") &&
+          res.text.includes("大单主动卖") &&
+          res.text.includes("大单净额") &&
+          res.text.includes("大单笔数"),
+        `${label}: .focus-metrics-bar labels missing: ${res.text}`
+      );
+    };
+    await assertMetricsBarFits("U1-1440x1000-kline");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(180);
+    await assertMetricsBarFits("U1-1440x900-kline");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(180);
+    await assertMetricsBarFits("U1-1280x800-kline");
+    await clickChartTab("minute");
+    await waitExpr(
+      "minute chart restored after switching back",
+      `document.querySelector('[data-testid="chart-tab-minute"]')?.getAttribute('aria-selected') === 'true' && Boolean(document.querySelector('[data-testid="focus-chart-body"] canvas'))`
+    );
+    await assertMetricsBarFits("U1-1280x800-minute");
+    await clickChartTab("seal");
+    await waitExpr(
+      "seal tab active",
+      `document.querySelector('[data-testid="chart-tab-seal"]')?.getAttribute('aria-selected') === 'true'`
+    );
+    await assertMetricsBarFits("U1-1280x800-seal");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sleep(180);
+    assert(
+      consoleErrors.length === 0,
+      `U1: uncaught browser errors during chart tabs: ${JSON.stringify(consoleErrors)}`
+    );
+    pass(
+      "U1",
+      "minute/kline/seal tabs switch cleanly; /market/minute + /market/kline?days=320&adjust=qfq fetched; .focus-metrics-bar stays unclipped inside .panel at 1440x1000, 1440x900 and 1280x800"
     );
 
     // ---------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// Exact TypeScript mirror of server-go/internal/model/types.go, model/replay.go & internal/api/router.go
+// Exact TypeScript mirror of server-go/internal/model/types.go, model/replay.go, model/kline.go & internal/api/router.go
 
 export type ReplayMode = "live" | "replay";
 
@@ -73,6 +73,50 @@ export interface DailyBar {
   close: number;
   volume_shares: number;
   amount_yuan: number;
+}
+
+export interface MinutePoint {
+  time: string; // "HH:MM"
+  price: number;
+  avg_price: number;
+  volume_lots: number;
+  amount_yuan: number;
+}
+
+export interface IntradayMinuteResp {
+  code: string;
+  market: string;
+  name: string;
+  trade_date: string;
+  pre_close: number;
+  mode: "live" | "replay";
+  source?: string;
+  available: boolean;
+  points: MinutePoint[];
+  missing_reason?: string;
+}
+
+export interface KlineBar {
+  trade_date: string; // "YYYY-MM-DD"
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume_lots: number;
+  amount_yuan: number;
+  pct_change: number;
+}
+
+export interface DailyKlineResp {
+  code: string;
+  market: string;
+  name: string;
+  adjust: string; // "qfq" | "none"
+  as_of_date: string;
+  mode: "live" | "replay";
+  source?: string;
+  bars: KlineBar[];
+  missing_reason?: string;
 }
 
 export interface SentimentVersionedFields {

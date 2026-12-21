@@ -100,3 +100,102 @@ export function formatBoardTime(raw: string): string {
   if (raw.length === 6) return `${raw.slice(0, 2)}:${raw.slice(2, 4)}:${raw.slice(4, 6)}`;
   return raw;
 }
+
+/** Simple moving average; returns null for the first `period - 1` slots. */
+export function calcMA(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  if (!Number.isFinite(period) || period <= 0) return out;
+  let windowSum = 0;
+  let invalidInWindow = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (Number.isFinite(v)) windowSum += v;
+    else invalidInWindow += 1;
+    if (i >= period) {
+      const outVal = values[i - period];
+      if (Number.isFinite(outVal)) windowSum -= outVal;
+      else invalidInWindow -= 1;
+    }
+    if (i >= period - 1 && invalidInWindow === 0) {
+      out[i] = Number((windowSum / period).toFixed(2));
+    }
+  }
+  return out;
+}
+
+const RAW_ALERT_DETAIL_RE = /^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){2,}$/;
+
+/**
+ * Human-readable formatter for EastMoney alert details. Falls back cleanly for
+ * legacy/raw comma-separated numeric payloads while preserving backend-formatted text.
+ */
+export function formatAlertDetail(
+  detail: string,
+  amountYuan?: number,
+  pctChange?: number
+): string {
+  const raw = (detail || "").trim();
+  const hasAmount = amountYuan !== undefined && Number.isFinite(amountYuan) && amountYuan > 0;
+  const amountText = hasAmount ? fmtYuan(amountYuan) : "";
+  const backendPct =
+    pctChange !== undefined && Number.isFinite(pctChange) && Math.abs(pctChange) > 0.0001
+      ? pctChange
+      : null;
+
+  if (RAW_ALERT_DETAIL_RE.test(raw)) {
+    const nums = raw.split(",").map((s) => Number(s));
+    if (nums.every((n) => Number.isFinite(n))) {
+      if (nums.length === 3) {
+        // 8201/8202/8203/8204 3-field payload: pctRatio, price, subPct
+        const pct = backendPct !== null ? backendPct : nums[0] * 100;
+        return `现价 ${nums[1].toFixed(2)} · 涨幅 ${fmtPct(pct)}`;
+      }
+      // >=4-field payload: derive readable price / volume / amount
+      let price = 0;
+      let volumeLots = 0;
+      let amount = hasAmount ? amountYuan : 0;
+      let pct = backendPct !== null ? backendPct : 0;
+      const first = nums[0];
+      const second = nums[1];
+      if (first > 0.5 && first <= 5000 && (second > 5000 || second > first * 100)) {
+        // price, shares, ?, pct
+        price = first;
+        volumeLots = second >= 100 ? second / 100 : second;
+        if (pct === 0) {
+          const r = nums[3];
+          if (Number.isFinite(r) && Math.abs(r) > 0.0001) pct = Math.abs(r) <= 1.2 ? r * 100 : r;
+        }
+        if (!amount || amount <= 0) amount = price * second;
+      } else if (second > 0.5 && second <= 5000) {
+        // volume, price, pct, amount
+        price = second;
+        volumeLots = first >= 100 ? first / 100 : first;
+        if (pct === 0) {
+          const r = nums[2];
+          if (Number.isFinite(r) && Math.abs(r) > 0.0001) pct = Math.abs(r) <= 1.2 ? r * 100 : r;
+        }
+        if (!amount || amount <= 0) amount = nums[3] > 0 ? nums[3] : 0;
+      } else if (first > 0) {
+        price = first;
+      }
+      const segs: string[] = [];
+      if (price > 0) segs.push(`现价 ${price.toFixed(2)}`);
+      if (pct !== 0) segs.push(`涨幅 ${fmtPct(pct)}`);
+      if (volumeLots > 0) segs.push(`量 ${Math.round(volumeLots).toLocaleString()}手`);
+      if (amount > 0) segs.push(`成交额 ${fmtYuan(amount)}`);
+      if (segs.length > 0) return segs.join(" · ");
+    }
+  }
+
+  if (!raw) {
+    const fallback: string[] = [];
+    if (backendPct !== null) fallback.push(`涨幅 ${fmtPct(backendPct)}`);
+    if (hasAmount) fallback.push(`成交额 ${amountText}`);
+    return fallback.length > 0 ? fallback.join(" · ") : "—";
+  }
+
+  if (amountText && !raw.includes(amountText)) {
+    return `${raw} · ${amountText}`;
+  }
+  return raw;
+}
