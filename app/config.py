@@ -61,6 +61,16 @@ MIN_TRAIN_SAMPLES = int(_get_env("MIN_TRAIN_SAMPLES", "10"))
 EARLY_STOPPING_ROUNDS = int(_get_env("EARLY_STOPPING_ROUNDS", "50"))
 
 # ---------------------------------------------------------------------------
+# 板块涨停判定阈值（百分比，集中配置）
+# ---------------------------------------------------------------------------
+LIMIT_UP_THRESHOLDS = {
+    "st": float(_get_env("LIMIT_UP_THRESHOLD_ST", "4.8")),
+    "star_chinext": float(_get_env("LIMIT_UP_THRESHOLD_STAR_CHINEXT", "19.6")),
+    "bse": float(_get_env("LIMIT_UP_THRESHOLD_BSE", "29.4")),
+    "main": float(_get_env("LIMIT_UP_THRESHOLD_MAIN", "9.8")),
+}
+
+# ---------------------------------------------------------------------------
 # 调度器配置
 # ---------------------------------------------------------------------------
 SCHEDULE_TIME = _get_env("SCHEDULE_TIME", "15:45")

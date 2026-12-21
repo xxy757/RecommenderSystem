@@ -10,11 +10,14 @@ from app.repository.limit_up_repo import LimitUpRepository
 from app.services.track_service import TrackService
 
 
-def _daily_df(open_=10.0, high=11.0, close=10.5, pre_close=10.0):
+def _daily_df(open_=10.0, high=11.0, close=10.5, pre_close=10.0, low=None):
     """构造 fetch_stock_daily 的返回（已重命名为英文列）。"""
-    return pd.DataFrame([{
+    row = {
         "open": open_, "high": high, "close": close, "pre_close": pre_close,
-    }])
+    }
+    if low is not None:
+        row["low"] = low
+    return pd.DataFrame([row])
 
 
 def test_track_yesterday_full_path(session, fake_scope, monkeypatch):
@@ -51,6 +54,11 @@ def test_track_yesterday_full_path(session, fake_scope, monkeypatch):
     assert row.close_return == 5.0   # (10.5-10)/10*100
     assert row.is_hit == 0           # 5.0 < 9.8
     assert row.rec_rank == 1
+    assert row.low_price is None
+    assert row.open_max_return == 10.0
+    assert row.open_close_return == 5.0
+    assert row.is_buyable == 1
+    assert row.buyability_reason == "buyable"
 
 
 def test_track_hit_when_limit_up(session, fake_scope, monkeypatch):
@@ -123,6 +131,11 @@ def test_compute_tracking_handles_empty_daily(session, fake_scope, monkeypatch):
     assert len(results) == 1
     assert results[0]["max_return"] is None
     assert results[0]["is_hit"] is None
+    assert results[0]["is_buyable"] is None
+    assert results[0]["buyability_reason"] == "missing_quote"
+    assert results[0]["open_max_return"] is None
+    assert results[0]["open_close_return"] is None
+    assert results[0]["low_price"] is None
 
 
 def test_board_specific_hit_thresholds(session, fake_scope, monkeypatch):
@@ -343,3 +356,205 @@ def test_track_preserves_old_wrong_rows_and_query_excludes_them(session, fake_sc
     session.flush()
     valid2 = repo.get_by_date_range(date(2025, 1, 1), date(2025, 1, 31))
     assert [r.rec_date for r in valid2] == [date(2025, 1, 3)]
+
+
+# ---------------------------------------------------------------------------
+# XUE-18 T+1 开盘买入收益、可买判定与阈值配置
+# ---------------------------------------------------------------------------
+
+def _compute_one(session, monkeypatch, df, stock_code="000001", stock_name="test1"):
+    monkeypatch.setattr(
+        "app.services.track_service.fetch_stock_daily",
+        lambda code, dt: df,
+    )
+    RecommendationRepository(session).save_recommendations(
+        [{"stock_code": stock_code, "stock_name": stock_name, "rank": 1}],
+        date(2025, 1, 3),
+    )
+    session.flush()
+    results = TrackService()._compute_tracking(
+        session.query(Recommendation).all(), date(2025, 1, 3), date(2025, 1, 6)
+    )
+    assert len(results) == 1
+    return results[0]
+
+
+def test_tracking_open_price_buyable_high_open(session, monkeypatch):
+    result = _compute_one(
+        session, monkeypatch,
+        _daily_df(open_=10.5, high=11.0, close=10.8, pre_close=10.0, low=10.2),
+    )
+    assert result["max_return"] == 10.0
+    assert result["close_return"] == 8.0
+    assert result["is_hit"] == 0
+    assert result["low_price"] == 10.2
+    assert result["open_max_return"] == 4.76
+    assert result["open_close_return"] == 2.86
+    assert result["is_buyable"] == 1
+    assert result["buyability_reason"] == "buyable"
+
+
+def test_tracking_one_word_limit_up_unbuyable(session, monkeypatch):
+    result = _compute_one(
+        session, monkeypatch,
+        _daily_df(open_=11.0, high=11.0, close=11.0, pre_close=10.0, low=11.0),
+    )
+    assert result["max_return"] == 10.0
+    assert result["close_return"] == 10.0
+    assert result["is_hit"] == 1
+    assert result["is_buyable"] == 0
+    assert result["buyability_reason"] == "t1_one_word_limit_up"
+    assert result["open_max_return"] is None
+    assert result["open_close_return"] is None
+
+
+def test_tracking_limit_open_reopened_buyable(session, monkeypatch):
+    result = _compute_one(
+        session, monkeypatch,
+        _daily_df(open_=11.0, high=11.0, close=11.0, pre_close=10.0, low=10.6),
+    )
+    assert result["max_return"] == 10.0
+    assert result["close_return"] == 10.0
+    assert result["is_hit"] == 1
+    assert result["is_buyable"] == 1
+    assert result["buyability_reason"] == "buyable_reopened"
+    assert result["open_max_return"] == 0.0
+    assert result["open_close_return"] == 0.0
+
+
+def test_tracking_invalid_open_price(session, monkeypatch):
+    result = _compute_one(
+        session, monkeypatch,
+        _daily_df(open_=0.0, high=11.0, close=10.5, pre_close=10.0, low=10.0),
+    )
+    assert result["max_return"] == 10.0
+    assert result["close_return"] == 5.0
+    assert result["is_hit"] == 0
+    assert result["is_buyable"] == 0
+    assert result["buyability_reason"] == "invalid_open_price"
+    assert result["open_max_return"] is None
+    assert result["open_close_return"] is None
+
+
+def test_limit_up_thresholds_read_from_config_dict(monkeypatch):
+    from app import config as app_config
+    from app.services.track_service import get_limit_up_threshold
+
+    monkeypatch.setitem(app_config.LIMIT_UP_THRESHOLDS, "main", 7.5)
+    monkeypatch.setitem(app_config.LIMIT_UP_THRESHOLDS, "star_chinext", 15.0)
+    monkeypatch.setitem(app_config.LIMIT_UP_THRESHOLDS, "bse", 25.0)
+    monkeypatch.setitem(app_config.LIMIT_UP_THRESHOLDS, "st", 3.0)
+
+    assert get_limit_up_threshold("600001", "平安银行") == 7.5
+    assert get_limit_up_threshold("300001", "创业板") == 15.0
+    assert get_limit_up_threshold("688001", "科创板") == 15.0
+    assert get_limit_up_threshold("830001", "北交所") == 25.0
+    assert get_limit_up_threshold("600001", "*ST测试") == 3.0
+
+
+def test_init_db_upgrades_legacy_sqlite_preserving_rows(tmp_path, monkeypatch):
+    import sqlite3
+
+    from sqlalchemy import create_engine, inspect
+
+    import app.models.database as database
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE track_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rec_date DATE NOT NULL,
+            track_date DATE NOT NULL,
+            stock_code VARCHAR(16) NOT NULL,
+            stock_name VARCHAR(64) NOT NULL,
+            open_price FLOAT,
+            high_price FLOAT,
+            close_price FLOAT,
+            max_return FLOAT,
+            close_return FLOAT,
+            is_hit INTEGER,
+            rec_rank INTEGER,
+            created_at DATETIME,
+            CONSTRAINT uq_track_results UNIQUE (rec_date, track_date, stock_code)
+        )
+    """)
+    conn.execute(
+        "INSERT INTO track_results "
+        "(rec_date, track_date, stock_code, stock_name, open_price, max_return, "
+        "close_return, is_hit, rec_rank, created_at) "
+        "VALUES ('2025-01-03', '2025-01-06', '000001', 'legacy', 10.0, 10.0, "
+        "5.0, 0, 1, '2025-01-06 16:00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    tmp_engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        monkeypatch.setattr(database, "engine", tmp_engine)
+        database.init_db()
+
+        cols = {c["name"] for c in inspect(tmp_engine).get_columns("track_results")}
+        assert {
+            "low_price", "open_max_return", "open_close_return",
+            "is_buyable", "buyability_reason",
+        } <= cols
+
+        with tmp_engine.connect() as c:
+            rows = c.exec_driver_sql(
+                "SELECT stock_code, stock_name, max_return, close_return, is_hit, "
+                "low_price, open_max_return, open_close_return, is_buyable, "
+                "buyability_reason FROM track_results"
+            ).fetchall()
+        assert len(rows) == 1
+        assert tuple(rows[0]) == (
+            "000001", "legacy", 10.0, 5.0, 0, None, None, None, None, None,
+        )
+
+        # 幂等：再次 init_db 不报错也不丢数据
+        database.init_db()
+        with tmp_engine.connect() as c:
+            assert c.exec_driver_sql("SELECT COUNT(*) FROM track_results").scalar() == 1
+    finally:
+        tmp_engine.dispose()
+
+
+def test_tracking_api_summary_excludes_unbuyable_from_open_returns(
+    session, fake_scope, monkeypatch
+):
+    import app.api.tracking as tracking_api
+
+    monkeypatch.setattr(tracking_api, "session_scope", fake_scope)
+    session.add_all([
+        TrackResult(
+            rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6),
+            stock_code="000001", stock_name="buyable-a", rec_rank=1,
+            max_return=10.0, close_return=5.0, is_hit=0,
+            open_max_return=4.76, open_close_return=2.86,
+            is_buyable=1, buyability_reason="buyable",
+        ),
+        TrackResult(
+            rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6),
+            stock_code="000002", stock_name="buyable-b", rec_rank=2,
+            max_return=8.0, close_return=4.0, is_hit=0,
+            open_max_return=2.0, open_close_return=1.0,
+            is_buyable=1, buyability_reason="buyable_reopened",
+        ),
+        TrackResult(
+            rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6),
+            stock_code="000003", stock_name="unbuyable", rec_rank=3,
+            max_return=10.0, close_return=10.0, is_hit=1,
+            open_max_return=None, open_close_return=None,
+            is_buyable=0, buyability_reason="t1_one_word_limit_up",
+        ),
+    ])
+    session.flush()
+
+    summary = tracking_api.get_tracking_performance(
+        start_date_str="2025-01-01", end_date_str="2025-01-31"
+    )
+    assert summary.total == 3
+    assert summary.buyable_count == 2
+    assert summary.unbuyable_count == 1
+    assert summary.avg_open_max_return == 3.38
+    assert summary.avg_open_close_return == 1.93

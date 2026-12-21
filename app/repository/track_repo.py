@@ -81,8 +81,13 @@ class TrackRepository:
                 "open_price": r.get("open_price"),
                 "high_price": r.get("high_price"),
                 "close_price": r.get("close_price"),
+                "low_price": r.get("low_price"),
                 "max_return": r.get("max_return"),
                 "close_return": r.get("close_return"),
+                "open_max_return": r.get("open_max_return"),
+                "open_close_return": r.get("open_close_return"),
+                "is_buyable": r.get("is_buyable"),
+                "buyability_reason": r.get("buyability_reason"),
                 "is_hit": r.get("is_hit"),
                 "rec_rank": r.get("rec_rank"),
             }

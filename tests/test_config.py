@@ -59,3 +59,27 @@ def test_is_llm_available_boundary(monkeypatch, config_module):
 
     monkeypatch.setattr(cfg, "DEEPSEEK_API_KEY", "sk-real-key")
     assert cfg.is_llm_available() is True
+
+
+def test_limit_up_thresholds_defaults_and_env_override(monkeypatch):
+    """验证涨停阈值表默认字段齐全且支持环境变量覆盖。"""
+    import app.config as cfg
+    importlib.reload(cfg)
+    assert set(cfg.LIMIT_UP_THRESHOLDS) == {"st", "star_chinext", "bse", "main"}
+    assert all(isinstance(v, float) for v in cfg.LIMIT_UP_THRESHOLDS.values())
+
+    try:
+        with monkeypatch.context() as m:
+            m.setenv("LIMIT_UP_THRESHOLD_ST", "5.0")
+            m.setenv("LIMIT_UP_THRESHOLD_STAR_CHINEXT", "20.5")
+            m.setenv("LIMIT_UP_THRESHOLD_BSE", "30.5")
+            m.setenv("LIMIT_UP_THRESHOLD_MAIN", "11.2")
+            importlib.reload(cfg)
+            assert cfg.LIMIT_UP_THRESHOLDS == {
+                "st": 5.0,
+                "star_chinext": 20.5,
+                "bse": 30.5,
+                "main": 11.2,
+            }
+    finally:
+        importlib.reload(cfg)

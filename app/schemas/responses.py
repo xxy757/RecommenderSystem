@@ -65,8 +65,14 @@ class TrackResultOut(BaseModel):
     stock_code: str
     stock_name: str
     rec_rank: Optional[int] = None
+    open_price: Optional[float] = None
+    low_price: Optional[float] = None
     max_return: Optional[float] = None
     close_return: Optional[float] = None
+    open_max_return: Optional[float] = None
+    open_close_return: Optional[float] = None
+    is_buyable: Optional[int] = None
+    buyability_reason: Optional[str] = None
     is_hit: Optional[int] = None
 
     class Config:
@@ -80,6 +86,10 @@ class TrackSummary(BaseModel):
     hit_rate: float
     avg_max_return: float
     avg_close_return: float
+    buyable_count: int = 0
+    unbuyable_count: int = 0
+    avg_open_max_return: Optional[float] = None
+    avg_open_close_return: Optional[float] = None
     start_date: date
     end_date: date
     details: List[TrackResultOut]

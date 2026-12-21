@@ -28,10 +28,33 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
 # 公共接口
 # ---------------------------------------------------------------------------
 
+def _ensure_sqlite_columns(db_engine, base) -> None:
+    """
+    为存量 SQLite 表幂等补齐 ORM 已声明但表中缺失的可空列。
+
+    基于 PRAGMA table_info 检查现有列，仅对缺失的 nullable 列执行
+    ALTER TABLE ... ADD COLUMN，不删除或重建表，保留全部历史行。
+    """
+    if db_engine.dialect.name != "sqlite":
+        return
+    with db_engine.begin() as conn:
+        for table_name, table in base.metadata.tables.items():
+            rows = conn.exec_driver_sql(f'PRAGMA table_info("{table_name}")').fetchall()
+            existing = {row[1] for row in rows}
+            for column in table.columns:
+                if column.name in existing or not column.nullable:
+                    continue
+                col_type = column.type.compile(dialect=db_engine.dialect)
+                conn.exec_driver_sql(
+                    f'ALTER TABLE "{table_name}" ADD COLUMN "{column.name}" {col_type}'
+                )
+
+
 def init_db() -> None:
-    """初始化数据库：创建所有数据表（如果不存在）。"""
+    """初始化数据库：创建所有数据表（如果不存在），并补齐存量表新增可空列。"""
     from app.models.orm import Base  # 延迟导入避免循环依赖
     Base.metadata.create_all(engine)
+    _ensure_sqlite_columns(engine, Base)
 
 
 def get_session() -> Session:

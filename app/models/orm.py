@@ -179,8 +179,13 @@ class TrackResult(Base):
     open_price: Mapped[float] = mapped_column(Float, nullable=True)
     high_price: Mapped[float] = mapped_column(Float, nullable=True)
     close_price: Mapped[float] = mapped_column(Float, nullable=True)
+    low_price: Mapped[float] = mapped_column(Float, nullable=True)
     max_return: Mapped[float] = mapped_column(Float, nullable=True)
     close_return: Mapped[float] = mapped_column(Float, nullable=True)
+    open_max_return: Mapped[float] = mapped_column(Float, nullable=True)
+    open_close_return: Mapped[float] = mapped_column(Float, nullable=True)
+    is_buyable: Mapped[int] = mapped_column(Integer, nullable=True)
+    buyability_reason: Mapped[str] = mapped_column(String(32), nullable=True)
     is_hit: Mapped[int] = mapped_column(Integer, nullable=True)
 
     rec_rank: Mapped[int] = mapped_column(Integer, nullable=True)
