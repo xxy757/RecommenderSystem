@@ -35,7 +35,7 @@
 ## [x] F-6 组合级回测与基准对照（严重）
 
 - 【位置】`app/services/backtest_service.py`、`app/repository/backtest_repo.py`、`server-go/internal/store/backtest.go`、`client-macos/src/pages/Recommender/index.tsx`
-- 2026-12-21（`v0.4.0` / `XUE-20`）已完成：按精确下一交易日与 T+1 开盘可买口径计算净值、最大回撤、胜率/盈亏比，落表 `backtest_daily`（支持 `0bps`/`15bps`），对照「全买涨停池」「沪深 300」双基准并接入 macOS 客户端四曲线展示。见[验收报告](../../openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md)。
+- 2026-12-21（`v0.4.0` / `XUE-20`）已完成：按精确下一交易日与 T+1 开盘可买口径计算净值、最大回撤、胜率/盈亏比，落表 `backtest_daily`（支持 `0bps`/`15bps`），对照「全买涨停池」「沪深 300」双基准并接入 macOS 客户端四曲线展示。见[验收报告](../../openspec/changes/archive/2026-12-21-add-portfolio-backtest-and-ab-eval/verification.md)。
 
 ## [x] F-7 LLM 终审 vs 纯模型 Top-N 对照实验（严重）
 

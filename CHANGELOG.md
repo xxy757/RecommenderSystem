@@ -26,7 +26,7 @@
 
 ### 架构与验收
 - 架构防漂移门禁升级至 **`2026-12-21.6`**（`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
-- Python `pytest` **238 passed**；Go 全 10 包 `-race` + `go vet` 全绿；客户端 `tsc` + `vite build` + 真 Chrome CDP **8/8** 场景全绿；临时副本真实历史 20 日回测 Python vs Go **100% 逐项一致**；OpenSpec 验收记录：[openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md](openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md)。
+- Python `pytest` **238 passed**；Go 全 10 包 `-race` + `go vet` 全绿；客户端 `tsc` + `vite build` + 真 Chrome CDP **8/8** 场景全绿；临时副本真实历史 20 日回测 Python vs Go **100% 逐项一致**；OpenSpec 验收记录：[openspec/changes/archive/2026-12-21-add-portfolio-backtest-and-ab-eval/verification.md](openspec/changes/archive/2026-12-21-add-portfolio-backtest-and-ab-eval/verification.md)。
 
 ---
 

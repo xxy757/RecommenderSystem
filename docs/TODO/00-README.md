@@ -1,6 +1,6 @@
 # StockAdvisor 整改 TODO 总览
 
-> 2026-12-21 · [v0.4.0 XUE-20 组合双基准回测与 A/B 对照验收](../../openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md) · 架构门禁升级至 `2026-12-21.6`（`violation=0, info=0, debt=16`），完成 Python/Go/macOS 客户端全链路交付与历史 20 日实证对账。
+> 2026-12-21 · [v0.4.0 XUE-20 组合双基准回测与 A/B 对照验收](../../openspec/changes/archive/2026-12-21-add-portfolio-backtest-and-ab-eval/verification.md) · 架构门禁升级至 `2026-12-21.6`（`violation=0, info=0, debt=16`），完成 Python/Go/macOS 客户端全链路交付与历史 20 日实证对账。
 
 > 2026-12-21 · [v0.3.1 分时与 320 日 K 线验收](../../openspec/changes/archive/2026-12-21-add-kline-minute-and-ui-polish/verification.md) · [第四批 v0.3.0 XUE-16/27/18/19 验收](../../openspec/changes/archive/2026-12-21-stabilize-hub-and-quant-filters/verification.md) · 已上线 `voice-screen` 方案 A 加密容器并发布 `v0.3.1`（架构门禁 `2026-12-21.5`）。
 
