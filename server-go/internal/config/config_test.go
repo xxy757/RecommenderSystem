@@ -71,3 +71,29 @@ func TestLoadFileRequiredAndCollectorOnlyFlags(t *testing.T) {
 		t.Fatalf("unexpected backup config: %+v", cfg)
 	}
 }
+
+func TestTDXConfigDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("HUB_TDX_MODE", "")
+	t.Setenv("HUB_TDX_HOSTS", "")
+	t.Setenv("HUB_TDX_TIMEOUT_MS", "")
+	cfg := Load()
+	if cfg.TDXMode != "auto" || len(cfg.TDXHosts) != 0 || cfg.TDXTimeoutMs != 3000 {
+		t.Fatalf("tdx defaults wrong: mode=%q hosts=%v timeout=%d", cfg.TDXMode, cfg.TDXHosts, cfg.TDXTimeoutMs)
+	}
+
+	t.Setenv("HUB_TDX_MODE", "tdx_only")
+	t.Setenv("HUB_TDX_HOSTS", " 127.0.0.1:7709 , 127.0.0.1:7708 ,, ")
+	t.Setenv("HUB_TDX_TIMEOUT_MS", "1500")
+	cfg = Load()
+	if cfg.TDXMode != "tdx_only" || cfg.TDXTimeoutMs != 1500 || len(cfg.TDXHosts) != 2 ||
+		cfg.TDXHosts[0] != "127.0.0.1:7709" || cfg.TDXHosts[1] != "127.0.0.1:7708" {
+		t.Fatalf("tdx overrides wrong: mode=%q hosts=%v timeout=%d", cfg.TDXMode, cfg.TDXHosts, cfg.TDXTimeoutMs)
+	}
+
+	t.Setenv("HUB_TDX_MODE", "bogus")
+	t.Setenv("HUB_TDX_TIMEOUT_MS", "not-a-number")
+	cfg = Load()
+	if cfg.TDXMode != "auto" || cfg.TDXTimeoutMs != 3000 {
+		t.Fatalf("invalid tdx env must fall back: mode=%q timeout=%d", cfg.TDXMode, cfg.TDXTimeoutMs)
+	}
+}

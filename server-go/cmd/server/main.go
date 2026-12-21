@@ -30,6 +30,7 @@ import (
 
 func main() {
 	smoke := flag.Bool("smoke", false, "Run a one-shot live connectivity check against Tencent & EastMoney providers and exit")
+	tdxSmoke := flag.Bool("tdx-smoke", false, "Run a one-shot TDX TCP backup provider check and exit")
 	configFile := flag.String("config-file", os.Getenv("HUB_CONFIG_FILE"), "Required KEY=VALUE runtime config file (fails closed if missing)")
 	flag.Parse()
 
@@ -53,10 +54,24 @@ func main() {
 	cal := calendar.New(cfg.HolidayFile)
 	tencentProv := provider.NewTencentProvider("")
 	emProv := provider.NewEastMoneyProvider("", "", time.Duration(cfg.EastMoneyMinIntervalMs)*time.Millisecond)
+	// TDXProvider is lazy: construction never dials or blocks startup.
+	tdxProv := provider.NewTDXProvider(cfg.TDXHosts, time.Duration(cfg.TDXTimeoutMs)*time.Millisecond)
 
+	if *tdxSmoke {
+		runTDXSmoke(cal, tdxProv, cfg.LargeOrderThreshold)
+		return
+	}
 	if *smoke {
 		runSmoke(cal, tencentProv, emProv, cfg.LargeOrderThreshold)
 		return
+	}
+
+	var quoteProv provider.QuoteProvider = tencentProv
+	var hubProv provider.HubDataProvider = emProv
+	tdxMode := provider.NormalizeFailoverMode(cfg.TDXMode)
+	if tdxMode == provider.FailoverAuto || tdxMode == provider.FailoverTDXOnly {
+		quoteProv = provider.NewFailoverQuoteProvider(tencentProv, tdxProv, tdxMode)
+		hubProv = provider.NewFailoverHubProvider(emProv, tdxProv, tdxMode)
 	}
 
 	if cfg.APIToken == "" {
@@ -73,7 +88,7 @@ func main() {
 	effDate := cal.EffectiveTradeDate(time.Now())
 	hot := store.NewHotStore(effDate, 0)
 	wsHub := api.NewWSHub(cfg.AllowedOrigins)
-	collector := engine.NewCollector(tencentProv, emProv, hot, cold, cal, wsHub, cfg.LargeOrderThreshold)
+	collector := engine.NewCollector(quoteProv, hubProv, hot, cold, cal, wsHub, cfg.LargeOrderThreshold)
 	collector.Rules = store.FocusRules{RuleVersion: "focus.rolling.v1", Hold: cfg.FocusHold, Gains: []store.GainRule{{Days: cfg.ShortDays, Percent: cfg.ShortGain}, {Days: cfg.LongDays, Percent: cfg.LongGain}}}
 	collector.SentimentVersion = cfg.SentimentVersion
 	collector.SentimentSTScope = cfg.SentimentSTScope
@@ -85,7 +100,7 @@ func main() {
 	pyWorker.Gate = cold
 	sched := scheduler.New(cfg, cal, hot, cold, collector, pyWorker)
 
-	handler := api.NewHandler(cfg, cal, hot, cold, collector, tencentProv, emProv, pyWorker, wsHub)
+	handler := api.NewHandler(cfg, cal, hot, cold, collector, quoteProv, hubProv, pyWorker, wsHub)
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           handler,
@@ -182,6 +197,58 @@ func runSmoke(cal *calendar.Calendar, tp *provider.TencentProvider, em *provider
 			"ticks_err":         fmt.Sprint(tErr),
 		}
 	}
+
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(report)
+}
+
+func runTDXSmoke(cal *calendar.Calendar, tdx *provider.TDXProvider, largeThresh float64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tradeDate := cal.EffectiveTradeDate(time.Now())
+	report := map[string]any{
+		"provider":   tdx.Name(),
+		"trade_date": tradeDate,
+	}
+
+	host, rtt, err := tdx.SelectFastestHost(ctx)
+	if err != nil {
+		report["probe_error"] = err.Error()
+	} else {
+		report["selected_host"] = host
+		report["probe_rtt_ms"] = rtt.Milliseconds()
+	}
+
+	quotes, qErr := tdx.FetchQuotes(ctx, []string{"000001", "600519"})
+	report["quotes_count"] = len(quotes)
+	if qErr != nil {
+		report["quotes_error"] = qErr.Error()
+	}
+	if len(quotes) > 0 {
+		report["quote_sample"] = quotes[0]
+	}
+
+	indices, iErr := tdx.FetchIndices(ctx)
+	report["indices_count"] = len(indices)
+	if iErr != nil {
+		report["indices_error"] = iErr.Error()
+	}
+
+	ticks, tErr := tdx.FetchStockTicks(ctx, "000001", tradeDate, 200, largeThresh)
+	largeCnt := 0
+	for _, tk := range ticks {
+		if tk.IsLargeOrder {
+			largeCnt++
+		}
+	}
+	report["ticks_count"] = len(ticks)
+	report["large_order_count"] = largeCnt
+	if tErr != nil {
+		report["ticks_error"] = tErr.Error()
+	}
+	report["health"] = tdx.Health()
 
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

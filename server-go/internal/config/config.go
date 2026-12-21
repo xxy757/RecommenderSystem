@@ -34,6 +34,9 @@ type Config struct {
 	LogQuietStdout                 bool
 	BackupDir                      string
 	BackupKeepDays                 int
+	TDXMode                        string
+	TDXHosts                       []string
+	TDXTimeoutMs                   int
 }
 
 // LoadFileRequired loads KEY=VALUE pairs from an explicit config file (e.g. inside an encrypted vault).
@@ -115,7 +118,37 @@ func Load() Config {
 		LogQuietStdout:         getEnvBool("HUB_LOG_QUIET_STDOUT", false),
 		BackupDir:              strings.TrimSpace(os.Getenv("HUB_BACKUP_DIR")),
 		BackupKeepDays:         getEnvInt("HUB_BACKUP_KEEP_DAYS", 14),
+		TDXMode:                tdxMode(),
+		TDXHosts:               tdxHosts(),
+		TDXTimeoutMs:           getEnvInt("HUB_TDX_TIMEOUT_MS", 3000),
 	}
+}
+
+func tdxMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("HUB_TDX_MODE"))) {
+	case "off":
+		return "off"
+	case "tdx_only":
+		return "tdx_only"
+	case "auto":
+		return "auto"
+	default:
+		return "auto"
+	}
+}
+
+func tdxHosts() []string {
+	raw := strings.TrimSpace(os.Getenv("HUB_TDX_HOSTS"))
+	if raw == "" {
+		return nil
+	}
+	var hosts []string
+	for _, h := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			hosts = append(hosts, trimmed)
+		}
+	}
+	return hosts
 }
 
 func sentimentVersion() string {
