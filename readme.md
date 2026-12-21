@@ -1,220 +1,161 @@
+# StockAdvisor · 个人股票数据中台、实时看盘与量化研究平台
 
-# StockAdvisor - 短线 AI 选股推荐系统
+> **纯监控、研究与辅助分析系统 —— 绝不自动下单。**
 
-## 项目愿景
-构建一个纯监控、不下单的短线股票推荐系统，每日盘后结合**板块、题材、情绪、连板梯队**等数据，利用**深度学习模型**与**大语言模型（DeepSeek）**共同产生次日买入建议及详细理由，辅助人工决策。
+StockAdvisor 已从早期的单一 Python 盘后涨停推荐工具，演进为**数据层与代码层严格分层解耦**的个人股票数据中台与智能研究平台：
 
-## 核心目标
-- **不下单，只推荐**：每日盘后输出 3~5 只潜力股 + 逻辑 + 风险提示。
-- **数据闭环**：从数据采集、特征工程、模型推理到结果跟踪，全流程自动可回测。
-- **AI 深度参与**：传统 ML 提供量化概率；大模型负责整合多源信息生成人类可读理由。
-- **实战可检验**：所有信号严格无未来信息，支持历史回测与滚动评估。
-
----
-
-## 整体数据流与架构
-
-```
-[外部金融数据源]
-        │
-        ▼
-[数据采集层] ──── AKShare 拉取盘后涨停、情绪、板块数据
-        │
-        ▼
-[存储层] ─────── MySQL（开发环境）/ SQLite（快速试跑） + SQLAlchemy
-        │
-        ▼
-[特征工程] ───── 从原始数据计算封板强度、换手率、连板高度、情绪分数等因子
-        │
-        ├─→ [传统 ML 模型] LightGBM 分类器 → 次日涨停概率（量化分数）
-        │
-        └─→ [市场状态文本化] + 候选股特征 + 概率分数
-                        │
-                        ▼
-                [DeepSeek API] ──── 生成最终推荐股票及自然语言理由
-                        │
-                        ▼
-                [推荐结果存储] ──── 存入推荐表，记录模型评分与大模型理由
-                        │
-                        ▼
-                [模拟跟踪引擎] ──── 次日计算推荐股的最高/收盘收益，自动入库
-                        │
-                        ▼
-                [Streamlit 看板] ── 展示当日推荐、历史表现、数据监控
-```
-
-关键原则：
-- **所有数据在当日 15:00 后采集**，绝不使用次日信息。
-- 大模型仅用于“推理 + 解释”，不直接获取金融数据。
-- 系统可划分独立模块，每个模块均可单独测试、调度。
+- **基础数据与实时采集底座（Go `server-go/`）**：全市场 A 股清单（同花顺官方 API + `hub_stock_universe` 持久化缓存）、L1 全市场实时快照（腾讯）、L2 板块/资金流/四池/异动（东财）、L3 滚动 10 日强势股焦点池分笔与封单轨迹；内置版本化快照发布、质量判定与单调度引擎。
+- **独立纯计算指标层（Go `internal/indicators/` + Python `app/indicators/`）**：版本化综合情绪指标（`market.sentiment.v2` 默认区分缺失 `null` 与真实零分 `0.0/冰点`，与 `v1` 共存可回退）与跨端统一可配置滚动规则（`focus.rolling.v1`），共享跨语言黄金测试集。
+- **轻量桌面看盘客户端（macOS `client-macos/`）**：Tauri v2 + React 19 + TypeScript + ECharts，五大工作台（全市场总览 / 市场情绪 / 题材板块 / 涨停焦点 L3 / AI 推荐），实时与历史复盘状态彻底隔离（`reqSeq` + `AbortController` + 零只读副作用）。
+- **本地量化研究与 ML/LLM 流水线（Python `app/`）**：真实交易日历 T+1 标签与跟踪、`--from-hub` 零 AKShare 复用中台数据、70/10/20 三段式时间隔离 LightGBM 训练与截止日模型选择、DeepSeek 终审推荐；历史 10 年日 K + DuckDB/Parquet 回放库留在本机。
+- **架构防漂移门禁（`tools/architecture/`）**：自动化检查 Go / Python / TypeScript 跨层依赖、数据写入归属、公开契约与公式快照、时序一致性及运行时 SQLite 写权限隔离。
 
 ---
 
-## MVP 策略
+## 一、整体架构与方案 A 加密部署拓扑
 
-> 先跑通全流程闭环，再迭代精度。详见 [docs/mvp.md](docs/mvp.md)。
+当前生产采用 **方案 A（采集与策略物理分离）**：云服务器仅运行经 `garble` 混淆编译的无 Shell 静态 Go 采集容器与 LUKS2 加密数据卷，所有 Python 源码、ML 模型、DeepSeek 提示词与历史研究数据仅留在你的 Mac 本机。
 
-MVP 不做：实时行情、复杂深度学习（GNN/Transformer）、高频分钟级特征、爬虫文本（龙虎榜/舆情）、多年历史回测。
+```mermaid
+flowchart LR
+    subgraph EXT["上游行情源"]
+        HT[同花顺官方 API<br/>全市场清单 / 历史日线]
+        TX[腾讯行情<br/>L1 全市场快照]
+        EM[东方财富<br/>四池 / 板块 / 分笔]
+    end
 
-MVP 要做：盘后涨停数据 → 日级特征 → LightGBM 评分 → DeepSeek 推荐 3~5 只 → 次日收益跟踪 → Streamlit 看板。
+    subgraph VPS["云服务器 voice-screen (4C8G · Rocky Linux 10)"]
+        GO["Docker: svc-hub (FROM scratch)<br/>garble 混淆 Go 静态二进制<br/>仅绑 127.0.0.1:18080 · 无日志 stdout"]
+        LUKS[("LUKS2 加密卷 /mnt/svc-vault<br/>db/state.db (SQLite WAL)<br/>backups/state-YYYY-MM-DD.db<br/>logs/hub.log (轮转 JSON)<br/>config/runtime.cfg")]
+        GO <--> LUKS
+    end
 
----
+    subgraph MAC["本地 macOS（策略核心 & 看盘端）"]
+        TUN["SSH 加密隧道<br/>./deploy/tunnel-mac.sh<br/>127.0.0.1:8080 → 18080"]
+        APP["Tauri v2 桌面客户端<br/>client-macos (Bearer Token 存 Keychain)"]
+        SYNC["数据与日志拉取<br/>./deploy/sync-to-mac.sh"]
+        PY["Python ML/LLM & 历史研究<br/>run_pipeline.py --from-hub<br/>DuckDB / Parquet / LightGBM"]
+        APP -->|HTTP/WS| TUN
+        SYNC -->|SSH| LUKS
+        SYNC --> PY
+    end
 
-## 技术栈选择
-
-| 层级               | 技术                                | 说明                         |
-|--------------------|-------------------------------------|------------------------------|
-| 开发语言           | Python 3.11+                        | 量化/AI 生态无可替代         |
-| 数据获取           | AKShare                             | 开源、免费、覆盖涨停/情绪/板块 |
-| 数据库 ORM         | SQLAlchemy                          | 支持 MySQL / SQLite 无缝切换  |
-| 数据库（MVP 默认） | SQLite                              | 零配置，个人开发直接跑       |
-| 数据库（进阶）     | MySQL 8.0                           | 数据量大时切换               |
-| 数据处理           | Pandas, NumPy                       | 特征计算与清洗               |
-| 传统机器学习       | LightGBM, scikit-learn              | 强基线模型，特征重要性分析   |
-| 深度学习（进阶）   | PyTorch                             | 可选，用于序列/图等高级建模  |
-| 大模型 API         | DeepSeek (Chat)                     | 生成推荐逻辑与理由           |
-| 前端展示           | Streamlit                           | 轻量看板，快速验证           |
-| 任务调度           | APScheduler                         | 定时触发每日流程             |
-| 版本控制           | Git + DVC（后续引入）               | 代码与模型权重管理           |
-| 日志与监控         | Python logging                      | 关键步骤记录，异常报警       |
-
----
-
-## MVP 功能模块（V1.0）
-
-> 每个模块的详细实现方案见 [docs/mvp.md](docs/mvp.md)。
-
-1. **data_fetcher.py** – 获取涨停板池、昨日涨停表现、涨跌家数、板块涨停统计。
-2. **data_saver.py** – 数据清洗、去重、存入数据库。
-3. **db.py** – 数据库模型定义与初始化。
-4. **features.py** – 计算个股特征（封板时间、封单占比、换手率、连板高度、板块强度）。
-5. **label_builder.py** – 依据次日涨停表生成标签（涨停/非涨停）。
-6. **train_model.py** – 滚动窗口训练 LightGBM 分类器，保存模型及特征重要性。
-7. **predict_model.py** – 对今日涨停池进行概率预测，写入数据库。
-8. **prompt_builder.py** – 将市场概况、候选股（Top 20）特征及概率组合成自然语言 Prompt。
-9. **llm_recommend.py** – 调用 DeepSeek API，解析结构化推荐结果存储。
-10. **tracker.py** – 盘后计算前一日推荐股的最高收益、收盘收益并入库。
-11. **streamlit_app.py** – 可视化看板：今日推荐、历史胜率与收益曲线。
-12. **scheduler.py** – 每天 15:45 自动执行上述流程（交易日下午）。
-13. **config.py** – 统一管理数据库连接、API Key、调度时间等配置。
-
-每个模块均可独立运行，支持通过 `if __name__ == "__main__":` 进行本地测试。
-
----
-
-## 环境配置
-
-### 必需环境变量（放在 `.env` 文件中）
-
-MVP 阶段默认使用 SQLite，零配置即可运行：
-
-```ini
-# 数据库 - MVP 默认 SQLite（零配置）
-SQLITE_PATH=stock_data.db
-
-# 或切换 MySQL（可选）
-# MYSQL_URL=mysql+pymysql://root:password@localhost:3306/stock_db?charset=utf8mb4
-
-# DeepSeek API Key
-DEEPSEEK_API_KEY=sk-xxxxx
-
-# 其他可选
-SCHEDULE_TIME=15:45
-AKSHARE_RETRY_COUNT=3
-LOG_LEVEL=INFO
+    HT & TX & EM --> GO
+    TUN <-->|SSH 加密转发| GO
 ```
 
-### 安装依赖
+详细架构图与治理边界见 [docs/architecture.md](docs/architecture.md) 与 [架构阅读版 D1](openspec/changes/define-stockadvisor-architecture/overview.html)。
+
+---
+
+## 二、快速上手：用 macOS 客户端连接真实服务器后端
+
+服务器 `svc-hub` 已在 `voice-screen` 上运行并实时采集全市场数据，本机桌面客户端按以下 3 步即可直接连接真实后端：
+
 ```bash
-pip install -r requirements.txt
+# 1. 打开加密 SSH 隧道（保持该终端运行，将远程 127.0.0.1:18080 映射到本机 8080）
+./deploy/tunnel-mac.sh
+
+# 2. 在另一个终端启动 macOS Tauri 桌面客户端（或直接打开打包好的 StockAdvisor.app）
+cd client-macos
+npm run tauri dev
 ```
 
-`requirements.txt` 内容（示例）：
+3. 在客户端中按 `⌘,` 进入 **设置**：
+   - 环境选择 **`本地调试`（`http://127.0.0.1:8080`）**；
+   - 查看本机独占凭据文件 `~/.config/stockadvisor/voice-screen.env` 中的 `HUB_API_TOKEN` 值，填入 Token 栏并保存（存入 macOS Keychain，不落明文）；
+   - 点击连接测试通过后即可在五大工作台查看真实全市场行情、情绪 v2 曲线、题材板块与涨停焦点盘口。
+
+---
+
+## 三、日常运维与本地研究命令
+
+### 1. 远程加密服务运维（在 Mac 本机执行，详见 [deploy/README.md](deploy/README.md)）
+
+```bash
+./deploy/vault.sh status          # 检查 LUKS 挂载、容器内存/状态、零泄漏校验与 /health
+./deploy/vault.sh logs 100        # 查看加密卷内最新 100 条结构化 JSON 运行日志
+./deploy/sync-to-mac.sh           # 拉取当日一致性 SQLite 热备与日志到本地 data/remote-sync/
+./deploy/build-and-deploy.sh      # 本地 garble 混淆交叉编译并更新远程 FROM scratch 镜像
+./deploy/vault.sh unlock          # 服务器重启后远程解锁 LUKS2 加密卷并启动容器
+./deploy/vault.sh lock            # 优雅停服（WAL checkpoint）并锁定卸载加密卷
 ```
-pandas
-numpy
-akshare
-sqlalchemy
-pymysql
-lightgbm
-scikit-learn
-streamlit
-python-dotenv
-requests
-apscheduler
-seaborn
-matplotlib
+
+> **重要**：LUKS2 解锁口令与 `HUB_API_TOKEN` 仅保存在你本机的 `~/.config/stockadvisor/voice-screen.env`（`chmod 600`，未入库、未明文存放在服务器）。请务必妥善备份该文件至个人密码管理器。
+
+### 2. 本地盘后选股流水线（复用服务器同步回来的中台数据）
+
+```bash
+# 先同步服务器当日一致性 SQLite 备份到本地 data/remote-sync/backups/
+./deploy/sync-to-mac.sh
+
+# 指定同步回来的数据库，零 AKShare 重复抓数运行完整盘后流水线
+SQLITE_PATH=data/remote-sync/backups/state-YYYY-MM-DD.db \
+  .venv/bin/python run_pipeline.py --date YYYY-MM-DD --from-hub
+```
+
+### 3. 本地开发测试与架构门禁
+
+```bash
+# 架构防漂移门禁（含静态分析 + 运行时 SQLite 权限隔离探针）
+.venv/bin/python tools/architecture/check.py --json
+
+# Python 全量单元测试与集成测试
+.venv/bin/python -m pytest tests -q
+
+# Go 全包竞态检查与静态校验
+(cd server-go && go test -race ./... && go vet ./...)
+
+# macOS 客户端类型检查、生产构建与真 Chrome CDP 复盘隔离 E2E
+(cd client-macos && npm run build && node scripts/verify_replay_isolation.mjs)
 ```
 
 ---
 
-## 项目目录结构（建议）
+## 四、项目目录结构
+
+```text
+RecommenderSystem/
+├── server-go/                   # Go 实时数据中台（采集、单调度、REST/WS、SQLite、快照发布）
+│   ├── cmd/server/              # 服务入口（支持 -config-file fail-closed 与轮转 JSON 日志）
+│   └── internal/
+│       ├── api/                 # REST + WebSocket 网关、Token 鉴权、只读/复盘零副作用隔离
+│       ├── calendar/            # 沪深北交易日历与交易时段判定
+│       ├── config/              # 环境变量与加密卷配置文件加载
+│       ├── engine/              # L1/L2/L3 采集编排与盘后归档
+│       ├── indicators/          # 纯计算指标层（market.sentiment.v1/v2、focus.rolling.v1）
+│       ├── model/               # 公共值类型、涨跌停规则、复盘响应契约
+│       ├── provider/            # 同花顺 / 腾讯 / 东财行情适配器
+│       ├── scheduler/           # 唯一交易日历驱动调度器 + 盘后 WAL 热备
+│       ├── store/               # HotStore 内存热态、ColdStore SQLite、快照/指标/复盘仓储
+│       └── worker/              # 盘后一次性 Python Worker 触发器（方案 A 默认关闭）
+├── client-macos/                # Tauri v2 + React + TS + ECharts macOS 看盘客户端
+│   ├── src/                     # 五大工作台、HubContext（实时/复盘状态槽隔离）、Keychain 适配
+│   └── scripts/                 # 真 Chrome CDP 复盘隔离自动化校验脚本
+├── app/                         # Python 量化研究、盘后 ML/LLM 流水线与历史工具
+│   ├── indicators/              # 纯计算 Python 指标层（与 Go 共享黄金测试集）
+│   ├── ml/                      # 特征工程、70/10/20 三段式 LightGBM 训练、截止日预测
+│   ├── repository/              # SQLAlchemy ORM 仓储 + hub_source.py（--from-hub 只读复用）
+│   ├── services/                # 8 步流水线服务编排（步骤隔离 + 业务状态细分）
+│   └── utils/                   # 纯日历 market_calendar.py、日志与日期工具
+├── deploy/                      # 方案 A 加密 Docker/LUKS 部署脚本、Dockerfile 与运维文档
+├── tools/
+│   ├── architecture/            # 架构防漂移门禁（G1–G6、契约快照 2026-12-21.3、运行时探针）
+│   └── label_audit/             # T+1 训练标签只读审计与逐股核对页面生成器
+├── openspec/changes/            # 完整 OpenSpec 设计、规格、验收与回退文档
+├── docs/                        # 架构总览、整改路线图（docs/TODO/00-README.md）与原型
+└── tests/                       # 211+ 项 Python 测试与跨语言指标黄金样本
 ```
-stock_advisor/
-├── README.md
-├── docs/
-│   └── mvp.md              # MVP 开发详细文档
-├── requirements.txt
-├── .env.example
-├── config.py
-├── db.py
-├── data_fetcher.py
-├── data_saver.py
-├── features.py
-├── label_builder.py
-├── train_model.py
-├── predict_model.py
-├── prompt_builder.py
-├── llm_recommend.py
-├── tracker.py
-├── scheduler.py
-├── streamlit_app.py
-├── tests/                  # 单元测试（Pytest）
-├── models/                 # 训练好的 LightGBM / PyTorch 模型
-├── logs/                   # 日志文件
-├── notebooks/              # Jupyter 探索性分析
-└── utils/                  # 公共工具函数
-```
 
 ---
 
-## 开发与协作原则（面向 AI 助手）
+## 五、关键文档索引
 
-本项目的代码生成工作将大量依靠 AI 工具（Superpowers 等）。以下是协作准则，所有输出代码必须遵守：
-
-- **模块单一职责**：每个 `.py` 文件仅负责一个明确功能。
-- **清晰接口**：所有公共函数/类包含完整 type hints 和 docstring。
-- **可独立执行**：每个模块下方都有 `if __name__ == "__main__":` 测试片段。
-- **显式异常处理**：所有网络请求、数据库操作用 try-except 包裹，记录日志。
-- **无未来信息**：特征计算时严禁使用当日收盘后才可确定的数据。
-- **配置集中**：所有可变参数通过 `config.py` 或环境变量读取，不硬编码。
-- **格式规范**：遵循 PEP8，股票代码统一为 6 位字符串（例如 '000001'）。
-- **数据库交互**：统一使用 SQLAlchemy ORM，支持一键切换 MySQL/SQLite。
-- **单元测试**：每一个新模块需附 `tests/test_xxx.py`，使用 pytest 框架。
-
-每次开发新模块时，AI 应：
-1. 阅读现有的 `db.py`、`config.py`，确保接口兼容。
-2. 输出模块代码 + 独立测试片段 + 简要使用说明。
-3. 如果涉及数据格式变化，同步更新相关模块。
-
----
-
-## 下一步开发路线
-
-> 详细分解见 [docs/mvp.md](docs/mvp.md) 第六节。
-
-1. **环境搭建** -> 编写 `config.py`, `db.py`，初始化数据库。
-2. **数据管道** -> `data_fetcher.py`, `data_saver.py`，跑通第一份涨停数据入库。
-3. **特征与标签** -> `features.py`, `label_builder.py`，构建训练数据集。
-4. **基础模型** -> `train_model.py`, `predict_model.py`，得到第一版概率分数。
-5. **LLM 集成** -> `prompt_builder.py`, `llm_recommend.py`，获得带理由的推荐。
-6. **跟踪展示** -> `tracker.py`, `streamlit_app.py`，可视化闭环。
-7. **自动化** -> `scheduler.py`，每日无人值守运行。
-
-这七个阶段可以顺序推进，也可以根据 AI 能力并行开发独立模块。每个阶段的验证标准参考 MVP 文档。
-
----
-
-## 许可证
-MIT License — 仅供学习与研究使用，不构成投资建议。
----
+- 整体架构设计与审查：[docs/architecture.md](docs/architecture.md) · [D1 架构阅读版](openspec/changes/define-stockadvisor-architecture/overview.html)
+- 整改与迭代总览：[docs/TODO/00-README.md](docs/TODO/00-README.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)
+- 方案 A 加密容器运维手册：[deploy/README.md](deploy/README.md)
+- 客户端使用与构建：[client-macos/README.md](client-macos/README.md)
+- 各批次验收证据：
+  - 第一批（XUE-23/24 架构门禁与标签审计）：[verification.md](openspec/changes/enforce-boundaries-audit-labels/verification.md)
+  - 第二批（XUE-25/24/17 快照发布与时序训练）：[verification.md](openspec/changes/publish-snapshots-and-align-training/verification.md)
+  - 第三批（XUE-15/26/28 单调度、独立指标与复盘隔离）：[verification.md](openspec/changes/unify-hub-indicators-replay/verification.md)
