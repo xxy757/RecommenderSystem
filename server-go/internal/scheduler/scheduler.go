@@ -157,12 +157,23 @@ func (s *Scheduler) Run(ctx context.Context) {
 					if err := s.collector.ArchivePostMarket(aCtx, d); err != nil {
 						slog.Error("archive incomplete", "err", err)
 					}
+					if s.cfg.BackupDir != "" {
+						if path, err := s.cold.BackupTo(aCtx, s.cfg.BackupDir, d, s.cfg.BackupKeepDays); err != nil {
+							slog.Error("daily sqlite backup failed", "trade_date", d, "err", err)
+						} else {
+							slog.Info("daily sqlite backup completed", "trade_date", d, "path", path)
+						}
+					}
 				}(today)
 			}
 
 			// 15:45 One-shot Python ML/LLM recommendation worker
 			if hhmm >= 1545 && hhmm <= 1630 && lastWorkerDay != today {
 				lastWorkerDay = today
+				if !s.cfg.EnableWorker {
+					slog.Info("python worker disabled by config (collector-only mode)", "trade_date", today)
+					continue
+				}
 				if err := s.pyWorker.TriggerAsync(today); err != nil {
 					slog.Warn("scheduled python worker trigger skipped", "err", err)
 				}

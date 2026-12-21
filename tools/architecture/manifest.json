@@ -1291,6 +1291,27 @@
     },
     {
       "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/internal/store:ColdStore.BackupTo",
+      "domain": "go_hub_backups",
+      "ticket": "XUE-15",
+      "exit": "atomic WAL-consistent SQLite snapshots inside configured backup directory"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/cmd/server:setupLogger",
+      "domain": "runtime_logs",
+      "ticket": "XUE-15",
+      "exit": "structured operational log file under configured encrypted storage root"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/cmd/server:rotatingLogWriter.rotate",
+      "domain": "runtime_logs",
+      "ticket": "XUE-15",
+      "exit": "bounded size-based rotation for structured operational logs"
+    },
+    {
+      "analyzer": "go",
       "symbol": "github.com/stockadvisor/server-go/internal/worker:PythonWorker.run",
       "domain": "command_launch",
       "ticket": "XUE-15",

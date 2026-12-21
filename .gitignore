@@ -14,11 +14,14 @@ venv/
 
 # Runtime data & ML artifacts
 data/*.db*
+data/remote-sync/
 app/data/*.db*
 server-go/data/*.db*
 models/*.pkl
 models/*.csv
 server-go/bin/
+deploy/bin/
+deploy/.local/
 
 # macOS Tauri client build artifacts
 client-macos/node_modules/

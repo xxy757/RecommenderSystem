@@ -6,12 +6,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/stockadvisor/server-go/internal/api"
 	"github.com/stockadvisor/server-go/internal/calendar"
@@ -26,12 +30,26 @@ import (
 
 func main() {
 	smoke := flag.Bool("smoke", false, "Run a one-shot live connectivity check against Tencent & EastMoney providers and exit")
+	configFile := flag.String("config-file", os.Getenv("HUB_CONFIG_FILE"), "Required KEY=VALUE runtime config file (fails closed if missing)")
 	flag.Parse()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	slog.SetDefault(logger)
+	if *configFile != "" {
+		if err := config.LoadFileRequired(*configFile); err != nil {
+			fmt.Fprintf(os.Stderr, "config load failed: %v\n", err)
+			os.Exit(1)
+		}
+	}
 
 	cfg := config.Load()
+	logCloser, err := setupLogger(cfg.LogFile, cfg.LogQuietStdout)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "logger setup failed: %v\n", err)
+		os.Exit(1)
+	}
+	if logCloser != nil {
+		defer logCloser.Close()
+	}
+
 	cal := calendar.New(cfg.HolidayFile)
 	tencentProv := provider.NewTencentProvider("")
 	emProv := provider.NewEastMoneyProvider("", "", time.Duration(cfg.EastMoneyMinIntervalMs)*time.Millisecond)
@@ -80,11 +98,12 @@ func main() {
 	go sched.Run(ctx)
 
 	go func() {
-		slog.Info("StockAdvisor Go Data Hub listening",
+		slog.Info("service listening",
 			"addr", cfg.ListenAddr,
 			"db_path", cfg.DBPath,
 			"trade_date", effDate,
 			"scheduler", cfg.EnableScheduler,
+			"worker", cfg.EnableWorker,
 		)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("http server error", "err", err)
@@ -167,4 +186,104 @@ func runSmoke(cal *calendar.Calendar, tp *provider.TencentProvider, em *provider
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(report)
+}
+
+const (
+	maxLogBytes    = 20 * 1024 * 1024
+	maxLogArchives = 7
+)
+
+type rotatingLogWriter struct {
+	mu       sync.Mutex
+	path     string
+	file     *os.File
+	size     int64
+	maxBytes int64
+	maxKeep  int
+}
+
+func (w *rotatingLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return 0, io.ErrClosedPipe
+	}
+	if w.maxBytes > 0 && w.size+int64(len(p)) > w.maxBytes {
+		if err := w.rotate(); err != nil {
+			return 0, err
+		}
+	}
+	n, err := w.file.Write(p)
+	w.size += int64(n)
+	return n, err
+}
+
+func (w *rotatingLogWriter) rotate() error {
+	if w.file != nil {
+		_ = w.file.Close()
+		w.file = nil
+	}
+	for i := w.maxKeep; i >= 1; i-- {
+		src := fmt.Sprintf("%s.%d", w.path, i)
+		if i == w.maxKeep {
+			_ = os.Remove(src)
+			continue
+		}
+		dst := fmt.Sprintf("%s.%d", w.path, i+1)
+		_ = os.Rename(src, dst)
+	}
+	_ = os.Rename(w.path, fmt.Sprintf("%s.1", w.path))
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	w.file = f
+	w.size = 0
+	return nil
+}
+
+func (w *rotatingLogWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return nil
+	}
+	err := w.file.Close()
+	w.file = nil
+	return err
+}
+
+func setupLogger(logFile string, quietStdout bool) (io.Closer, error) {
+	if logFile == "" {
+		var dst io.Writer = os.Stdout
+		if quietStdout {
+			dst = io.Discard
+		}
+		slog.SetDefault(slog.New(slog.NewTextHandler(dst, &slog.HandlerOptions{Level: slog.LevelInfo})))
+		return nil, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+		return nil, fmt.Errorf("create log dir: %w", err)
+	}
+	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open log file: %w", err)
+	}
+	var size int64
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	rot := &rotatingLogWriter{
+		path:     logFile,
+		file:     f,
+		size:     size,
+		maxBytes: maxLogBytes,
+		maxKeep:  maxLogArchives,
+	}
+	var dst io.Writer = rot
+	if !quietStdout {
+		dst = io.MultiWriter(os.Stdout, rot)
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(dst, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	return rot, nil
 }

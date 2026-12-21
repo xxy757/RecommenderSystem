@@ -29,6 +29,39 @@ type Config struct {
 	EastMoneyMinIntervalMs         int
 	SentimentVersion               string
 	SentimentSTScope               string
+	EnableWorker                   bool
+	LogFile                        string
+	LogQuietStdout                 bool
+	BackupDir                      string
+	BackupKeepDays                 int
+}
+
+// LoadFileRequired loads KEY=VALUE pairs from an explicit config file (e.g. inside an encrypted vault).
+// Returns an error if the file does not exist or cannot be read so callers can fail closed.
+func LoadFileRequired(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		if k != "" && os.Getenv(k) == "" {
+			_ = os.Setenv(k, v)
+		}
+	}
+	return sc.Err()
 }
 
 // Load reads optional .env files (project root or CWD) and environment variables.
@@ -77,6 +110,11 @@ func Load() Config {
 		EastMoneyMinIntervalMs: getEnvInt("HUB_EM_MIN_INTERVAL_MS", 800),
 		SentimentVersion:       sentimentVersion(),
 		SentimentSTScope:       sentimentSTScope(),
+		EnableWorker:           getEnvBool("HUB_ENABLE_WORKER", true),
+		LogFile:                strings.TrimSpace(os.Getenv("HUB_LOG_FILE")),
+		LogQuietStdout:         getEnvBool("HUB_LOG_QUIET_STDOUT", false),
+		BackupDir:              strings.TrimSpace(os.Getenv("HUB_BACKUP_DIR")),
+		BackupKeepDays:         getEnvInt("HUB_BACKUP_KEEP_DAYS", 14),
 	}
 }
 

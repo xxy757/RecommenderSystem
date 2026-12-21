@@ -1,0 +1,18 @@
+services:
+  svc-hub:
+    image: svc-hub:latest
+    container_name: svc-hub
+    command: ["-config-file", "/data/config/runtime.cfg"]
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - /mnt/svc-vault:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "none"
+    restart: "on-failure:3"
+    stop_grace_period: 15s
