@@ -14,7 +14,7 @@ import lightgbm as lgb
 
 from app.ml.features import get_feature_columns, coerce_numeric_frame
 from app.ml import trainer as trainer_module
-from app.ml.trainer import load_model
+from app.ml.trainer import load_model, load_calibrator
 from app.repository import session_scope
 from app.models.orm import StockFeatures
 
@@ -39,6 +39,7 @@ def predict_for_date(
         Tuple[pd.DataFrame, str或None]: (结果DataFrame, 模型版本)元组。
         DataFrame包含stock_code、stock_name、limit_up_prob列，按概率降序排列。
     """
+    calibrator = None
     if model is None:
         model_path = trainer_module.find_model_for_date(trade_date)
         if model_path is None:
@@ -48,6 +49,7 @@ def predict_for_date(
         if model is None:
             logger.warning(f"No model available for prediction on {trade_date}")
             return pd.DataFrame(), None
+        calibrator = load_calibrator(model_path)
     else:
         version = None
 
@@ -78,10 +80,19 @@ def predict_for_date(
             })
 
         X = coerce_numeric_frame(pd.DataFrame(X_list, columns=feature_cols))
-        probs = model.predict(X)
+        raw_scores = np.asarray(model.predict(X), dtype=float)
+
+        if calibrator is not None and getattr(calibrator, "method", "uncalibrated") != "uncalibrated":
+            probs = calibrator.transform(raw_scores)
+            calibration_method = calibrator.method
+        else:
+            probs = raw_scores
+            calibration_method = "uncalibrated"
 
         result = pd.DataFrame(meta)
         result["limit_up_prob"] = probs
+        result["raw_score"] = raw_scores
+        result["calibration_method"] = calibration_method
         result = result.sort_values("limit_up_prob", ascending=False).reset_index(drop=True)
 
         logger.info(

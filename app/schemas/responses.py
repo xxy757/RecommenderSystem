@@ -43,6 +43,8 @@ class PredictionOut(BaseModel):
     stock_code: str
     stock_name: str
     limit_up_prob: float
+    raw_score: Optional[float] = None
+    calibration_method: Optional[str] = None
 
     class Config:
         from_attributes = True

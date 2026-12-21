@@ -54,6 +54,8 @@ def get_top_predictions(
                 stock_code=r.stock_code,
                 stock_name=r.stock_name,
                 limit_up_prob=r.limit_up_prob,
+                raw_score=r.raw_score,
+                calibration_method=r.calibration_method,
             )
             for i, r in enumerate(rows)
         ]

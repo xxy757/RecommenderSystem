@@ -130,6 +130,8 @@ class ModelPrediction(Base):
     stock_name: Mapped[str] = mapped_column(String(64), nullable=False)
 
     limit_up_prob: Mapped[float] = mapped_column(Float, nullable=False)
+    raw_score: Mapped[float] = mapped_column(Float, nullable=True)
+    calibration_method: Mapped[str] = mapped_column(String(32), nullable=True)
     model_version: Mapped[str] = mapped_column(String(32), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))

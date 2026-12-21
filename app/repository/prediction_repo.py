@@ -61,11 +61,14 @@ class PredictionRepository:
         """
         count = 0
         for row in records:
+            raw_score = row.get("raw_score")
             values = {
                 "trade_date": trade_date,
                 "stock_code": row["stock_code"],
                 "stock_name": row["stock_name"],
                 "limit_up_prob": float(row["limit_up_prob"]),
+                "raw_score": float(raw_score) if raw_score is not None else None,
+                "calibration_method": row.get("calibration_method"),
                 "model_version": model_version,
             }
             upsert(self.session, ModelPrediction, values, ["trade_date", "stock_code"])

@@ -3,6 +3,7 @@ LightGBM 模型训练模块。
 提供数据加载、模型训练、评估和持久化功能。
 """
 
+import inspect
 import math
 import pickle
 from datetime import date as Date, timedelta
@@ -18,6 +19,11 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_auc_score, accuracy_score, precision_score, recall_score
 
 from app.ml.features import get_feature_columns, coerce_numeric_frame
+from app.ml.calibrator import (
+    ProbabilityCalibrator,
+    compute_calibration_metrics,
+    fit_calibrator,
+)
 from app.config import TRAIN_WINDOW_DAYS, MIN_TRAIN_SAMPLES, EARLY_STOPPING_ROUNDS, MODEL_DIR
 from app.repository import session_scope
 from app.models.orm import StockFeatures
@@ -383,19 +389,23 @@ def evaluate_model(
     X_test: pd.DataFrame,
     y_test: pd.Series,
     trade_dates: Optional[pd.Series] = None,
+    calibrator: Optional[ProbabilityCalibrator] = None,
 ) -> dict:
     """
     评估模型并返回各项评估指标。
 
     函数作用:
         使用测试集评估模型性能，计算AUC、准确率、精确率、召回率以及
-        Precision@3、Precision@5 等排序头部指标。
+        Precision@3、Precision@5 等排序头部指标。当提供已拟合的概率
+        校准器时，在独立留出集上同时输出校准后 Brier/ECE/斜率/截距
+        与原始 Brier 分数。
 
     入参:
         model: 训练好的LightGBM模型。
         X_test: 测试特征数据。
         y_test: 测试标签。
         trade_dates: 测试样本对应的交易日 Series（可选，用于按日计算 Precision@K）。
+        calibrator: 早停段拟合的概率校准器（可选）。
 
     返回值:
         dict: 包含以下评估指标的字典：
@@ -406,12 +416,22 @@ def evaluate_model(
         - precision_at_3: Top-3 精确率
         - precision_at_5: Top-5 精确率
         - n_samples: 测试样本数
+        - brier_score / raw_brier_score / ece
+        - calibration_slope / calibration_intercept / calibration_method
     """
     if X_test.empty:
         return {}
 
     X_test = coerce_numeric_frame(X_test)
-    y_pred_proba = model.predict(X_test)
+    raw_scores = np.asarray(model.predict(X_test), dtype=float)
+
+    if calibrator is not None and getattr(calibrator, "method", "uncalibrated") != "uncalibrated":
+        y_pred_proba = np.asarray(calibrator.transform(raw_scores), dtype=float)
+        calibration_method = calibrator.method
+    else:
+        y_pred_proba = raw_scores
+        calibration_method = getattr(calibrator, "method", "uncalibrated") if calibrator is not None else "uncalibrated"
+
     y_pred = (y_pred_proba >= 0.5).astype(int)
 
     metrics = {
@@ -423,24 +443,70 @@ def evaluate_model(
         "precision_at_5": _compute_precision_at_k(y_test, y_pred_proba, 5, trade_dates),
         "n_samples": len(y_test),
     }
+
+    cal_metrics = compute_calibration_metrics(y_test, y_pred_proba)
+    raw_metrics = compute_calibration_metrics(y_test, raw_scores)
+    metrics.update({
+        "brier_score": cal_metrics.get("brier_score"),
+        "raw_brier_score": raw_metrics.get("brier_score"),
+        "ece": cal_metrics.get("ece"),
+        "calibration_slope": cal_metrics.get("calibration_slope"),
+        "calibration_intercept": cal_metrics.get("calibration_intercept"),
+        "calibration_method": calibration_method,
+    })
     return metrics
+
+
+def _evaluate_holdout(
+    model: lgb.Booster,
+    X_holdout: pd.DataFrame,
+    y_holdout: pd.Series,
+    holdout_dates: pd.Series,
+    calibrator: Optional[ProbabilityCalibrator],
+) -> dict:
+    """调用 evaluate_model 并兼容不接受 calibrator 的包装/替换实现。"""
+    accepts_calibrator = False
+    try:
+        params = inspect.signature(evaluate_model).parameters
+        accepts_calibrator = "calibrator" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        accepts_calibrator = False
+    if accepts_calibrator:
+        return evaluate_model(
+            model,
+            X_holdout,
+            y_holdout,
+            trade_dates=holdout_dates,
+            calibrator=calibrator,
+        )
+    return evaluate_model(
+        model, X_holdout, y_holdout, trade_dates=holdout_dates
+    )
 
 
 # ===========================================================================
 # 模型持久化
 # ===========================================================================
 
-def save_model(model: lgb.Booster, version: str) -> Path:
+def save_model(
+    model: lgb.Booster,
+    version: str,
+    calibrator: Optional[ProbabilityCalibrator] = None,
+) -> Path:
     """
     保存模型到指定目录。
 
     函数作用:
         将训练好的LightGBM模型保存为pickle文件，
-        同时导出特征重要性到CSV文件。
+        同时导出特征重要性到CSV文件。若提供概率校准器，
+        在同一目录保存向后兼容的 sidecar 文件 calibrator_{version}.pkl。
 
     入参:
         model: 训练好的LightGBM模型。
         version: 模型版本标识（如日期字符串"20240501"）。
+        calibrator: 早停段拟合的概率校准器（可选）。
 
     返回值:
         Path: 模型文件的保存路径。
@@ -452,6 +518,12 @@ def save_model(model: lgb.Booster, version: str) -> Path:
         pickle.dump(model, f)
     logger.info(f"Model saved to {model_path}")
 
+    if calibrator is not None:
+        calibrator_path = MODEL_DIR / f"calibrator_{version}.pkl"
+        with open(calibrator_path, "wb") as f:
+            pickle.dump(calibrator, f)
+        logger.info(f"Calibrator saved to {calibrator_path}")
+
     feature_cols = get_feature_columns()
     importance_df = pd.DataFrame({
         "feature": feature_cols,
@@ -461,6 +533,41 @@ def save_model(model: lgb.Booster, version: str) -> Path:
     logger.info(f"Feature importance saved to {importance_path}")
 
     return model_path
+
+
+def load_calibrator(model_path: Path) -> Optional[ProbabilityCalibrator]:
+    """
+    加载模型同目录的概率校准器 sidecar。
+
+    函数作用:
+        根据模型文件路径推导版本号并尝试读取 calibrator_{version}.pkl；
+        旧版模型没有 sidecar 时返回 None，由调用方回退原始分数。
+
+    入参:
+        model_path: 模型文件路径（model_YYYYMMDD.pkl）。
+
+    返回值:
+        Optional[ProbabilityCalibrator]: 校准器对象，缺失或损坏时返回 None。
+    """
+    if model_path is None:
+        return None
+    path = Path(model_path)
+    stem = path.stem
+    if not stem.startswith("model_"):
+        return None
+    version = stem[len("model_"):]
+    calibrator_path = path.parent / f"calibrator_{version}.pkl"
+    if not calibrator_path.exists():
+        return None
+    try:
+        with open(calibrator_path, "rb") as f:
+            calibrator = pickle.load(f)
+        if isinstance(calibrator, ProbabilityCalibrator):
+            return calibrator
+        return None
+    except Exception as exc:
+        logger.warning(f"Failed to load calibrator from {calibrator_path}: {exc}")
+        return None
 
 
 def load_model(model_path: Optional[Path] = None) -> Tuple[Optional[lgb.Booster], Optional[str]]:
@@ -683,11 +790,17 @@ def run_rolling_train(test_date: Date) -> dict:
     if model is None:
         return _skip_train(test_date, "training_failed", segments=segment_info)
 
-    version = test_date.strftime("%Y%m%d")
-    save_model(model, version)
+    # 概率校准器严格只在早停段拟合，绝不触碰 holdout
+    early_raw_scores = model.predict(X_early)
+    calibrator = fit_calibrator(early_raw_scores, y_early)
 
-    # 独立留出段只用于最终评估，绝不参与早停或模型选择
-    metrics = evaluate_model(model, X_holdout, y_holdout, trade_dates=holdout_dates_used)
+    version = test_date.strftime("%Y%m%d")
+    save_model(model, version, calibrator=calibrator)
+
+    # 独立留出段只用于最终评估，绝不参与早停、模型选择或校准拟合
+    metrics = _evaluate_holdout(
+        model, X_holdout, y_holdout, holdout_dates_used, calibrator
+    )
     holdout_auc_available = _has_both_classes(y_holdout)
     if not holdout_auc_available:
         metrics["auc"] = None
@@ -703,6 +816,8 @@ def run_rolling_train(test_date: Date) -> dict:
         "num_trees": int(model.num_trees()),
         "early_stopping_used": True,
         "holdout_used_for_early_stopping": False,
+        "calibration_method": getattr(calibrator, "method", "uncalibrated"),
+        "holdout_used_for_calibration": False,
         "segments": segment_info,
     })
     logger.info(f"Rolling train complete: test_date={test_date}, metrics={metrics}")

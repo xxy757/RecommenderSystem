@@ -4,7 +4,7 @@ LLM 推荐服务。
 """
 
 from datetime import date as Date
-from typing import List
+from typing import List, Optional, Tuple
 
 from loguru import logger
 from sqlalchemy import desc
@@ -16,6 +16,10 @@ from app.repository.sentiment_repo import SentimentRepository
 from app.models.orm import ModelPrediction, DailySentiment, StockFeatures, DailyLimitUp
 from app.external.deepseek_client import call_deepseek, parse_response
 from app.config import is_llm_available
+from app.services.tradability_filter import (
+    TradabilityResult,
+    filter_tradable_candidates,
+)
 
 
 class LLMService:
@@ -56,8 +60,14 @@ class LLMService:
             logger.info("DeepSeek API key not configured, skipping LLM recommend")
             return []
 
-        # 1. 构建提示词
-        prompt = self._build_prompt(trade_date, top_n)
+        # 1. 构建提示词（含可成交性硬过滤结果与防幻觉拒绝代码集）
+        accepted, rejected = self._select_tradable_candidates(trade_date, top_n)
+        rejected_codes = {
+            getattr(pred, "stock_code", None) for pred, _ in rejected
+        }
+        rejected_codes.discard(None)
+        candidates_text = self._render_candidates_text(trade_date, accepted, rejected)
+        prompt = self._build_prompt(trade_date, top_n, candidates_text=candidates_text)
         logger.info(f"Built prompt for {trade_date} ({len(prompt)} chars)")
 
         # 2. 调用 DeepSeek
@@ -71,6 +81,24 @@ class LLMService:
         if not items:
             logger.warning(f"No valid recommendations parsed for {trade_date}")
             return []
+
+        # 3.1 防幻觉门卫：丢弃被硬过滤的不可买代码
+        if rejected_codes:
+            filtered_items = [
+                item for item in items
+                if item.get("stock_code") not in rejected_codes
+            ]
+            if len(filtered_items) != len(items):
+                logger.warning(
+                    f"Dropped {len(items) - len(filtered_items)} LLM recommendations "
+                    f"for untradable codes: {sorted(rejected_codes)}"
+                )
+            items = filtered_items
+            if not items:
+                logger.warning(
+                    f"All LLM recommendations filtered out as untradable for {trade_date}"
+                )
+                return []
 
         # 4. 关联模型概率
         items = self._attach_model_probs(items, trade_date)
@@ -87,7 +115,12 @@ class LLMService:
     # 提示词构建（内部方法）
     # =====================================================================
 
-    def _build_prompt(self, trade_date: Date, top_n: int = 20) -> str:
+    def _build_prompt(
+        self,
+        trade_date: Date,
+        top_n: int = 20,
+        candidates_text: Optional[str] = None,
+    ) -> str:
         """
         构建完整的LLM提示词。
 
@@ -102,7 +135,8 @@ class LLMService:
             str: 完整的LLM提示词文本。
         """
         market = self._get_market_overview(trade_date)
-        candidates_text = self._get_candidates_text(trade_date, top_n)
+        if candidates_text is None:
+            candidates_text = self._get_candidates_text(trade_date, top_n)
 
         return f"""你是一位中国A股短线交易专家，专注于涨停板策略。
 
@@ -203,30 +237,69 @@ class LLMService:
                 f"{hot_sectors_line}"
             )
 
-    def _get_candidates_text(self, trade_date: Date, top_n: int) -> str:
+    def _select_tradable_candidates(
+        self, trade_date: Date, top_n: int = 20
+    ) -> Tuple[List[Tuple[ModelPrediction, TradabilityResult]], List[Tuple[ModelPrediction, TradabilityResult]]]:
         """
-        获取候选股文本描述。
-
-        函数作用:
-            从数据库查询模型预测概率最高的股票，并把封板时间、封单强度、
-            换手率、连板高度、板块等原始特征一并交给 LLM。只给模型评分
-            会让 LLM 机械照抄排序，无法按提示词里的选股原则独立判断。
+        拉取宽候选池并执行可成交性硬过滤。
 
         入参:
             trade_date: 目标交易日期。
-            top_n: 返回的候选股票数量。
+            top_n: 最终送入 LLM 的可成交候选数量。
 
         返回值:
-            str: 候选股列表文本（含特征明细）。
+            Tuple[accepted, rejected]: 每项为 (ModelPrediction, TradabilityResult)。
         """
+        pool_size = max(int(top_n) * 3, 60)
         with session_scope() as session:
             repo = PredictionRepository(session)
-            top = repo.get_top_by_date(trade_date, top_n)
+            pool = repo.get_top_by_date(trade_date, pool_size)
+            if not pool:
+                return [], []
 
-            if not top:
+            codes = [r.stock_code for r in pool]
+            features_map = {
+                f.stock_code: f
+                for f in session.query(StockFeatures)
+                .filter(
+                    StockFeatures.trade_date == trade_date,
+                    StockFeatures.stock_code.in_(codes),
+                )
+                .all()
+            }
+            limit_up_map = {
+                row.stock_code: row
+                for row in session.query(DailyLimitUp)
+                .filter(
+                    DailyLimitUp.trade_date == trade_date,
+                    DailyLimitUp.stock_code.in_(codes),
+                )
+                .all()
+            }
+            return filter_tradable_candidates(
+                pool, features_map, limit_up_map, top_n=top_n
+            )
+
+    def _render_candidates_text(
+        self,
+        trade_date: Date,
+        accepted: List[Tuple[ModelPrediction, TradabilityResult]],
+        rejected: List[Tuple[ModelPrediction, TradabilityResult]],
+    ) -> str:
+        """将已过滤候选渲染为含特征明细与可成交性评级的提示词文本。"""
+        lines = []
+        if rejected:
+            lines.append(
+                f"  已硬过滤 {len(rejected)} 只一字板/超高封单不可买标的"
+            )
+        if not accepted:
+            if not rejected:
                 return "   暂无模型预测数据。"
+            lines.append("   过滤后无可成交候选股。")
+            return "\n".join(lines)
 
-            codes = [r.stock_code for r in top]
+        codes = [pred.stock_code for pred, _ in accepted]
+        with session_scope() as session:
             features = {
                 f.stock_code: f
                 for f in session.query(StockFeatures)
@@ -253,35 +326,65 @@ class LLMService:
                 if row.stock_code in codes
             }
 
-            def _fmt(value, spec: str, suffix: str = "") -> str:
-                return "N/A" if value is None else f"{value:{spec}}{suffix}"
+        def _fmt(value, spec: str, suffix: str = "") -> str:
+            return "N/A" if value is None else f"{value:{spec}}{suffix}"
 
-            lines = []
-            for r in top:
-                f = features.get(r.stock_code)
-                if f is None:
-                    detail = "特征缺失"
-                else:
-                    seal = (
-                        "N/A" if f.seal_strength is None
-                        else f"{f.seal_strength * 100:.2f}%"
-                    )
-                    one_word_tag = " [竞价/秒板]" if f.board_time_minutes == 0 else ""
-                    detail = (
-                        f"封板{_fmt(f.board_time_minutes, 'd')}分钟{one_word_tag}, "
-                        f"封单/流通{seal}, "
-                        f"{_fmt(f.board_height, 'd')}板, "
-                        f"换手{_fmt(f.turnover_rate, '.1f')}%"
-                    )
-                sec_name = sectors.get(r.stock_code) or "N/A"
-                sec_cnt = sector_counts.get(sec_name.strip()) if sec_name != "N/A" else None
-                sec_display = f"{sec_name}({sec_cnt}家涨停)" if sec_cnt else sec_name
-                lines.append(
-                    f"  {r.stock_code} {r.stock_name} "
-                    f"(模型评分: {r.limit_up_prob:.3f}; {detail}; "
-                    f"板块: {sec_display})"
+        for r, trad in accepted:
+            f = features.get(r.stock_code)
+            if f is None:
+                detail = "特征缺失"
+            else:
+                seal = (
+                    "N/A" if f.seal_strength is None
+                    else f"{f.seal_strength * 100:.2f}%"
                 )
-            return "\n".join(lines)
+                one_word_tag = " [竞价/秒板]" if f.board_time_minutes == 0 else ""
+                detail = (
+                    f"封板{_fmt(f.board_time_minutes, 'd')}分钟{one_word_tag}, "
+                    f"封单/流通{seal}, "
+                    f"{_fmt(f.board_height, 'd')}板, "
+                    f"换手{_fmt(f.turnover_rate, '.1f')}%"
+                )
+            sec_name = sectors.get(r.stock_code) or "N/A"
+            sec_cnt = sector_counts.get(sec_name.strip()) if sec_name != "N/A" else None
+            sec_display = f"{sec_name}({sec_cnt}家涨停)" if sec_cnt else sec_name
+
+            score_text = f"模型评分: {r.limit_up_prob:.3f}"
+            raw_score = getattr(r, "raw_score", None)
+            cal_method = getattr(r, "calibration_method", None)
+            if raw_score is not None and cal_method and cal_method != "uncalibrated":
+                score_text += (
+                    f" (校准概率: {r.limit_up_prob * 100:.1f}% "
+                    f"/ 排序分: {raw_score:.3f})"
+                )
+
+            lines.append(
+                f"  {r.stock_code} {r.stock_name} "
+                f"({score_text}; {detail}; "
+                f"[可成交性: {trad.rating_label}]; "
+                f"板块: {sec_display})"
+            )
+        return "\n".join(lines)
+
+    def _get_candidates_text(self, trade_date: Date, top_n: int) -> str:
+        """
+        获取候选股文本描述。
+
+        函数作用:
+            从数据库查询模型预测概率最高的股票，执行可成交性硬过滤后，
+            把封板时间、封单强度、换手率、连板高度、板块与可成交性评级
+            一并交给 LLM。只给模型评分会让 LLM 机械照抄排序，无法按提示
+            词里的选股原则独立判断。
+
+        入参:
+            trade_date: 目标交易日期。
+            top_n: 返回的候选股票数量。
+
+        返回值:
+            str: 候选股列表文本（含特征明细与可成交性评级）。
+        """
+        accepted, rejected = self._select_tradable_candidates(trade_date, top_n)
+        return self._render_candidates_text(trade_date, accepted, rejected)
 
     def _attach_model_probs(self, items: List[dict], trade_date: Date) -> List[dict]:
         """
