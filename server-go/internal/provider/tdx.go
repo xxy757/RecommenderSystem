@@ -500,3 +500,93 @@ func (p *TDXProvider) FetchStockTicks(ctx context.Context, code string, tradeDat
 	p.breaker.RecordSuccess(time.Since(start))
 	return all, nil
 }
+
+var _ ChartDataProvider = (*TDXProvider)(nil)
+
+// FetchMinute fetches the current trading day's intraday minute chart via TDX 0x051d.
+func (p *TDXProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
+	sec, ok := tdxSecurityFromCode(code)
+	if !ok {
+		return nil, 0, "", "", fmt.Errorf("tdx: unsupported security code %q", code)
+	}
+	if err := p.breaker.Allow(); err != nil {
+		return nil, 0, "", "", err
+	}
+	start := time.Now()
+
+	preClose := 0.0
+	tradeDate := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	if qs, qerr := p.FetchQuotes(ctx, []string{code}); qerr == nil && len(qs) > 0 {
+		preClose = qs[0].PreClose
+		if len(qs[0].QuoteTime) >= 8 {
+			qt := qs[0].QuoteTime
+			tradeDate = qt[0:4] + "-" + qt[4:6] + "-" + qt[6:8]
+		}
+	}
+
+	req, err := BuildGetMinuteTimeDataRequest(sec.Market, sec.Code)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	body, err := p.doRequest(ctx, req)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	points, err := ParseGetMinuteTimeData(body)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	if len(points) == 0 {
+		err = errors.New("tdx: empty minute data")
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	p.breaker.RecordSuccess(time.Since(start))
+	return points, preClose, tradeDate, "tdx", nil
+}
+
+// FetchDailyKline fetches daily K-lines via TDX 0x052d (category=9).
+func (p *TDXProvider) FetchDailyKline(ctx context.Context, code string, days int, adjust string) ([]model.KlineBar, string, error) {
+	sec, ok := tdxSecurityFromCode(code)
+	if !ok {
+		return nil, "", fmt.Errorf("tdx: unsupported security code %q", code)
+	}
+	if days <= 0 {
+		days = 320
+	}
+	if days > 640 {
+		days = 640
+	}
+	if err := p.breaker.Allow(); err != nil {
+		return nil, "", err
+	}
+	start := time.Now()
+	req, err := BuildGetSecurityBarsRequest(sec.Market, sec.Code, 9, 0, uint16(days))
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	body, err := p.doRequest(ctx, req)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	bars, err := ParseGetSecurityBars(body, 9)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	if len(bars) == 0 {
+		err = errors.New("tdx: empty daily kline data")
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	if len(bars) > days {
+		bars = bars[len(bars)-days:]
+	}
+	p.breaker.RecordSuccess(time.Since(start))
+	return bars, "tdx", nil
+}

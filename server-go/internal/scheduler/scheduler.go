@@ -65,6 +65,11 @@ func (s *Scheduler) Run(ctx context.Context) {
 		if day == s.hot.TradeDate() {
 			s.collector.RefreshL2(warmCtx, day)
 			s.collector.RefreshL3Focus(warmCtx, day)
+			fetched, skipped, errs := s.collector.BackfillFocusKlines(warmCtx, 320)
+			if fetched > 0 || skipped > 0 || errs > 0 {
+				slog.Info("startup focus kline backfill finished",
+					"trade_date", day, "fetched", fetched, "skipped", skipped, "errors", errs)
+			}
 		}
 	}(effDate)
 

@@ -43,6 +43,20 @@ type Collector struct {
 	universeMu       sync.Mutex
 	focusCursorMu    sync.Mutex
 	focusCursor      int
+
+	chartMu     sync.Mutex
+	minuteCache map[string]minuteCacheEntry
+	klineCache  map[string]klineCacheEntry
+}
+
+type minuteCacheEntry struct {
+	resp      model.IntradayMinuteResp
+	fetchedAt time.Time
+}
+
+type klineCacheEntry struct {
+	resp      model.DailyKlineResp
+	fetchedAt time.Time
 }
 
 // NewCollector wires providers, hot/cold stores, calendar, and optional WS broadcaster.
@@ -73,6 +87,8 @@ func NewCollector(
 		bus:                 bus,
 		largeOrderThreshold: largeOrderThreshold,
 		Coverage:            store.NewCoverageTracker(tradeDate),
+		minuteCache:         make(map[string]minuteCacheEntry),
+		klineCache:          make(map[string]klineCacheEntry),
 	}
 }
 
@@ -833,6 +849,15 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) (er
 		}
 	}
 
+	// Ensure active focus-pool members have ~1 year of qfq daily K-lines in cold storage.
+	// Bounded by ctx; partial interruption is non-fatal for the archive result.
+	if ctx.Err() == nil {
+		if bf, bs, be := c.BackfillFocusKlines(ctx, 320); bf > 0 || be > 0 {
+			slog.Info("focus kline backfill finished",
+				"trade_date", tradeDate, "fetched", bf, "skipped", bs, "errors", be)
+		}
+	}
+
 	slog.Info("post-market archive finished",
 		"trade_date", tradeDate,
 		"focus_stocks", len(focusCodes),
@@ -848,6 +873,369 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) (er
 		return fmt.Errorf("missing focus ticks for %d stocks", missing)
 	}
 	return nil
+}
+
+func (c *Collector) chartProvider() (provider.ChartDataProvider, bool) {
+	if c == nil || c.quotes == nil {
+		return nil, false
+	}
+	cp, ok := c.quotes.(provider.ChartDataProvider)
+	return cp, ok
+}
+
+func (c *Collector) chartCacheTTL() time.Duration {
+	if c.hot != nil && c.hot.Phase() == "closed" {
+		return 10 * time.Minute
+	}
+	return 15 * time.Second
+}
+
+func (c *Collector) stockMeta(code string) (market, name string) {
+	market = provider.MarketPrefix(code)
+	if c.hot == nil {
+		return market, name
+	}
+	if q, ok := c.hot.Quote(code); ok {
+		if q.Market != "" {
+			market = q.Market
+		}
+		if q.Name != "" {
+			name = q.Name
+		}
+	}
+	if name == "" {
+		if fs, ok := c.hot.FocusDetail(code); ok && fs.Name != "" {
+			name = fs.Name
+		}
+	}
+	return market, name
+}
+
+func (c *Collector) getMinuteCache(key string) (model.IntradayMinuteResp, bool) {
+	c.chartMu.Lock()
+	defer c.chartMu.Unlock()
+	entry, ok := c.minuteCache[key]
+	if !ok {
+		return model.IntradayMinuteResp{}, false
+	}
+	if time.Since(entry.fetchedAt) > c.chartCacheTTL() {
+		delete(c.minuteCache, key)
+		return model.IntradayMinuteResp{}, false
+	}
+	return entry.resp, true
+}
+
+func (c *Collector) putMinuteCache(key string, resp model.IntradayMinuteResp) {
+	c.chartMu.Lock()
+	defer c.chartMu.Unlock()
+	if c.minuteCache == nil {
+		c.minuteCache = make(map[string]minuteCacheEntry)
+	}
+	c.minuteCache[key] = minuteCacheEntry{resp: resp, fetchedAt: time.Now()}
+}
+
+func (c *Collector) getKlineCache(key string) (model.DailyKlineResp, bool) {
+	c.chartMu.Lock()
+	defer c.chartMu.Unlock()
+	entry, ok := c.klineCache[key]
+	if !ok {
+		return model.DailyKlineResp{}, false
+	}
+	if time.Since(entry.fetchedAt) > c.chartCacheTTL() {
+		delete(c.klineCache, key)
+		return model.DailyKlineResp{}, false
+	}
+	return entry.resp, true
+}
+
+func (c *Collector) putKlineCache(key string, resp model.DailyKlineResp) {
+	c.chartMu.Lock()
+	defer c.chartMu.Unlock()
+	if c.klineCache == nil {
+		c.klineCache = make(map[string]klineCacheEntry)
+	}
+	c.klineCache[key] = klineCacheEntry{resp: resp, fetchedAt: time.Now()}
+}
+
+// GetIntradayMinute returns the current trading day's minute chart.
+// Historical replay or readonly requests never call upstream providers.
+func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate string, readonly bool) (model.IntradayMinuteResp, error) {
+	code = strings.TrimSpace(code)
+	liveDate := ""
+	if c.hot != nil {
+		liveDate = c.hot.TradeDate()
+	}
+	market, name := c.stockMeta(code)
+	historical := tradeDate != "" && tradeDate != liveDate
+	mode := "live"
+	if historical {
+		mode = "replay"
+	}
+	respDate := tradeDate
+	if respDate == "" {
+		respDate = liveDate
+	}
+	preClose := 0.0
+	if c.hot != nil {
+		if q, ok := c.hot.Quote(code); ok {
+			preClose = q.PreClose
+		}
+	}
+	base := model.IntradayMinuteResp{
+		Code:      code,
+		Market:    market,
+		Name:      name,
+		TradeDate: respDate,
+		PreClose:  preClose,
+		Mode:      mode,
+		Available: false,
+		Points:    []model.MinutePoint{},
+	}
+	if historical {
+		base.MissingReason = "historical_minute_unavailable"
+		return base, nil
+	}
+
+	cacheKey := code + "|" + liveDate
+	if cached, ok := c.getMinuteCache(cacheKey); ok {
+		return cached, nil
+	}
+	if readonly {
+		base.MissingReason = "readonly_cache_miss"
+		return base, nil
+	}
+	cp, ok := c.chartProvider()
+	if !ok {
+		base.MissingReason = "chart_provider_unavailable"
+		return base, nil
+	}
+	points, fetchedPreClose, fetchedDate, source, err := cp.FetchMinute(ctx, code)
+	if err != nil {
+		slog.Debug("fetch minute failed", "code", code, "err", err)
+		base.MissingReason = "minute_fetch_failed"
+		return base, nil
+	}
+	if len(points) == 0 {
+		base.MissingReason = "minute_unavailable"
+		return base, nil
+	}
+	if fetchedPreClose > 0 {
+		base.PreClose = fetchedPreClose
+	}
+	if fetchedDate != "" {
+		base.TradeDate = fetchedDate
+	}
+	base.Source = source
+	base.Available = true
+	base.Points = points
+	base.MissingReason = ""
+	c.putMinuteCache(cacheKey, base)
+	return base, nil
+}
+
+// GetDailyKline returns daily K-lines (default 320, clamped 1..640, default qfq).
+// Historical replay or readonly requests only read hub_kline_daily with <= date truncation.
+func (c *Collector) GetDailyKline(ctx context.Context, code, endDate string, days int, adjust string, readonly bool) (model.DailyKlineResp, error) {
+	code = strings.TrimSpace(code)
+	if days <= 0 {
+		days = 320
+	}
+	if days > 640 {
+		days = 640
+	}
+	adjust = strings.ToLower(strings.TrimSpace(adjust))
+	if adjust == "" {
+		adjust = "qfq"
+	}
+	liveDate := ""
+	if c.hot != nil {
+		liveDate = c.hot.TradeDate()
+	}
+	market, name := c.stockMeta(code)
+	historical := endDate != "" && endDate != liveDate
+	mode := "live"
+	if historical {
+		mode = "replay"
+	}
+	effectiveEnd := endDate
+	if effectiveEnd == "" {
+		effectiveEnd = liveDate
+	}
+	base := model.DailyKlineResp{
+		Code:     code,
+		Market:   market,
+		Name:     name,
+		Adjust:   adjust,
+		AsOfDate: effectiveEnd,
+		Mode:     mode,
+		Bars:     []model.KlineBar{},
+	}
+	if c.cold == nil {
+		base.MissingReason = "cold_store_unavailable"
+		return base, nil
+	}
+
+	if historical || readonly {
+		bars, err := c.cold.GetDailyKlines(ctx, code, adjust, effectiveEnd, days)
+		if err != nil {
+			return base, err
+		}
+		base.Bars = bars
+		if len(bars) > 0 {
+			base.Source = "hub_kline_daily"
+		} else if historical {
+			base.MissingReason = "historical_kline_unavailable"
+		} else {
+			base.MissingReason = "readonly_cache_miss"
+		}
+		return base, nil
+	}
+
+	cacheKey := fmt.Sprintf("%s|%s|%s|%d", code, adjust, liveDate, days)
+	if cached, ok := c.getKlineCache(cacheKey); ok {
+		return cached, nil
+	}
+
+	cached, err := c.cold.GetDailyKlines(ctx, code, adjust, liveDate, days)
+	if err != nil {
+		return base, err
+	}
+	phaseClosed := c.hot != nil && c.hot.Phase() == "closed"
+	if len(cached) > 0 {
+		latest := cached[len(cached)-1].TradeDate
+		sufficient := len(cached) >= days || len(cached) >= 240
+		if sufficient && latest >= liveDate && phaseClosed {
+			base.Bars = cached
+			base.Source = "hub_kline_daily"
+			return base, nil
+		}
+	}
+
+	cp, ok := c.chartProvider()
+	if !ok {
+		if len(cached) > 0 {
+			base.Bars = cached
+			base.Source = "hub_kline_daily"
+			return base, nil
+		}
+		base.MissingReason = "chart_provider_unavailable"
+		return base, nil
+	}
+	bars, source, err := cp.FetchDailyKline(ctx, code, days, adjust)
+	if err != nil {
+		slog.Debug("fetch daily kline failed", "code", code, "err", err)
+		if len(cached) > 0 {
+			base.Bars = cached
+			base.Source = "hub_kline_daily"
+			return base, nil
+		}
+		base.MissingReason = "kline_fetch_failed"
+		return base, nil
+	}
+	filtered := make([]model.KlineBar, 0, len(bars))
+	for _, bar := range bars {
+		if liveDate != "" && bar.TradeDate > liveDate {
+			continue
+		}
+		filtered = append(filtered, bar)
+	}
+	if len(filtered) > days {
+		filtered = filtered[len(filtered)-days:]
+	}
+	if len(filtered) > 0 {
+		if err := c.cold.UpsertDailyKlines(ctx, code, adjust, source, filtered); err != nil {
+			slog.Warn("persist daily kline failed", "code", code, "err", err)
+		}
+	}
+	base.Bars = filtered
+	base.Source = source
+	if len(filtered) == 0 {
+		base.MissingReason = "kline_unavailable"
+		return base, nil
+	}
+	c.putKlineCache(cacheKey, base)
+	return base, nil
+}
+
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// BackfillFocusKlines ensures every active focus-pool stock has ~1 year of qfq
+// daily K-lines in hub_kline_daily, skipping stocks with >=240 bars up to date.
+func (c *Collector) BackfillFocusKlines(ctx context.Context, targetDays int) (fetched int, skipped int, errs int) {
+	if targetDays <= 0 {
+		targetDays = 320
+	}
+	if targetDays > 640 {
+		targetDays = 640
+	}
+	if c.hot == nil || c.cold == nil {
+		return 0, 0, 0
+	}
+	codes := c.hot.FocusCodes()
+	if len(codes) == 0 {
+		return 0, 0, 0
+	}
+	stats, err := c.cold.CountDailyKlinesByCodes(ctx, codes, "qfq")
+	if err != nil {
+		slog.Warn("backfill focus klines coverage count failed", "err", err)
+		return 0, 0, len(codes)
+	}
+	tradeDate := c.hot.TradeDate()
+	cp, hasChart := c.chartProvider()
+	const pace = 60 * time.Millisecond
+	for i, code := range codes {
+		if ctx.Err() != nil {
+			break
+		}
+		stat := stats[code]
+		if stat.Count >= 240 && (tradeDate == "" || stat.LatestDate >= tradeDate) {
+			skipped++
+			continue
+		}
+		if !hasChart {
+			errs++
+			continue
+		}
+		bars, source, ferr := cp.FetchDailyKline(ctx, code, targetDays, "qfq")
+		if ferr != nil || len(bars) == 0 {
+			errs++
+			slog.Debug("backfill focus kline fetch failed", "code", code, "err", ferr)
+		} else {
+			if tradeDate != "" {
+				filtered := make([]model.KlineBar, 0, len(bars))
+				for _, bar := range bars {
+					if bar.TradeDate <= tradeDate {
+						filtered = append(filtered, bar)
+					}
+				}
+				bars = filtered
+			}
+			if len(bars) == 0 {
+				errs++
+			} else if uerr := c.cold.UpsertDailyKlines(ctx, code, "qfq", source, bars); uerr != nil {
+				errs++
+				slog.Warn("backfill focus kline persist failed", "code", code, "err", uerr)
+			} else {
+				fetched++
+			}
+		}
+		if i < len(codes)-1 && !sleepContext(ctx, pace) {
+			break
+		}
+	}
+	return fetched, skipped, errs
 }
 
 // CoverageReport returns a read-only snapshot of in-memory collection coverage telemetry.

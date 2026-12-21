@@ -2,9 +2,11 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,9 +18,10 @@ import (
 )
 
 const (
-	defaultTencentBaseURL = "https://qt.gtimg.cn"
-	tencentBatchSize      = 60
-	tencentMaxWorkers     = 6
+	defaultTencentBaseURL     = "https://qt.gtimg.cn"
+	defaultTencentIFZQBaseURL = "https://web.ifzq.gtimg.cn"
+	tencentBatchSize          = 60
+	tencentMaxWorkers         = 6
 )
 
 // DefaultIndices lists the core A-share benchmark indices tracked by the hub.
@@ -31,11 +34,14 @@ var DefaultIndices = []string{
 	"bj899050", // 北证50
 }
 
+var _ ChartDataProvider = (*TencentProvider)(nil)
+
 // TencentProvider fetches real-time L1 + 5-level quotes via Tencent's high-throughput batch endpoint.
 type TencentProvider struct {
-	baseURL string
-	client  *http.Client
-	breaker *CircuitBreaker
+	baseURL     string
+	ifzqBaseURL string
+	client      *http.Client
+	breaker     *CircuitBreaker
 }
 
 // NewTencentProvider constructs a Tencent batch quote provider.
@@ -44,7 +50,8 @@ func NewTencentProvider(baseURL string) *TencentProvider {
 		baseURL = defaultTencentBaseURL
 	}
 	return &TencentProvider{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL:     strings.TrimRight(baseURL, "/"),
+		ifzqBaseURL: defaultTencentIFZQBaseURL,
 		client: &http.Client{
 			Timeout: 8 * time.Second,
 			Transport: &http.Transport{
@@ -55,6 +62,16 @@ func NewTencentProvider(baseURL string) *TencentProvider {
 		},
 		breaker: NewCircuitBreaker("tencent_quote", 4, 30*time.Second),
 	}
+}
+
+// SetIFZQBaseURL overrides the Tencent IFZQ (minute / fqkline) endpoint base URL.
+// Primarily used by tests with httptest servers.
+func (p *TencentProvider) SetIFZQBaseURL(baseURL string) {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		baseURL = defaultTencentIFZQBaseURL
+	}
+	p.ifzqBaseURL = strings.TrimRight(baseURL, "/")
 }
 
 func (p *TencentProvider) Name() string                 { return "tencent_quote" }
@@ -331,4 +348,279 @@ func parseInt64(s string) int64 {
 		return int64(f)
 	}
 	return v
+}
+
+// FetchMinute fetches the current trading day's intraday minute chart from Tencent IFZQ.
+func (p *TencentProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
+	code = strings.TrimSpace(code)
+	if !isValidNumericCode(code) {
+		return nil, 0, "", "", fmt.Errorf("tencent minute: invalid stock code %q", code)
+	}
+	if err := p.breaker.Allow(); err != nil {
+		return nil, 0, "", "", err
+	}
+	start := time.Now()
+	sym := MarketPrefix(code) + code
+	endpoint := fmt.Sprintf("%s/appstock/app/minute/query?code=%s", p.ifzqBaseURL, sym)
+	raw, err := p.fetchIFZQRaw(ctx, endpoint)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	points, preClose, tradeDate, err := parseTencentMinuteJSON(raw, sym, code)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, 0, "", "", err
+	}
+	p.breaker.RecordSuccess(time.Since(start))
+	return points, preClose, tradeDate, "tencent", nil
+}
+
+// FetchDailyKline fetches daily K-lines (forward-adjusted by default) from Tencent IFZQ.
+func (p *TencentProvider) FetchDailyKline(ctx context.Context, code string, days int, adjust string) ([]model.KlineBar, string, error) {
+	code = strings.TrimSpace(code)
+	if !isValidNumericCode(code) {
+		return nil, "", fmt.Errorf("tencent kline: invalid stock code %q", code)
+	}
+	if days <= 0 {
+		days = 320
+	}
+	if days > 640 {
+		days = 640
+	}
+	adjust = strings.ToLower(strings.TrimSpace(adjust))
+	if adjust == "" {
+		adjust = "qfq"
+	}
+	if err := p.breaker.Allow(); err != nil {
+		return nil, "", err
+	}
+	start := time.Now()
+	sym := MarketPrefix(code) + code
+	endpoint := fmt.Sprintf("%s/appstock/app/fqkline/get?param=%s,day,,,%d,%s", p.ifzqBaseURL, sym, days, adjust)
+	raw, err := p.fetchIFZQRaw(ctx, endpoint)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	bars, err := parseTencentKlineJSON(raw, sym, code)
+	if err != nil {
+		p.breaker.RecordFailure(err, time.Since(start))
+		return nil, "", err
+	}
+	if len(bars) > days {
+		bars = bars[len(bars)-days:]
+	}
+	p.breaker.RecordSuccess(time.Since(start))
+	return bars, "tencent", nil
+}
+
+func (p *TencentProvider) fetchIFZQRaw(ctx context.Context, rawURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+	req.Header.Set("Referer", "https://gu.qq.com/")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("tencent ifzq http %d", resp.StatusCode)
+	}
+	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(rawBytes), nil
+}
+
+func parseTencentMinuteJSON(raw, sym, code string) ([]model.MinutePoint, float64, string, error) {
+	var resp struct {
+		Data map[string]struct {
+			Data struct {
+				Date string   `json:"date"`
+				Data []string `json:"data"`
+			} `json:"data"`
+			Qt map[string][]any `json:"qt"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		return nil, 0, "", fmt.Errorf("tencent minute: decode json: %w", err)
+	}
+	entry, ok := resp.Data[sym]
+	if !ok {
+		for key, candidate := range resp.Data {
+			if strings.HasSuffix(key, code) {
+				entry = candidate
+				sym = key
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok || len(entry.Data.Data) == 0 {
+		return nil, 0, "", fmt.Errorf("tencent minute: empty data for %s", sym)
+	}
+	preClose := 0.0
+	if arr, exists := entry.Qt[sym]; exists && len(arr) > 4 {
+		preClose = asFloat(arr[4])
+	}
+	if preClose <= 0 {
+		for _, arr := range entry.Qt {
+			if len(arr) > 4 {
+				if v := asFloat(arr[4]); v > 0 {
+					preClose = v
+					break
+				}
+			}
+		}
+	}
+	tradeDate := formatTencentDate(entry.Data.Date)
+	points := make([]model.MinutePoint, 0, len(entry.Data.Data))
+	var prevCumVol int64
+	var prevCumAmount float64
+	for _, line := range entry.Data.Data {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		rawTime := fields[0]
+		if len(rawTime) < 4 {
+			continue
+		}
+		timeLabel := rawTime[:2] + ":" + rawTime[2:4]
+		price := parseFloat(fields[1])
+		cumVol := parseInt64(fields[2])
+		cumAmount := 0.0
+		if len(fields) >= 4 {
+			cumAmount = parseFloat(fields[3])
+		}
+		volDelta := cumVol - prevCumVol
+		if volDelta < 0 {
+			volDelta = 0
+		}
+		amtDelta := cumAmount - prevCumAmount
+		if amtDelta < 0 {
+			amtDelta = 0
+		}
+		prevCumVol = cumVol
+		prevCumAmount = cumAmount
+		avgPrice := price
+		if cumVol > 0 && cumAmount > 0 {
+			avgPrice = Round2(cumAmount / (float64(cumVol) * 100.0))
+		}
+		points = append(points, model.MinutePoint{
+			Time:       timeLabel,
+			Price:      price,
+			AvgPrice:   avgPrice,
+			VolumeLots: volDelta,
+			AmountYuan: Round2(amtDelta),
+		})
+	}
+	if len(points) == 0 {
+		return nil, 0, "", fmt.Errorf("tencent minute: no valid points for %s", sym)
+	}
+	return points, preClose, tradeDate, nil
+}
+
+func parseTencentKlineJSON(raw, sym, code string) ([]model.KlineBar, error) {
+	var resp struct {
+		Data map[string]struct {
+			QfqDay [][]any `json:"qfqday"`
+			Day    [][]any `json:"day"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		return nil, fmt.Errorf("tencent kline: decode json: %w", err)
+	}
+	entry, ok := resp.Data[sym]
+	if !ok {
+		for key, candidate := range resp.Data {
+			if strings.HasSuffix(key, code) {
+				entry = candidate
+				sym = key
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		return nil, fmt.Errorf("tencent kline: empty data for %s", sym)
+	}
+	rows := entry.QfqDay
+	if len(rows) == 0 {
+		rows = entry.Day
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("tencent kline: no bars for %s", sym)
+	}
+	bars := make([]model.KlineBar, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < 6 {
+			continue
+		}
+		tradeDate := formatTencentDate(asString(row[0]))
+		if tradeDate == "" {
+			continue
+		}
+		open := asFloat(row[1])
+		closePrice := asFloat(row[2])
+		high := asFloat(row[3])
+		low := asFloat(row[4])
+		volLots := int64(asFloat(row[5]))
+		amountYuan := 0.0
+		if len(row) >= 7 {
+			if v := asFloat(row[6]); v > 0 {
+				amountYuan = v
+			}
+		}
+		bars = append(bars, model.KlineBar{
+			TradeDate:  tradeDate,
+			Open:       open,
+			High:       high,
+			Low:        low,
+			Close:      closePrice,
+			VolumeLots: volLots,
+			AmountYuan: amountYuan,
+		})
+	}
+	if len(bars) == 0 {
+		return nil, fmt.Errorf("tencent kline: no valid bars for %s", sym)
+	}
+	sort.Slice(bars, func(i, j int) bool { return bars[i].TradeDate < bars[j].TradeDate })
+	fillKlinePctChange(bars)
+	return bars, nil
+}
+
+func formatTencentDate(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "-") {
+		if len(raw) >= 10 {
+			return raw[:10]
+		}
+		return raw
+	}
+	if len(raw) == 8 {
+		return raw[0:4] + "-" + raw[4:6] + "-" + raw[6:8]
+	}
+	return raw
+}
+
+// fillKlinePctChange computes pct_change vs the previous bar's close for ascending bars.
+func fillKlinePctChange(bars []model.KlineBar) {
+	prevClose := 0.0
+	for i := range bars {
+		if i > 0 && prevClose > 0 {
+			bars[i].PctChange = Round2((bars[i].Close - prevClose) / prevClose * 100.0)
+		} else {
+			bars[i].PctChange = 0
+		}
+		prevClose = bars[i].Close
+	}
 }

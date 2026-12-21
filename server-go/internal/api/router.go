@@ -68,6 +68,8 @@ func NewHandler(
 	// Market overview & quotes (L1)
 	mux.HandleFunc("GET /api/v1/market/overview", s.handleMarketOverview)
 	mux.HandleFunc("GET /api/v1/market/quote/{code}", s.handleMarketQuote)
+	mux.HandleFunc("GET /api/v1/market/minute/{code}", s.handleMarketMinute)
+	mux.HandleFunc("GET /api/v1/market/kline/{code}", s.handleMarketKline)
 
 	// Sentiment (intraday 1m + multi-day cycle)
 	mux.HandleFunc("GET /api/v1/sentiment/intraday", s.handleSentimentIntraday)
@@ -156,6 +158,18 @@ func isReadOnlyQuery(r *http.Request) bool {
 	return v == "true" || v == "1"
 }
 
+func isSixDigitStockCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for i := 0; i < 6; i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleMarketOverview(w http.ResponseWriter, r *http.Request) {
 	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
 	effDate := s.cal.EffectiveTradeDate(time.Now())
@@ -222,6 +236,53 @@ func (s *Server) handleMarketQuote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, qs[0])
+}
+
+func (s *Server) handleMarketMinute(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !isSixDigitStockCode(code) {
+		writeJSONError(w, http.StatusBadRequest, "stock code must be 6 digits")
+		return
+	}
+	if s.collector == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "collector unavailable")
+		return
+	}
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	resp, err := s.collector.GetIntradayMinute(r.Context(), code, reqDate, isReadOnlyQuery(r))
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleMarketKline(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if !isSixDigitStockCode(code) {
+		writeJSONError(w, http.StatusBadRequest, "stock code must be 6 digits")
+		return
+	}
+	if s.collector == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "collector unavailable")
+		return
+	}
+	days := parseQueryInt(r, "days", 320)
+	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	adjust := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("adjust")))
+	if adjust == "" {
+		adjust = "qfq"
+	}
+	if adjust != "qfq" && adjust != "none" {
+		writeJSONError(w, http.StatusBadRequest, "invalid adjust (use qfq|none)")
+		return
+	}
+	resp, err := s.collector.GetDailyKline(r.Context(), code, reqDate, days, adjust, isReadOnlyQuery(r))
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleSentimentIntraday(w http.ResponseWriter, r *http.Request) {

@@ -479,19 +479,48 @@ func (p *EastMoneyProvider) FetchIntradayAlerts(ctx context.Context, limit int) 
 			name = fmt.Sprintf("异动(%d)", evType)
 		}
 
-		// Parse approximate amount / pct from detail payload where available.
+		// Parse approximate amount / pct from detail payload where available,
+		// and render a clean readable Chinese detail instead of raw CSV floats.
 		var amountYuan, pct float64
 		parts := strings.Split(detail, ",")
+		readableDetail := detail
 		if len(parts) >= 4 {
 			switch evType {
 			case 64, 128: // volume, price, pct, amount
 				pct = Round2(parseFloat(parts[2]) * 100)
 				amountYuan = parseFloat(parts[3])
+				price := parseFloat(parts[1])
+				volShares := parseFloat(parts[0])
+				switch {
+				case price > 0 && volShares > 0:
+					readableDetail = fmt.Sprintf("%d手 · 现价 %.2f · 涨幅 %+.2f%%", int64(volShares/100), price, pct)
+				case price > 0:
+					readableDetail = fmt.Sprintf("现价 %.2f · 涨幅 %+.2f%%", price, pct)
+				}
 			case 8193, 8194, 4, 8, 16, 32: // price, shares, ?, pct
 				price := parseFloat(parts[0])
 				shares := parseFloat(parts[1])
 				amountYuan = Round2(price * shares)
 				pct = Round2(parseFloat(parts[3]) * 100)
+				switch {
+				case price > 0 && shares > 0:
+					readableDetail = fmt.Sprintf("%d手 · 现价 %.2f · 涨幅 %+.2f%%", int64(shares/100), price, pct)
+				case price > 0:
+					readableDetail = fmt.Sprintf("现价 %.2f · 涨幅 %+.2f%%", price, pct)
+				}
+			}
+		} else if len(parts) == 3 {
+			// 3-field payloads (e.g. 8201 火箭发射): pct_ratio, price, short_window_pct_ratio
+			if p0, ok0 := parseFloatStrict(parts[0]); ok0 {
+				if price, ok1 := parseFloatStrict(parts[1]); ok1 {
+					pct = Round2(p0 * 100)
+					readableDetail = fmt.Sprintf("现价 %.2f · 涨幅 %+.2f%%", price, pct)
+					if strings.TrimSpace(parts[2]) != strings.TrimSpace(parts[0]) {
+						if p2, ok2 := parseFloatStrict(parts[2]); ok2 {
+							readableDetail += fmt.Sprintf(" · 短时 %+.2f%%", Round2(p2*100))
+						}
+					}
+				}
 			}
 		}
 
@@ -502,7 +531,7 @@ func (p *EastMoneyProvider) FetchIntradayAlerts(ctx context.Context, limit int) 
 			Name:       asString(row["n"]),
 			EventType:  strconv.Itoa(evType),
 			EventName:  name,
-			Detail:     detail,
+			Detail:     readableDetail,
 			AmountYuan: amountYuan,
 			PctChange:  pct,
 			Source:     "eastmoney",
@@ -624,6 +653,18 @@ func optionalFloat(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func parseFloatStrict(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "-" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 func asFloat(v any) float64 {

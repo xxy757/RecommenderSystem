@@ -77,6 +77,7 @@ func (s *ColdStore) migrate() error {
 		universeSchema,
 	}
 	stmts = append(stmts, indicatorSchema...)
+	stmts = append(stmts, klineSchema...)
 	stmts = append(stmts,
 		`CREATE TABLE IF NOT EXISTS hub_indices_daily (
 			trade_date TEXT NOT NULL,

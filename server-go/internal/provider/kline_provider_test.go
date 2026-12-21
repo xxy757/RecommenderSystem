@@ -1,0 +1,495 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stockadvisor/server-go/internal/model"
+)
+
+func TestTencentChartMinuteAndKlineParse(t *testing.T) {
+	mux := http.NewServeMux()
+	var gotMinuteCode, gotKlineParam string
+	mux.HandleFunc("/appstock/app/minute/query", func(w http.ResponseWriter, r *http.Request) {
+		gotMinuteCode = r.URL.Query().Get("code")
+		_, _ = w.Write([]byte(`{"code":0,"data":{"sz000001":{"data":{"date":"20261221","data":["0930 12.16 100 121600","0931 12.18 200 243600"]},"qt":{"sz000001":["51","平安银行","000001","12.16","12.15"]}}}}`))
+	})
+	mux.HandleFunc("/appstock/app/fqkline/get", func(w http.ResponseWriter, r *http.Request) {
+		gotKlineParam = r.URL.Query().Get("param")
+		// Intentionally unsorted to verify ascending sort; Tencent order is [date, open, close, high, low, volume].
+		_, _ = w.Write([]byte(`{"code":0,"data":{"sz000001":{"qfqday":[["2026-12-09","10.25","10.50","10.60","10.20","2000"],["2026-12-08","10.00","10.20","10.30","9.90","1000"]]}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tp := NewTencentProvider("http://unused")
+	tp.SetIFZQBaseURL(srv.URL)
+
+	ctx := context.Background()
+	points, preClose, tradeDate, source, err := tp.FetchMinute(ctx, "000001")
+	if err != nil {
+		t.Fatalf("FetchMinute: %v", err)
+	}
+	if gotMinuteCode != "sz000001" {
+		t.Fatalf("minute code param = %q, want sz000001", gotMinuteCode)
+	}
+	if preClose != 12.15 || tradeDate != "2026-12-21" || source != "tencent" {
+		t.Fatalf("minute meta mismatch: preClose=%v tradeDate=%q source=%q", preClose, tradeDate, source)
+	}
+	if len(points) != 2 {
+		t.Fatalf("minute points len=%d, want 2", len(points))
+	}
+	if points[0].Time != "09:30" || points[0].Price != 12.16 || points[0].AvgPrice != 12.16 ||
+		points[0].VolumeLots != 100 || points[0].AmountYuan != 121600 {
+		t.Fatalf("point[0] mismatch: %+v", points[0])
+	}
+	if points[1].Time != "09:31" || points[1].Price != 12.18 || points[1].AvgPrice != 12.18 ||
+		points[1].VolumeLots != 100 || points[1].AmountYuan != 122000 {
+		t.Fatalf("point[1] mismatch: %+v", points[1])
+	}
+
+	bars, ksource, err := tp.FetchDailyKline(ctx, "000001", 320, "qfq")
+	if err != nil {
+		t.Fatalf("FetchDailyKline: %v", err)
+	}
+	if gotKlineParam != "sz000001,day,,,320,qfq" {
+		t.Fatalf("kline param = %q", gotKlineParam)
+	}
+	if ksource != "tencent" || len(bars) != 2 {
+		t.Fatalf("kline source/len mismatch: source=%q len=%d", ksource, len(bars))
+	}
+	if bars[0].TradeDate != "2026-12-08" || bars[0].Open != 10.00 || bars[0].Close != 10.20 ||
+		bars[0].High != 10.30 || bars[0].Low != 9.90 || bars[0].VolumeLots != 1000 || bars[0].PctChange != 0 {
+		t.Fatalf("bar[0] mismatch: %+v", bars[0])
+	}
+	if bars[1].TradeDate != "2026-12-09" || bars[1].Open != 10.25 || bars[1].Close != 10.50 ||
+		bars[1].High != 10.60 || bars[1].Low != 10.20 || bars[1].PctChange != 2.94 {
+		t.Fatalf("bar[1] mismatch: %+v", bars[1])
+	}
+}
+
+func buildTDXMinuteBody() []byte {
+	var buf bytes.Buffer
+	writeU16(&buf, 2) // 2 minute slots
+	writeU16(&buf, 0) // reserved
+	// point 1: price 12.16 (raw 1216), reversed 0, vol 100
+	writeVar(&buf, 1216)
+	writeVar(&buf, 0)
+	writeVar(&buf, 100)
+	// point 2: price 12.18 (raw 1218 -> delta 2), reversed 0, vol 100
+	writeVar(&buf, 2)
+	writeVar(&buf, 0)
+	writeVar(&buf, 100)
+	return buf.Bytes()
+}
+
+func buildTDXDailyBarsBody() []byte {
+	var buf bytes.Buffer
+	writeU16(&buf, 2)
+	// bar 1: 2026-12-08 open 10.00 close 10.20 high 10.30 low 9.90 vol 1000 amount 1020000
+	writeU32(&buf, 20261208)
+	writeVar(&buf, 10000)
+	writeVar(&buf, 200)
+	writeVar(&buf, 300)
+	writeVar(&buf, -100)
+	writeU32(&buf, EncodeVolume(1000))
+	writeU32(&buf, EncodeVolume(1020000))
+	// bar 2: 2026-12-09 open 10.25 close 10.50 high 10.60 low 10.20 vol 2000 amount 2100000
+	writeU32(&buf, 20261209)
+	writeVar(&buf, 50)
+	writeVar(&buf, 250)
+	writeVar(&buf, 350)
+	writeVar(&buf, -50)
+	writeU32(&buf, EncodeVolume(2000))
+	writeU32(&buf, EncodeVolume(2100000))
+	return buf.Bytes()
+}
+
+type klineMockTDX struct {
+	ln   net.Listener
+	addr string
+
+	mu           sync.Mutex
+	minuteCalls  int
+	klineCalls   int
+	quoteCalls   int
+	minuteBody   []byte
+	klineBody    []byte
+	failMinute   bool
+	failKline    bool
+	emptyMinute  bool
+	emptyKline   bool
+	lastCategory uint16
+	lastCount    uint16
+}
+
+func startKlineMockTDX(t *testing.T, cfg *klineMockTDX) *klineMockTDX {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen kline mock tdx: %v", err)
+	}
+	if cfg == nil {
+		cfg = &klineMockTDX{}
+	}
+	cfg.ln = ln
+	cfg.addr = ln.Addr().String()
+	if cfg.minuteBody == nil {
+		cfg.minuteBody = buildTDXMinuteBody()
+	}
+	if cfg.klineBody == nil {
+		cfg.klineBody = buildTDXDailyBarsBody()
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go cfg.handleConn(conn)
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close() })
+	return cfg
+}
+
+func (s *klineMockTDX) handleConn(conn net.Conn) {
+	defer conn.Close()
+	for {
+		head := make([]byte, 12)
+		if _, err := io.ReadFull(conn, head); err != nil {
+			return
+		}
+		if head[0] != 0x0c {
+			return
+		}
+		cmd := binary.LittleEndian.Uint16(head[10:12])
+		switch cmd {
+		case 0x000d, 0x0fdb:
+			bodyLen := int(binary.LittleEndian.Uint16(head[6:8])) - 2
+			if bodyLen > 0 {
+				if _, err := io.ReadFull(conn, make([]byte, bodyLen)); err != nil {
+					return
+				}
+			}
+			frame, _ := EncodeResponseFrame([]byte{0x00, 0x00, 0x00, 0x00}, false)
+			if writeAll(conn, frame) != nil {
+				return
+			}
+		case 0x053e:
+			rest := make([]byte, 10)
+			if _, err := io.ReadFull(conn, rest); err != nil {
+				return
+			}
+			req := append(append([]byte(nil), head...), rest...)
+			count := int(binary.LittleEndian.Uint16(req[20:22]))
+			secBody := make([]byte, count*7)
+			if _, err := io.ReadFull(conn, secBody); err != nil {
+				return
+			}
+			s.mu.Lock()
+			s.quoteCalls++
+			s.mu.Unlock()
+			var buf bytes.Buffer
+			buf.Write([]byte{0x01, 0x02})
+			writeU16(&buf, uint16(count))
+			for i := 0; i < count; i++ {
+				off := i * 7
+				market := int(secBody[off])
+				code := string(secBody[off+1 : off+7])
+				q, ok := defaultMockQuotes()[mockQuoteKey{Market: market, Code: code}]
+				if !ok {
+					q = fallbackMockQuote(TDXSecurity{Market: market, Code: code})
+				}
+				encodeMockQuote(&buf, market, code, q)
+			}
+			frame, _ := EncodeResponseFrame(buf.Bytes(), false)
+			if writeAll(conn, frame) != nil {
+				return
+			}
+		case 0x051d:
+			rest := make([]byte, 12)
+			if _, err := io.ReadFull(conn, rest); err != nil {
+				return
+			}
+			s.mu.Lock()
+			s.minuteCalls++
+			body := s.minuteBody
+			fail := s.failMinute
+			empty := s.emptyMinute
+			s.mu.Unlock()
+			if fail {
+				return
+			}
+			if empty {
+				body = []byte{0x00, 0x00, 0x00, 0x00}
+			}
+			frame, _ := EncodeResponseFrame(body, false)
+			if writeAll(conn, frame) != nil {
+				return
+			}
+		case 0x052d:
+			rest := make([]byte, 26)
+			if _, err := io.ReadFull(conn, rest); err != nil {
+				return
+			}
+			req := append(append([]byte(nil), head...), rest...)
+			s.mu.Lock()
+			s.klineCalls++
+			s.lastCategory = binary.LittleEndian.Uint16(req[20:22])
+			s.lastCount = binary.LittleEndian.Uint16(req[26:28])
+			body := s.klineBody
+			fail := s.failKline
+			empty := s.emptyKline
+			s.mu.Unlock()
+			if fail {
+				return
+			}
+			if empty {
+				body = []byte{0x00, 0x00}
+			}
+			frame, _ := EncodeResponseFrame(body, false)
+			if writeAll(conn, frame) != nil {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (s *klineMockTDX) counts() (minute, kline, quote int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.minuteCalls, s.klineCalls, s.quoteCalls
+}
+
+func TestTDXCodecMinuteAndDailyBars(t *testing.T) {
+	minReq, err := BuildGetMinuteTimeDataRequest(TDXMarketSZ, "000001")
+	if err != nil || len(minReq) != 24 {
+		t.Fatalf("minute request build: len=%d err=%v", len(minReq), err)
+	}
+	if minReq[0] != 0x0c || minReq[5] != 0x01 || binary.LittleEndian.Uint16(minReq[10:12]) != 0x051d ||
+		binary.LittleEndian.Uint16(minReq[12:14]) != TDXMarketSZ || string(minReq[14:20]) != "000001" {
+		t.Fatalf("unexpected minute request header: %x", minReq)
+	}
+
+	barReq, err := BuildGetSecurityBarsRequest(TDXMarketSH, "600519", 9, 0, 320)
+	if err != nil || len(barReq) != 38 {
+		t.Fatalf("bars request build: len=%d err=%v", len(barReq), err)
+	}
+	if barReq[0] != 0x0c || barReq[5] != 0x01 || binary.LittleEndian.Uint16(barReq[10:12]) != 0x052d ||
+		binary.LittleEndian.Uint16(barReq[12:14]) != TDXMarketSH || string(barReq[14:20]) != "600519" ||
+		binary.LittleEndian.Uint16(barReq[20:22]) != 9 || binary.LittleEndian.Uint16(barReq[26:28]) != 320 {
+		t.Fatalf("unexpected bars request header: %x", barReq)
+	}
+
+	points, err := ParseGetMinuteTimeData(buildTDXMinuteBody())
+	if err != nil || len(points) != 2 {
+		t.Fatalf("ParseGetMinuteTimeData: len=%d err=%v", len(points), err)
+	}
+	if points[0].Time != "09:31" || points[0].Price != 12.16 || points[0].AvgPrice != 12.16 ||
+		points[0].VolumeLots != 100 || points[0].AmountYuan != 121600 {
+		t.Fatalf("tdx point[0] mismatch: %+v", points[0])
+	}
+	if points[1].Time != "09:32" || points[1].Price != 12.18 || points[1].AvgPrice != 12.17 ||
+		points[1].VolumeLots != 100 || points[1].AmountYuan != 121800 {
+		t.Fatalf("tdx point[1] mismatch: %+v", points[1])
+	}
+
+	bars, err := ParseGetSecurityBars(buildTDXDailyBarsBody(), 9)
+	if err != nil || len(bars) != 2 {
+		t.Fatalf("ParseGetSecurityBars: len=%d err=%v", len(bars), err)
+	}
+	if bars[0].TradeDate != "2026-12-08" || bars[0].Open != 10.00 || bars[0].Close != 10.20 ||
+		bars[0].High != 10.30 || bars[0].Low != 9.90 || bars[0].VolumeLots != 1000 ||
+		!almostEqual(bars[0].AmountYuan, 1020000, 100) || bars[0].PctChange != 0 {
+		t.Fatalf("tdx bar[0] mismatch: %+v", bars[0])
+	}
+	if bars[1].TradeDate != "2026-12-09" || bars[1].Open != 10.25 || bars[1].Close != 10.50 ||
+		bars[1].High != 10.60 || bars[1].Low != 10.20 || bars[1].VolumeLots != 2000 ||
+		!almostEqual(bars[1].AmountYuan, 2100000, 100) || bars[1].PctChange != 2.94 {
+		t.Fatalf("tdx bar[1] mismatch: %+v", bars[1])
+	}
+}
+
+func TestTDXProviderFetchMinuteAndKline(t *testing.T) {
+	mock := startKlineMockTDX(t, nil)
+	tdx := NewTDXProvider([]string{mock.addr}, 2*time.Second)
+	ctx := context.Background()
+
+	points, preClose, tradeDate, source, err := tdx.FetchMinute(ctx, "000001")
+	if err != nil {
+		t.Fatalf("TDX FetchMinute: %v", err)
+	}
+	if preClose != 12.18 || tradeDate != "2026-12-08" || source != "tdx" || len(points) != 2 {
+		t.Fatalf("TDX minute meta mismatch: preClose=%v date=%q source=%q points=%d", preClose, tradeDate, source, len(points))
+	}
+
+	bars, ksource, err := tdx.FetchDailyKline(ctx, "000001", 320, "qfq")
+	if err != nil {
+		t.Fatalf("TDX FetchDailyKline: %v", err)
+	}
+	if ksource != "tdx" || len(bars) != 2 {
+		t.Fatalf("TDX kline mismatch: source=%q len=%d", ksource, len(bars))
+	}
+	mock.mu.Lock()
+	lastCat, lastCount := mock.lastCategory, mock.lastCount
+	mock.mu.Unlock()
+	if lastCat != 9 || lastCount != 320 {
+		t.Fatalf("TDX bars request category=%d count=%d, want 9/320", lastCat, lastCount)
+	}
+	mc, kc, qc := mock.counts()
+	if mc != 1 || kc != 1 || qc != 1 {
+		t.Fatalf("TDX call counts minute=%d kline=%d quote=%d, want 1/1/1", mc, kc, qc)
+	}
+}
+
+type emptyChartQuoteProvider struct {
+	minuteCalls int
+	klineCalls  int
+}
+
+func (p *emptyChartQuoteProvider) Name() string { return "empty_chart" }
+func (p *emptyChartQuoteProvider) Health() model.ProviderHealth {
+	return model.ProviderHealth{Name: "empty_chart", Status: "ok"}
+}
+func (p *emptyChartQuoteProvider) FetchQuotes(context.Context, []string) ([]model.StockQuote, error) {
+	return nil, nil
+}
+func (p *emptyChartQuoteProvider) FetchIndices(context.Context) ([]model.IndexQuote, error) {
+	return nil, nil
+}
+func (p *emptyChartQuoteProvider) FetchMinute(context.Context, string) ([]model.MinutePoint, float64, string, string, error) {
+	p.minuteCalls++
+	return []model.MinutePoint{}, 0, "", "empty_chart", nil
+}
+func (p *emptyChartQuoteProvider) FetchDailyKline(context.Context, string, int, string) ([]model.KlineBar, string, error) {
+	p.klineCalls++
+	return []model.KlineBar{}, "empty_chart", nil
+}
+
+func TestFailoverChartDataModes(t *testing.T) {
+	ctx := context.Background()
+
+	// Primary Tencent fails with HTTP 500 -> auto falls back to TDX.
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer failSrv.Close()
+	primary := NewTencentProvider(failSrv.URL)
+	primary.SetIFZQBaseURL(failSrv.URL)
+
+	mockAuto := startKlineMockTDX(t, nil)
+	backupAuto := NewTDXProvider([]string{mockAuto.addr}, 2*time.Second)
+	foAuto := NewFailoverQuoteProvider(primary, backupAuto, FailoverAuto)
+
+	points, _, _, src, err := foAuto.FetchMinute(ctx, "000001")
+	if err != nil || len(points) != 2 || src != "tdx" {
+		t.Fatalf("auto minute failover: err=%v len=%d src=%q", err, len(points), src)
+	}
+	bars, bsrc, err := foAuto.FetchDailyKline(ctx, "000001", 320, "qfq")
+	if err != nil || len(bars) != 2 || bsrc != "tdx" {
+		t.Fatalf("auto kline failover: err=%v len=%d src=%q", err, len(bars), bsrc)
+	}
+
+	// Empty primary response (no error) also falls back to TDX.
+	emptyPrimary := &emptyChartQuoteProvider{}
+	mockEmpty := startKlineMockTDX(t, nil)
+	backupEmpty := NewTDXProvider([]string{mockEmpty.addr}, 2*time.Second)
+	foEmpty := NewFailoverQuoteProvider(emptyPrimary, backupEmpty, FailoverAuto)
+	pts, _, _, src, err := foEmpty.FetchMinute(ctx, "000001")
+	if err != nil || len(pts) != 2 || src != "tdx" {
+		t.Fatalf("empty primary minute fallback: err=%v len=%d src=%q", err, len(pts), src)
+	}
+	kbars, ksrc, err := foEmpty.FetchDailyKline(ctx, "000001", 320, "qfq")
+	if err != nil || len(kbars) != 2 || ksrc != "tdx" {
+		t.Fatalf("empty primary kline fallback: err=%v len=%d src=%q", err, len(kbars), ksrc)
+	}
+	if emptyPrimary.minuteCalls != 1 || emptyPrimary.klineCalls != 1 {
+		t.Fatalf("empty primary calls minute=%d kline=%d, want 1/1", emptyPrimary.minuteCalls, emptyPrimary.klineCalls)
+	}
+
+	// tdx_only never touches primary.
+	countingPrimary := &emptyChartQuoteProvider{}
+	mockOnly := startKlineMockTDX(t, nil)
+	backupOnly := NewTDXProvider([]string{mockOnly.addr}, 2*time.Second)
+	foTDX := NewFailoverQuoteProvider(countingPrimary, backupOnly, FailoverTDXOnly)
+	if pts, _, _, _, err := foTDX.FetchMinute(ctx, "000001"); err != nil || len(pts) != 2 {
+		t.Fatalf("tdx_only minute: err=%v len=%d", err, len(pts))
+	}
+	if _, _, err := foTDX.FetchDailyKline(ctx, "000001", 320, "qfq"); err != nil {
+		t.Fatalf("tdx_only kline: %v", err)
+	}
+	if countingPrimary.minuteCalls != 0 || countingPrimary.klineCalls != 0 {
+		t.Fatalf("tdx_only touched primary: minute=%d kline=%d", countingPrimary.minuteCalls, countingPrimary.klineCalls)
+	}
+
+	// off uses primary only and propagates its failure without calling TDX.
+	failPrimaryOff := NewTencentProvider(failSrv.URL)
+	failPrimaryOff.SetIFZQBaseURL(failSrv.URL)
+	mockOff := startKlineMockTDX(t, nil)
+	backupOff := NewTDXProvider([]string{mockOff.addr}, 2*time.Second)
+	foOff := NewFailoverQuoteProvider(failPrimaryOff, backupOff, FailoverOff)
+	if _, _, _, _, err := foOff.FetchMinute(ctx, "000001"); err == nil {
+		t.Fatal("off mode minute: expected primary error")
+	}
+	if _, _, err := foOff.FetchDailyKline(ctx, "000001", 320, "qfq"); err == nil {
+		t.Fatal("off mode kline: expected primary error")
+	}
+	mc, kc, _ := mockOff.counts()
+	if mc != 0 || kc != 0 {
+		t.Fatalf("off mode called TDX backup: minute=%d kline=%d", mc, kc)
+	}
+
+	// Primary success keeps primary source in auto mode.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/appstock/app/minute/query", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"sz000001":{"data":{"date":"20261221","data":["0930 12.16 100 121600"]},"qt":{"sz000001":["51","平安银行","000001","12.16","12.15"]}}}}`))
+	})
+	mux.HandleFunc("/appstock/app/fqkline/get", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"sz000001":{"qfqday":[["2026-12-08","10.00","10.20","10.30","9.90","1000"]]}}}`))
+	})
+	okSrv := httptest.NewServer(mux)
+	defer okSrv.Close()
+	okPrimary := NewTencentProvider("http://unused")
+	okPrimary.SetIFZQBaseURL(okSrv.URL)
+	mockOK := startKlineMockTDX(t, nil)
+	backupOK := NewTDXProvider([]string{mockOK.addr}, 2*time.Second)
+	foOK := NewFailoverQuoteProvider(okPrimary, backupOK, FailoverAuto)
+	pts, _, _, src, err = foOK.FetchMinute(ctx, "000001")
+	if err != nil || len(pts) != 1 || src != "tencent" {
+		t.Fatalf("auto primary success minute: err=%v len=%d src=%q", err, len(pts), src)
+	}
+	bars, src, err = foOK.FetchDailyKline(ctx, "000001", 320, "qfq")
+	if err != nil || len(bars) != 1 || src != "tencent" {
+		t.Fatalf("auto primary success kline: err=%v len=%d src=%q", err, len(bars), src)
+	}
+	mc, kc, _ = mockOK.counts()
+	if mc != 0 || kc != 0 {
+		t.Fatalf("auto primary success called TDX backup: minute=%d kline=%d", mc, kc)
+	}
+
+	// Both fail surfaces a combined error.
+	mockFail := startKlineMockTDX(t, &klineMockTDX{failMinute: true, failKline: true})
+	backupFail := NewTDXProvider([]string{mockFail.addr}, 500*time.Millisecond)
+	failPrimaryBoth := NewTencentProvider(failSrv.URL)
+	failPrimaryBoth.SetIFZQBaseURL(failSrv.URL)
+	foBoth := NewFailoverQuoteProvider(failPrimaryBoth, backupFail, FailoverAuto)
+	if _, _, _, _, err := foBoth.FetchMinute(ctx, "000001"); err == nil || !strings.Contains(err.Error(), "failover failed") {
+		t.Fatalf("both-fail minute error = %v", err)
+	}
+	if _, _, err := foBoth.FetchDailyKline(ctx, "000001", 320, "qfq"); err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "failover failed") {
+		t.Fatalf("both-fail kline error = %v", err)
+	}
+}

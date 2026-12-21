@@ -103,6 +103,13 @@ func (h *HotStore) SetPhase(tradeDate, phase string) {
 	h.phase = phase
 }
 
+// Phase returns the current market lifecycle phase ("closed", "morning", "afternoon", ...).
+func (h *HotStore) Phase() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.phase
+}
+
 func (h *HotStore) SetWatchlist(codes []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -493,6 +500,46 @@ func (h *HotStore) RecordSentimentMinute(timeLabel string) model.SentimentPoint 
 	return pt
 }
 
+// sealPointTime extracts HH:MM:SS from a quote timestamp when available,
+// otherwise falls back to the Shanghai wall clock.
+func sealPointTime(quoteTime string, now time.Time) string {
+	raw := strings.TrimSpace(quoteTime)
+	if len(raw) >= 14 {
+		head := raw[:14]
+		allDigits := true
+		for i := 0; i < len(head); i++ {
+			if head[i] < '0' || head[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return head[8:10] + ":" + head[10:12] + ":" + head[12:14]
+		}
+	}
+	// Support "YYYY-MM-DD HHMMSS" or "YYYY-MM-DD HH:MM:SS" legacy quote timestamps.
+	if len(raw) >= 17 && (raw[10] == ' ' || raw[10] == 'T') {
+		rest := raw[11:]
+		if len(rest) >= 8 && rest[2] == ':' && rest[5] == ':' {
+			return rest[:8]
+		}
+		if len(rest) >= 6 {
+			digits := rest[:6]
+			ok := true
+			for i := 0; i < len(digits); i++ {
+				if digits[i] < '0' || digits[i] > '9' {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return digits[0:2] + ":" + digits[2:4] + ":" + digits[4:6]
+			}
+		}
+	}
+	return now.Format("15:04:05")
+}
+
 // UpdateFocusStockData updates L3 5-level seal trajectory + tick-by-tick large orders for one focus stock.
 func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks []model.FocusTick) *model.FocusStockState {
 	h.mu.Lock()
@@ -535,7 +582,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 			fs.SealFloatRatio = math.Round(fs.Bid1SealYuan/q.FloatMarketCapYuan*10000) / 10000
 		}
 		sp := model.SealPoint{
-			Time:           now.Format("15:04:05"),
+			Time:           sealPointTime(q.QuoteTime, now),
 			Price:          q.Price,
 			PctChange:      q.PctChange,
 			Bid1Price:      q.Bids[0].Price,
@@ -545,9 +592,22 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 			Ask1VolumeLots: q.Asks[0].VolumeLots,
 			IsSealed:       model.IsAtLimitUp(*q),
 		}
-		fs.SealHistory = append(fs.SealHistory, sp)
-		if len(fs.SealHistory) > maxFocusSealPts {
-			fs.SealHistory = fs.SealHistory[len(fs.SealHistory)-maxFocusSealPts:]
+		shouldAppend := true
+		if h.phase == "closed" && len(fs.SealHistory) > 0 {
+			// Post-close manual refreshes must update the latest book/ticks but
+			// never append evening wall-clock points to the intraday trajectory.
+			shouldAppend = false
+		} else if n := len(fs.SealHistory); n > 0 {
+			last := fs.SealHistory[n-1]
+			if last.Time == sp.Time && last.Bid1AmountYuan == sp.Bid1AmountYuan && last.Price == sp.Price {
+				shouldAppend = false
+			}
+		}
+		if shouldAppend {
+			fs.SealHistory = append(fs.SealHistory, sp)
+			if len(fs.SealHistory) > maxFocusSealPts {
+				fs.SealHistory = fs.SealHistory[len(fs.SealHistory)-maxFocusSealPts:]
+			}
 		}
 		h.quotes[code] = qCopy
 	}

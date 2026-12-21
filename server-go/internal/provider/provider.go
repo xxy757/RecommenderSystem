@@ -37,6 +37,13 @@ type HubDataProvider interface {
 	FetchStockTicks(ctx context.Context, code string, tradeDate string, limit int, largeThreshold float64) ([]model.FocusTick, error)
 }
 
+// ChartDataProvider is the optional capability for intraday minute charts and daily K-lines.
+// Implementations may be primary (Tencent) or backup (TDX TCP).
+type ChartDataProvider interface {
+	FetchMinute(ctx context.Context, code string) (points []model.MinutePoint, preClose float64, tradeDate string, source string, err error)
+	FetchDailyKline(ctx context.Context, code string, days int, adjust string) (bars []model.KlineBar, source string, err error)
+}
+
 // CircuitBreaker tracks provider health and backs off when upstream rate-limits or fails.
 type CircuitBreaker struct {
 	mu               sync.Mutex

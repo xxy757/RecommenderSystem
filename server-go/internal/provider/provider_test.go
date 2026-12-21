@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +180,69 @@ func TestEastMoneyPoolRejectsMalformedAndAcceptsExplicitEmpty(t *testing.T) {
 				t.Fatalf("expected explicit empty success, got items=%+v err=%v", items, err)
 			}
 		})
+	}
+}
+
+func TestEastMoneyIntradayAlertsThreeAndFourFieldFormatting(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/getAllStockChanges", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"allstock":[
+			{"tm":93501,"c":"300750","m":0,"n":"宁德时代","t":8201,"i":"0.099682,10.37000,0.099682"},
+			{"tm":93502,"c":"000001","m":0,"n":"平安银行","t":8202,"i":"0.051234,12.34000,0.061234"},
+			{"tm":93503,"c":"600519","m":1,"n":"贵州茅台","t":8193,"i":"1500.00,20000,1500.00,0.020000"},
+			{"tm":93504,"c":"002164","m":0,"n":"宁波东力","t":64,"i":"516800,25.08,0.100000,12961344"}
+		]}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	em := NewEastMoneyProvider(srv.URL, srv.URL, 1*time.Millisecond)
+	alerts, err := em.FetchIntradayAlerts(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("FetchIntradayAlerts: %v", err)
+	}
+	if len(alerts) != 4 {
+		t.Fatalf("alerts len = %d, want 4", len(alerts))
+	}
+
+	rocket := alerts[0]
+	if rocket.EventName != "火箭发射" || rocket.PctChange != 9.97 {
+		t.Fatalf("8201 parse mismatch: %+v", rocket)
+	}
+	if rocket.Detail != "现价 10.37 · 涨幅 +9.97%" {
+		t.Fatalf("8201 detail = %q", rocket.Detail)
+	}
+	if strings.Contains(rocket.Detail, ",") || strings.Contains(rocket.Detail, "0.099") {
+		t.Fatalf("8201 detail leaked raw csv: %q", rocket.Detail)
+	}
+
+	rebound := alerts[1]
+	if rebound.EventName != "快速反弹" || rebound.PctChange != 5.12 {
+		t.Fatalf("8202 parse mismatch: %+v", rebound)
+	}
+	if !strings.Contains(rebound.Detail, "现价 12.34") || !strings.Contains(rebound.Detail, "涨幅 +5.12%") ||
+		!strings.Contains(rebound.Detail, "短时 +6.12%") {
+		t.Fatalf("8202 detail = %q", rebound.Detail)
+	}
+
+	bigBuy := alerts[2]
+	if bigBuy.PctChange != 2.0 || bigBuy.AmountYuan != 30000000 {
+		t.Fatalf("8193 parse mismatch: %+v", bigBuy)
+	}
+	if !strings.Contains(bigBuy.Detail, "现价 1500.00") || !strings.Contains(bigBuy.Detail, "涨幅 +2.00%") {
+		t.Fatalf("8193 detail = %q", bigBuy.Detail)
+	}
+
+	seal := alerts[3]
+	if seal.PctChange != 10.0 || seal.AmountYuan != 12961344 {
+		t.Fatalf("64 parse mismatch: %+v", seal)
+	}
+	if !strings.Contains(seal.Detail, "现价 25.08") || !strings.Contains(seal.Detail, "涨幅 +10.00%") {
+		t.Fatalf("64 detail = %q", seal.Detail)
+	}
+	for _, a := range alerts {
+		if strings.Contains(a.Detail, ",") {
+			t.Fatalf("detail still contains raw csv for %s: %q", a.EventName, a.Detail)
+		}
 	}
 }

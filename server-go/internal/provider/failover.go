@@ -68,6 +68,7 @@ func combinedFailoverError(primaryName string, primaryErr error, backupName stri
 }
 
 var _ QuoteProvider = (*FailoverQuoteProvider)(nil)
+var _ ChartDataProvider = (*FailoverQuoteProvider)(nil)
 
 // FailoverQuoteProvider wraps a primary QuoteProvider and automatically falls
 // back to TDXProvider for L1 + 5-level quotes and indices according to mode.
@@ -191,6 +192,90 @@ func (f *FailoverQuoteProvider) FetchIndices(ctx context.Context) ([]model.Index
 			return nil, combinedFailoverError(f.primary.Name(), err, f.backup.Name(), berr)
 		}
 		return bindices, nil
+	}
+}
+
+// FetchMinute fetches intraday minute points with mode-controlled primary -> TDX failover.
+func (f *FailoverQuoteProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
+	primaryChart, hasPrimary := f.primary.(ChartDataProvider)
+	switch NormalizeFailoverMode(f.mode) {
+	case FailoverOff:
+		if !hasPrimary {
+			return nil, 0, "", "", errors.New("failover: primary chart provider not configured")
+		}
+		return primaryChart.FetchMinute(ctx, code)
+	case FailoverTDXOnly:
+		if f.backup == nil {
+			return nil, 0, "", "", errors.New("failover: tdx backup provider not configured")
+		}
+		return f.backup.FetchMinute(ctx, code)
+	default:
+		if !hasPrimary {
+			if f.backup == nil {
+				return nil, 0, "", "", errors.New("failover: no chart providers configured")
+			}
+			return f.backup.FetchMinute(ctx, code)
+		}
+		points, preClose, tradeDate, source, err := primaryChart.FetchMinute(ctx, code)
+		if err == nil && len(points) > 0 {
+			return points, preClose, tradeDate, source, nil
+		}
+		if f.backup == nil {
+			if err != nil {
+				return nil, 0, "", "", err
+			}
+			return points, preClose, tradeDate, source, nil
+		}
+		if err == nil {
+			err = errors.New("primary returned empty minute points")
+		}
+		bpoints, bpreClose, btradeDate, bsource, berr := f.backup.FetchMinute(ctx, code)
+		if berr != nil {
+			return nil, 0, "", "", combinedFailoverError(f.Name(), err, f.backup.Name(), berr)
+		}
+		return bpoints, bpreClose, btradeDate, bsource, nil
+	}
+}
+
+// FetchDailyKline fetches daily K-lines with mode-controlled primary -> TDX failover.
+func (f *FailoverQuoteProvider) FetchDailyKline(ctx context.Context, code string, days int, adjust string) ([]model.KlineBar, string, error) {
+	primaryChart, hasPrimary := f.primary.(ChartDataProvider)
+	switch NormalizeFailoverMode(f.mode) {
+	case FailoverOff:
+		if !hasPrimary {
+			return nil, "", errors.New("failover: primary chart provider not configured")
+		}
+		return primaryChart.FetchDailyKline(ctx, code, days, adjust)
+	case FailoverTDXOnly:
+		if f.backup == nil {
+			return nil, "", errors.New("failover: tdx backup provider not configured")
+		}
+		return f.backup.FetchDailyKline(ctx, code, days, adjust)
+	default:
+		if !hasPrimary {
+			if f.backup == nil {
+				return nil, "", errors.New("failover: no chart providers configured")
+			}
+			return f.backup.FetchDailyKline(ctx, code, days, adjust)
+		}
+		bars, source, err := primaryChart.FetchDailyKline(ctx, code, days, adjust)
+		if err == nil && len(bars) > 0 {
+			return bars, source, nil
+		}
+		if f.backup == nil {
+			if err != nil {
+				return nil, "", err
+			}
+			return bars, source, nil
+		}
+		if err == nil {
+			err = errors.New("primary returned empty daily klines")
+		}
+		bars, bsource, berr := f.backup.FetchDailyKline(ctx, code, days, adjust)
+		if berr != nil {
+			return nil, "", combinedFailoverError(f.Name(), err, f.backup.Name(), berr)
+		}
+		return bars, bsource, nil
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -724,4 +725,197 @@ func tdxSecurityFromCode(raw string) (TDXSecurity, bool) {
 	default:
 		return TDXSecurity{}, false
 	}
+}
+
+// BuildGetMinuteTimeDataRequest builds a TDX cmd 0x051d intraday minute chart request frame.
+func BuildGetMinuteTimeDataRequest(market int, code string) ([]byte, error) {
+	if len(code) != 6 {
+		return nil, fmt.Errorf("tdx: invalid code %q", code)
+	}
+	pkt := make([]byte, 24)
+	copy(pkt[0:6], []byte{0x0c, 0x02, 0x00, 0x00, 0x00, 0x01})
+	binary.LittleEndian.PutUint16(pkt[6:8], 14)
+	binary.LittleEndian.PutUint16(pkt[8:10], 14)
+	binary.LittleEndian.PutUint16(pkt[10:12], 0x051d)
+	binary.LittleEndian.PutUint16(pkt[12:14], uint16(market))
+	copy(pkt[14:20], code)
+	return pkt, nil
+}
+
+// ParseGetMinuteTimeData parses a TDX 0x051d minute response into MinutePoints.
+// TDX returns 240 (or 241) minute slots with delta-encoded prices (in 1/100 yuan) and volume.
+func ParseGetMinuteTimeData(body []byte) ([]model.MinutePoint, error) {
+	if len(body) < 4 {
+		return nil, fmt.Errorf("tdx: short minute body (%d bytes)", len(body))
+	}
+	n := int(binary.LittleEndian.Uint16(body[0:2]))
+	pos := 4 // skip count + 2 reserved bytes
+	points := make([]model.MinutePoint, 0, n)
+	lastPriceRaw := int64(0)
+	var cumVol int64
+	var cumAmount float64
+	for i := 0; i < n; i++ {
+		priceDelta, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		if _, next, err = ReadVarInt(body, pos); err != nil { // reversed1
+			return nil, err
+		}
+		pos = next
+		vol, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		lastPriceRaw += priceDelta
+		price := float64(lastPriceRaw) / 100.0
+		if vol < 0 {
+			vol = 0
+		}
+		amount := Round2(price * float64(vol) * 100.0)
+		cumVol += vol
+		cumAmount += amount
+		avgPrice := price
+		if cumVol > 0 && cumAmount > 0 {
+			avgPrice = Round2(cumAmount / (float64(cumVol) * 100.0))
+		}
+		points = append(points, model.MinutePoint{
+			Time:       tdxMinuteLabel(i, n),
+			Price:      price,
+			AvgPrice:   avgPrice,
+			VolumeLots: vol,
+			AmountYuan: amount,
+		})
+	}
+	return points, nil
+}
+
+// tdxMinuteLabel maps a TDX minute slot index to an A-share HH:MM trading minute label.
+// Standard TDX returns 240 slots: 09:31-11:30 (120) + 13:01-15:00 (120).
+// Some servers include a 09:30 opening point making 241 slots.
+func tdxMinuteLabel(idx, total int) string {
+	if total == 241 {
+		if idx == 0 {
+			return "09:30"
+		}
+		idx--
+	}
+	var minutes int
+	if idx < 120 {
+		minutes = 9*60 + 31 + idx
+	} else {
+		minutes = 13*60 + 1 + (idx - 120)
+	}
+	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
+// BuildGetSecurityBarsRequest builds a TDX cmd 0x052d K-line request frame.
+// category=9 requests daily K-lines; start is the reverse offset from the latest bar.
+func BuildGetSecurityBarsRequest(market int, code string, category, start, count uint16) ([]byte, error) {
+	if len(code) != 6 {
+		return nil, fmt.Errorf("tdx: invalid code %q", code)
+	}
+	pkt := make([]byte, 38)
+	copy(pkt[0:6], []byte{0x0c, 0x02, 0x00, 0x00, 0x00, 0x01})
+	binary.LittleEndian.PutUint16(pkt[6:8], 28)
+	binary.LittleEndian.PutUint16(pkt[8:10], 28)
+	binary.LittleEndian.PutUint16(pkt[10:12], 0x052d)
+	binary.LittleEndian.PutUint16(pkt[12:14], uint16(market))
+	copy(pkt[14:20], code)
+	binary.LittleEndian.PutUint16(pkt[20:22], category)
+	binary.LittleEndian.PutUint16(pkt[22:24], 1)
+	binary.LittleEndian.PutUint16(pkt[24:26], start)
+	binary.LittleEndian.PutUint16(pkt[26:28], count)
+	return pkt, nil
+}
+
+// ParseGetSecurityBars parses a TDX 0x052d K-line response body.
+// Prices are delta-encoded in 1/1000 yuan; volume/amount use TDX float-like encoding.
+func ParseGetSecurityBars(body []byte, category int) ([]model.KlineBar, error) {
+	if len(body) < 2 {
+		return nil, fmt.Errorf("tdx: short bars body (%d bytes)", len(body))
+	}
+	n := int(binary.LittleEndian.Uint16(body[0:2]))
+	pos := 2
+	bars := make([]model.KlineBar, 0, n)
+	preDiffBase := int64(0)
+	for i := 0; i < n; i++ {
+		if pos+4 > len(body) {
+			return nil, fmt.Errorf("tdx: truncated bar date %d", i)
+		}
+		var tradeDate string
+		if category < 4 || category == 7 || category == 8 {
+			zipDay := binary.LittleEndian.Uint16(body[pos : pos+2])
+			tminutes := binary.LittleEndian.Uint16(body[pos+2 : pos+4])
+			pos += 4
+			year := int(zipDay>>11) + 2004
+			month := int(zipDay%2048) / 100
+			day := int(zipDay%2048) % 100
+			hour := int(tminutes) / 60
+			minute := int(tminutes) % 60
+			tradeDate = fmt.Sprintf("%04d-%02d-%02d %02d:%02d", year, month, day, hour, minute)
+		} else {
+			zipDay := int(binary.LittleEndian.Uint32(body[pos : pos+4]))
+			pos += 4
+			year := zipDay / 10000
+			month := (zipDay % 10000) / 100
+			day := zipDay % 100
+			tradeDate = fmt.Sprintf("%04d-%02d-%02d", year, month, day)
+		}
+
+		openDiff, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		closeDiff, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		highDiff, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		lowDiff, next, err := ReadVarInt(body, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		if pos+8 > len(body) {
+			return nil, fmt.Errorf("tdx: truncated bar volume/amount %d", i)
+		}
+		volRaw := binary.LittleEndian.Uint32(body[pos : pos+4])
+		pos += 4
+		amountRaw := binary.LittleEndian.Uint32(body[pos : pos+4])
+		pos += 4
+
+		openBase := preDiffBase + openDiff
+		open := float64(openBase) / 1000.0
+		closePrice := float64(openBase+closeDiff) / 1000.0
+		high := float64(openBase+highDiff) / 1000.0
+		low := float64(openBase+lowDiff) / 1000.0
+		preDiffBase = openBase + closeDiff
+
+		vol := DecodeVolume(volRaw)
+		amount := DecodeVolume(amountRaw)
+		if amount <= 0 && vol > 0 {
+			amount = Round2(closePrice * vol * 100.0)
+		}
+		bars = append(bars, model.KlineBar{
+			TradeDate:  tradeDate,
+			Open:       open,
+			High:       high,
+			Low:        low,
+			Close:      closePrice,
+			VolumeLots: int64(math.Round(vol)),
+			AmountYuan: Round2(amount),
+		})
+	}
+	sort.SliceStable(bars, func(i, j int) bool { return bars[i].TradeDate < bars[j].TradeDate })
+	fillKlinePctChange(bars)
+	return bars, nil
 }
