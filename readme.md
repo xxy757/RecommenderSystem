@@ -140,11 +140,11 @@ RecommenderSystem/
 │   └── utils/                   # 纯日历 market_calendar.py、日志与日期工具
 ├── deploy/                      # 方案 A 加密 Docker/LUKS 部署脚本、Dockerfile 与运维文档
 ├── tools/
-│   ├── architecture/            # 架构防漂移门禁（G1–G6、契约快照 2026-12-21.3、运行时探针）
+│   ├── architecture/            # 架构防漂移门禁（G1–G6、契约快照 2026-12-21.5、运行时探针）
 │   └── label_audit/             # T+1 训练标签只读审计与逐股核对页面生成器
-├── openspec/changes/            # 完整 OpenSpec 设计、规格、验收与回退文档
+├── openspec/                    # 正式规格（specs/）、进行中变更（changes/）与归档验收（changes/archive/）
 ├── docs/                        # 架构总览、整改路线图（docs/TODO/00-README.md）与原型
-└── tests/                       # 211+ 项 Python 测试与跨语言指标黄金样本
+└── tests/                       # 235+ 项 Python 测试与跨语言指标黄金样本
 ```
 
 ---
@@ -156,8 +156,9 @@ RecommenderSystem/
 - 整改与迭代总览：[docs/TODO/00-README.md](docs/TODO/00-README.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)
 - 方案 A 加密容器运维手册：[deploy/README.md](deploy/README.md)
 - 客户端使用与构建：[client-macos/README.md](client-macos/README.md)
-- 各批次验收证据：
-  - 第一批（XUE-23/24 架构门禁与标签审计）：[verification.md](openspec/changes/enforce-boundaries-audit-labels/verification.md)
-  - 第二批（XUE-25/24/17 快照发布与时序训练）：[verification.md](openspec/changes/publish-snapshots-and-align-training/verification.md)
-  - 第三批（XUE-15/26/28 单调度、独立指标与复盘隔离）：[verification.md](openspec/changes/unify-hub-indicators-replay/verification.md)
-  - 第四批（XUE-16/27/18/19 TDX 备源、千股压测与量化实盘口径）：[verification.md](openspec/changes/stabilize-hub-and-quant-filters/verification.md)
+- 各批次验收证据（已归档）：
+  - 第一批（XUE-23/24 架构门禁与标签审计）：[verification.md](openspec/changes/archive/2026-12-21-enforce-boundaries-audit-labels/verification.md)
+  - 第二批（XUE-25/24/17 快照发布与时序训练）：[verification.md](openspec/changes/archive/2026-12-21-publish-snapshots-and-align-training/verification.md)
+  - 第三批（XUE-15/26/28 单调度、独立指标与复盘隔离）：[verification.md](openspec/changes/archive/2026-12-21-unify-hub-indicators-replay/verification.md)
+  - 第四批（XUE-16/27/18/19 TDX 备源、千股压测与量化实盘口径）：[verification.md](openspec/changes/archive/2026-12-21-stabilize-hub-and-quant-filters/verification.md)
+  - `v0.3.1`（标准分时图、320 日 K 线、重点池补齐与 UI 打磨）：[verification.md](openspec/changes/archive/2026-12-21-add-kline-minute-and-ui-polish/verification.md)

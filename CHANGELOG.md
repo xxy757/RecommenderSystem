@@ -28,7 +28,7 @@
 
 ### 架构与验收
 - 架构防漂移门禁升级至 **`2026-12-21.5`**（新增 4 组 Go/TS 分时与日 K 契约，`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
-- Go 全 10 包 `-race` + `go vet` 通过；Python 235 passed；客户端 `tsc` + `vite build` + 真 Chrome CDP **7/7** 场景全绿；OpenSpec `add-kline-minute-and-ui-polish` 严格校验通过。
+- Go 全 10 包 `-race` + `go vet` 通过；Python 235 passed；客户端 `tsc` + `vite build` + 真 Chrome CDP **7/7** 场景全绿；OpenSpec 验收记录：[openspec/changes/archive/2026-12-21-add-kline-minute-and-ui-polish/verification.md](openspec/changes/archive/2026-12-21-add-kline-minute-and-ui-polish/verification.md)。
 
 ---
 
@@ -59,7 +59,7 @@
 ### 架构与验收
 - 架构防漂移门禁升级至 **`2026-12-21.4`**（`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
 - Python `pytest` **235 passed**；Go 全 10 包 `go test -race ./...` + `go vet ./...` 全绿；实盘 `-tdx-smoke` 实测联通（39ms 择优，19ms 拉回真实五档与 200 条分笔）。
-- OpenSpec 验收记录：[openspec/changes/stabilize-hub-and-quant-filters/verification.md](openspec/changes/stabilize-hub-and-quant-filters/verification.md)。
+- OpenSpec 验收记录：[openspec/changes/archive/2026-12-21-stabilize-hub-and-quant-filters/verification.md](openspec/changes/archive/2026-12-21-stabilize-hub-and-quant-filters/verification.md)。
 
 ### 已知限制
 - `XUE-27` 已完成离线三档压测与线上覆盖率遥测接入，仍需在 `voice-screen` 连续实盘运行 3 个完整交易日完成实盘覆盖率验收。

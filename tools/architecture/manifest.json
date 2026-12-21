@@ -1,6 +1,6 @@
 {
   "version": "2026-12-21.5",
-  "spec_path": "openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md",
+  "spec_path": "openspec/specs/architecture-checks/spec.md",
   "tickets": {
     "XUE-22": {
       "url": "https://linear.app/xxxue/issue/XUE-22",

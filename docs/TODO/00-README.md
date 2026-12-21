@@ -1,10 +1,12 @@
 # StockAdvisor 整改 TODO 总览
 
-> 2026-12-21 · [第三批 XUE-15、26、28 验收](../../openspec/changes/unify-hub-indicators-replay/verification.md) · 单调度与股票池缓存、独立版本化情绪/滚动指标体系、复盘隔离及架构门禁 `2026-12-21.3` 已合入 `master` 并通过全量测试与真 Chrome CDP 验证。未部署上线或改动真实业务库/模型。
+> 2026-12-21 · [v0.3.1 分时与 320 日 K 线验收](../../openspec/changes/archive/2026-12-21-add-kline-minute-and-ui-polish/verification.md) · [第四批 v0.3.0 XUE-16/27/18/19 验收](../../openspec/changes/archive/2026-12-21-stabilize-hub-and-quant-filters/verification.md) · 已上线 `voice-screen` 方案 A 加密容器并发布 `v0.3.1`（架构门禁 `2026-12-21.5`）。
 
-> 2026-12-21 · [第二批 XUE-25、24、17 验收](../../openspec/changes/publish-snapshots-and-align-training/verification.md) · [使用与回退](../../openspec/changes/publish-snapshots-and-align-training/operations.md)。仅隔离区验证，未更新生产或原有模型。
+> 2026-12-21 · [第三批 XUE-15、26、28 验收](../../openspec/changes/archive/2026-12-21-unify-hub-indicators-replay/verification.md) · 单调度与股票池缓存、独立版本化情绪/滚动指标体系、复盘隔离及架构门禁 `2026-12-21.3` 已合入 `master` 并通过全量测试与真 Chrome CDP 验证。
 
-> 2026-12-21 · [第一批实施与验证](../../openspec/changes/enforce-boundaries-audit-labels/verification.md) · [XUE-23 架构门禁](https://linear.app/xxxue/issue/XUE-23) · [XUE-24 隔离标签审计](https://linear.app/xxxue/issue/XUE-24)。本地交付，未切换训练与跟踪。
+> 2026-12-21 · [第二批 XUE-25、24、17 验收](../../openspec/changes/archive/2026-12-21-publish-snapshots-and-align-training/verification.md) · [使用与回退](../../openspec/changes/archive/2026-12-21-publish-snapshots-and-align-training/operations.md)。
+
+> 2026-12-21 · [第一批实施与验证](../../openspec/changes/archive/2026-12-21-enforce-boundaries-audit-labels/verification.md) · [XUE-23 架构门禁](https://linear.app/xxxue/issue/XUE-23) · [XUE-24 隔离标签审计](https://linear.app/xxxue/issue/XUE-24)。
 
 > 2026-12-21 · [架构阅读版 D1（待评审）](../../openspec/changes/define-stockadvisor-architecture/overview.html) · [现状审查](../../openspec/changes/define-stockadvisor-architecture/review.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)。下方保留原阶段记录，实施与验收状态按关联任务核实。
 
@@ -13,7 +15,7 @@
 > 2026-11-08 首次建档；**2026-12-09 完成产品定位与架构重定稿**。
 > 用法：按编号从小到大逐项推进；每项含【位置】【整改】【验收】。裁定不做的历史项标记 ❌ 并保留原因，不删条目。
 
-2026-12-21 [历史数据与 Agent 边界](../../openspec/changes/build-market-history/design.md) · [接口核验与历史回放](../../openspec/changes/build-market-history/verification.md)
+2026-12-21 [历史数据与 Agent 边界](../../openspec/changes/archive/2026-12-21-build-market-history/design.md) · [接口核验与历史回放](../../openspec/changes/archive/2026-12-21-build-market-history/verification.md)
 
 ## 2026-12-09 产品定位与架构定稿
 
@@ -49,7 +51,7 @@ graph LR
 
 | 路线图项 | OpenSpec change | 状态 |
 |---|---|---|
-| ~~P1 PyInstaller 打包可行性验证~~ | [add-packaging-spike](../../openspec/changes/add-packaging-spike/) | ❌ 已作废（2026-12-09 改为远程 Server + 轻量客户端，不再打 sidecar） |
+| ~~P1 PyInstaller 打包可行性验证~~ | [add-packaging-spike](../../openspec/changes/archive/2026-12-21-add-packaging-spike/) | ❌ 已作废并归档（2026-12-09 改为远程 Server + 轻量客户端，不再打 sidecar） |
 | Phase 1 Go 数据中台与盘后底座（HUB-1~4,6 + SEC-6） | add-go-data-hub | 待创建 |
 | Phase 2 盘中三层实时监控与涨停全量盘口（HUB-5） | add-intraday-monitor | 待创建 |
 | Phase 3 macOS Tauri v2 桌面客户端（C-1~6） | add-macos-client | 待创建 |

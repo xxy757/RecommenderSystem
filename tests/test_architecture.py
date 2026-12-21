@@ -133,7 +133,7 @@ def _copy_fixture(dst: Path) -> Path:
     os.symlink(REPO_ROOT / "client-macos" / "node_modules", root / "client-macos" / "node_modules")
     for p in REPO_ROOT.glob("*.py"):
         shutil.copy2(p, root / p.name)
-    spec_rel = Path("openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md")
+    spec_rel = Path("openspec/specs/architecture-checks/spec.md")
     (root / spec_rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(REPO_ROOT / spec_rel, root / spec_rel)
     tools_dst = root / "tools" / "architecture"

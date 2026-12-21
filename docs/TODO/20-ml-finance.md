@@ -9,7 +9,7 @@
 
 - 【位置】`app/ml/trainer.py`、`app/ml/predictor.py`
 - 2026-12-21 在隔离验收区完成。按交易日三段切分，剔除标签跨段行，留出仅用于最终评估。正式预测先按交易日选择合法模型，记录实际使用版本。
-- [时序样本与验收](../../openspec/changes/publish-snapshots-and-align-training/verification.md)。未上线、未追溯覆盖旧预测。
+- [时序样本与验收](../../openspec/changes/archive/2026-12-21-publish-snapshots-and-align-training/verification.md)。未上线、未追溯覆盖旧预测。
 
 ## [~] F-2 is_hit 阈值与 T+1 开盘价收益口径（致命）
 

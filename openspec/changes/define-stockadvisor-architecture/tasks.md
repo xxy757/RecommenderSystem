@@ -9,15 +9,15 @@
 
 ## 2. 第一批 · 日期与契约，可并行准备
 
-2026-12-21 用户已确认第一步的两项并行工作，见[独立验收](../enforce-boundaries-audit-labels/verification.md)。2.1 只覆盖审计与候选，旧读路径继续使用。其余阶段未批准实施。每个变更先更新所影响的正式行为规格，使用独立开发任务收敛。
+2026-12-21 用户已确认第一步的两项并行工作，见[独立验收](../archive/2026-12-21-enforce-boundaries-audit-labels/verification.md)。2.1 只覆盖审计与候选，旧读路径继续使用。其余阶段未批准实施。每个变更先更新所影响的正式行为规格，使用独立开发任务收敛。
 - [x] 2.1 [XUE-24](https://linear.app/xxxue/issue/XUE-24) G4a 先按交易日历做标签及跟踪影响清单，冻结旧批次。验证补齐后无跨日。回退仅切回原批次。
 - [x] 2.2 [XUE-23](https://linear.app/xxxue/issue/XUE-23) G1–G6 建依赖及写入清单，用一正一反样例证明检查有效。旧债逐项登记，不因误报关闭所有检查。
 - [x] 2.3 [XUE-25](https://linear.app/xxxue/issue/XUE-25) G2 / G6 先实现快照、质量与发布契约，再接 [XUE-15](https://linear.app/xxxue/issue/XUE-15) 收口调度。按独立批次验证重跑、缺页、半成品和回退。
 
-2026-12-21 [第二批](../publish-snapshots-and-align-training/verification.md)已推进 XUE-25、XUE-24 精确日期读路径与 XUE-17。XUE-15 全面复用、XUE-18 至 21 仍独立待办。
+2026-12-21 [第二批](../archive/2026-12-21-publish-snapshots-and-align-training/verification.md)已推进 XUE-25、XUE-24 精确日期读路径与 XUE-17。XUE-15 全面复用、XUE-18 至 21 仍独立待办。
 
 ## 3. 第二批 · 指标、复盘和容量
-2026-12-21 [第三批](../unify-hub-indicators-replay/verification.md)已完成 XUE-15 统一调度与数据复用、XUE-26 独立版本化指标与滚动规则统一、XUE-28 复盘与实时查询彻底隔离，集成于 `master` 并通过架构门禁 `2026-12-21.3` 与真浏览器 6 项复盘验证。
+2026-12-21 [第三批](../archive/2026-12-21-unify-hub-indicators-replay/verification.md)已完成 XUE-15 统一调度与数据复用、XUE-26 独立版本化指标与滚动规则统一、XUE-28 复盘与实时查询彻底隔离，集成于 `master` 并通过架构门禁 `2026-12-21.3` 与真浏览器 6 项复盘验证。
 - [x] 3.1 [XUE-26](https://linear.app/xxxue/issue/XUE-26) G3 依赖 2.2、2.3。迁出情绪计算与监控规则，双算跨端对账，新版缺数与真实零分离，回退默认版本。
 - [x] 3.2 [XUE-28](https://linear.app/xxxue/issue/XUE-28) G4b 在查询契约确定后与 3.1 并行。验证切日、切股、断线、旧回包、实时恢复，保留原展示入口。
 - [ ] 3.3 [XUE-27](https://linear.app/xxxue/issue/XUE-27) G2 / G6 先离线分档，再按真实交易日测试。分别给出完整性分母与资源峰值，按证据决定 XUE-13、14、16 的部署及备源方案。不可用数据明确降级。
