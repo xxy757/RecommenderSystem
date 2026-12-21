@@ -32,8 +32,9 @@ type StockQuote struct {
 	LimitDownPrice     float64       `json:"limit_down_price"`
 	Bids               [5]OrderLevel `json:"bids"`
 	Asks               [5]OrderLevel `json:"asks"`
-	MainNetInflow      float64       `json:"main_net_inflow"`        // 元 (from EastMoney moneyflow)
-	SuperLargeInflow   float64       `json:"super_large_net_inflow"` // 元
+	MainNetInflow      *float64      `json:"main_net_inflow"`             // 元 (null when source has no value)
+	SuperLargeInflow   *float64      `json:"super_large_net_inflow"`      // 元
+	MoneyFlowStatus    string        `json:"money_flow_status,omitempty"` // "ok", "partial" or "unknown"
 	QuoteTime          string        `json:"quote_time"`
 	UpdatedAt          time.Time     `json:"updated_at"`
 }
@@ -62,23 +63,45 @@ type DistributionBucket struct {
 
 // MarketOverview is the live or archived macro summary of the whole A-share market.
 type MarketOverview struct {
-	TradeDate      string               `json:"trade_date"`
-	Phase          string               `json:"phase"`
-	UpdatedAt      time.Time            `json:"updated_at"`
-	Indices        []IndexQuote         `json:"indices"`
-	TotalStocks    int                  `json:"total_stocks"`
-	UpCount        int                  `json:"up_count"`
-	DownCount      int                  `json:"down_count"`
-	FlatCount      int                  `json:"flat_count"`
-	LimitUpCount   int                  `json:"limit_up_count"`
-	LimitDownCount int                  `json:"limit_down_count"`
-	BrokenCount    int                  `json:"broken_count"`
-	BlinkRate      float64              `json:"blink_rate"`
-	MaxBoardHeight int                  `json:"max_board_height"`
-	PrevZTAvgPct   float64              `json:"prev_zt_avg_pct"`
-	TotalAmountYi  float64              `json:"total_amount_yi"` // 亿元
-	SentimentScore float64              `json:"sentiment_score"` // 0-100 composite score
-	Distribution   []DistributionBucket `json:"distribution"`
+	TradeDate      string                 `json:"trade_date"`
+	Phase          string                 `json:"phase"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+	Indices        []IndexQuote           `json:"indices"`
+	TotalStocks    int                    `json:"total_stocks"`
+	UpCount        int                    `json:"up_count"`
+	DownCount      int                    `json:"down_count"`
+	FlatCount      int                    `json:"flat_count"`
+	LimitUpCount   int                    `json:"limit_up_count"`
+	LimitDownCount int                    `json:"limit_down_count"`
+	BrokenCount    int                    `json:"broken_count"`
+	BlinkRate      float64                `json:"blink_rate"`
+	MaxBoardHeight int                    `json:"max_board_height"`
+	PrevZTAvgPct   float64                `json:"prev_zt_avg_pct"`
+	TotalAmountYi  float64                `json:"total_amount_yi"` // 亿元
+	SentimentScore float64                `json:"sentiment_score"` // 0-100 composite score
+	Distribution   []DistributionBucket   `json:"distribution"`
+	QuoteQuality   *QuoteQuality          `json:"quote_quality,omitempty"`
+	PoolQuality    map[string]PoolQuality `json:"pool_quality,omitempty"`
+}
+
+// QuoteQuality records one quote request's coverage and freshness.
+type QuoteQuality struct {
+	TradeDate   string    `json:"trade_date,omitempty"`
+	RequestedAt time.Time `json:"requested_at"`
+	Expected    int       `json:"expected"`
+	Valid       int       `json:"valid"`
+	Missing     []string  `json:"missing"`
+	Quality     string    `json:"quality"` // complete, partial, failed
+}
+
+// PoolQuality records one authoritative pool observation's freshness.
+type PoolQuality struct {
+	TradeDate  string    `json:"trade_date,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+	Quality    string    `json:"quality"` // complete, partial, failed
+	Stale      bool      `json:"stale"`
+	Count      int       `json:"count"`
+	Source     string    `json:"source,omitempty"`
 }
 
 // SentimentPoint represents one minute-level or daily sentiment observation.
@@ -308,11 +331,13 @@ type TrackSummary struct {
 
 // WorkerStatus reports the state of the one-shot Python post-market ML/LLM worker.
 type WorkerStatus struct {
-	Running     bool      `json:"running"`
-	LastRunDate string    `json:"last_run_date,omitempty"`
-	LastStatus  string    `json:"last_status,omitempty"` // "idle", "running", "success", "error"
-	StartedAt   time.Time `json:"started_at,omitempty"`
-	FinishedAt  time.Time `json:"finished_at,omitempty"`
-	LastOutput  string    `json:"last_output,omitempty"`
-	LastError   string    `json:"last_error,omitempty"`
+	Running        bool      `json:"running"`
+	LastRunDate    string    `json:"last_run_date,omitempty"`
+	LastStatus     string    `json:"last_status,omitempty"` // "idle", "running", "success", "partial", "error", "blocked"
+	LastSnapshotID string    `json:"last_snapshot_id,omitempty"`
+	LastResult     string    `json:"last_result,omitempty"`
+	StartedAt      time.Time `json:"started_at,omitempty"`
+	FinishedAt     time.Time `json:"finished_at,omitempty"`
+	LastOutput     string    `json:"last_output,omitempty"`
+	LastError      string    `json:"last_error,omitempty"`
 }

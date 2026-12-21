@@ -3,6 +3,7 @@ LightGBM 模型训练模块。
 提供数据加载、模型训练、评估和持久化功能。
 """
 
+import math
 import pickle
 from datetime import date as Date, timedelta
 from pathlib import Path
@@ -30,50 +31,71 @@ def load_training_data(
     start_date: Date,
     end_date: Date,
     return_dates: bool = False,
+    as_of: Optional[Date] = None,
 ):
     """
     加载带标签的特征数据用于训练。
 
     函数作用:
-        从数据库查询指定时间范围内的带标签特征数据，
-        用于模型训练。时间范围为start_date到end_date（含）。
+        从数据库查询指定时间范围内的特征数据，并通过标签来源接口
+        读取在 as_of 时点已可用的标签。只包含已可用标签的样本，
+        不使用特征表中可能残留的历史标签列。
 
     入参:
         start_date: 开始日期。
         end_date: 结束日期。
         return_dates: 是否同时返回每条样本对应的 trade_date Series。
+        as_of: 标签可见性截止日期（通常为预测日盘后日期）；
+            未指定时保守使用 end_date。
 
     返回值:
         默认返回 Tuple[pd.DataFrame, pd.Series]: (X, y)元组；
         当 return_dates=True 时返回 (X, y, trade_dates)。
     """
+    if as_of is None:
+        as_of = end_date
+
+    from app.repository.label_source import resolve_labels
+
     with session_scope() as session:
         rows = (
             session.query(StockFeatures)
             .filter(
                 StockFeatures.trade_date >= start_date,
                 StockFeatures.trade_date <= end_date,
-                StockFeatures.label.isnot(None),
             )
             .order_by(StockFeatures.trade_date, StockFeatures.stock_code)
             .all()
         )
 
         if not rows:
-            logger.warning(f"No labeled data in [{start_date}, {end_date}]")
+            logger.warning(f"No feature data in [{start_date}, {end_date}]")
             if return_dates:
                 return pd.DataFrame(), pd.Series(dtype=int), pd.Series(dtype=object)
             return pd.DataFrame(), pd.Series(dtype=int)
 
+        labels = resolve_labels(session, start_date, end_date, as_of)
+
         feature_cols = get_feature_columns()
         records = []
         for r in rows:
+            key = (r.trade_date, r.stock_code)
+            if key not in labels or labels[key] is None:
+                continue
             d = {}
             for col in feature_cols:
                 d[col] = getattr(r, col, None)
-            d["label"] = r.label
+            d["label"] = int(labels[key])
             d["trade_date"] = r.trade_date
             records.append(d)
+
+        if not records:
+            logger.warning(
+                f"No available labels in [{start_date}, {end_date}] as_of {as_of}"
+            )
+            if return_dates:
+                return pd.DataFrame(), pd.Series(dtype=int), pd.Series(dtype=object)
+            return pd.DataFrame(), pd.Series(dtype=int)
 
         df = pd.DataFrame(records)
         X = coerce_numeric_frame(df[feature_cols])
@@ -81,8 +103,8 @@ def load_training_data(
         trade_dates = df["trade_date"]
 
         logger.info(
-            f"Loaded {len(X)} samples across {trade_dates.nunique()} trading days "
-            f"from {start_date} to {end_date}"
+            f"Loaded {len(X)} labeled samples across {trade_dates.nunique()} trading days "
+            f"from {start_date} to {end_date} as_of={as_of}"
         )
         if return_dates:
             return X, y, trade_dates
@@ -137,6 +159,88 @@ def split_by_trade_date(
         y.iloc[split_idx:].reset_index(drop=True),
         val_dates,
     )
+
+
+def split_temporal_segments(
+    trade_dates: pd.Series,
+    train_ratio: float = 0.7,
+    early_stop_ratio: float = 0.1,
+) -> Optional[dict]:
+    """
+    按交易日将样本划分为训练、早停、独立留出三段（约 70/10/20）。
+
+    函数作用:
+        只在唯一交易日边界切分，不拆开同一交易日的横截面样本。
+        交易日不足 3 天时无法形成三个独立时段，返回 None。
+
+    入参:
+        trade_dates: 每条样本对应的交易日 Series。
+        train_ratio: 训练段日期比例，默认 0.7。
+        early_stop_ratio: 早停段日期比例，默认 0.1。
+
+    返回值:
+        Optional[dict]: 三段起止日期与日期列表；日期不足时返回 None。
+    """
+    unique_dates = sorted(pd.Series(trade_dates).dropna().unique())
+    n = len(unique_dates)
+    if n < 3:
+        return None
+
+    # 使用累计边界避免分别取整造成的断点漂移；epsilon 规避 0.7+0.1 浮点误差
+    eps = 1e-9
+    train_end_idx = int(math.floor(n * train_ratio + eps))
+    early_end_idx = int(math.floor(n * (train_ratio + early_stop_ratio) + eps))
+    train_end_idx = max(1, min(train_end_idx, n - 2))
+    early_end_idx = max(train_end_idx + 1, min(early_end_idx, n - 1))
+
+    train_dates = unique_dates[:train_end_idx]
+    early_dates = unique_dates[train_end_idx:early_end_idx]
+    holdout_dates = unique_dates[early_end_idx:]
+    return {
+        "train": {"start": train_dates[0], "end": train_dates[-1], "dates": train_dates},
+        "early_stop": {"start": early_dates[0], "end": early_dates[-1], "dates": early_dates},
+        "holdout": {"start": holdout_dates[0], "end": holdout_dates[-1], "dates": holdout_dates},
+    }
+
+
+def _segment_mask(trade_dates: pd.Series, segment_dates: list) -> pd.Series:
+    """返回指定日期列表对应的样本布尔掩码。"""
+    return pd.Series(trade_dates).isin(segment_dates)
+
+
+def _purge_reaching_segment(
+    trade_dates: pd.Series,
+    eligible_mask: pd.Series,
+    next_segment_start: Date,
+    next_session_fn,
+) -> Tuple[pd.Series, int]:
+    """
+    剔除标签真实目标日触及下一段的样本（按整日剔除，保留同日横截面）。
+
+    目标日由交易日历的精确下一交易日给出；日历无法确认目标日时也剔除。
+    返回保留掩码（仅对 eligible_mask 内样本生效）及剔除行数。
+    """
+    keep_dates = {}
+    purged = 0
+    kept = pd.Series(False, index=trade_dates.index)
+    for idx in trade_dates.index[eligible_mask]:
+        day = trade_dates.loc[idx]
+        if day not in keep_dates:
+            target = next_session_fn(day)
+            keep_dates[day] = target is not None and target < next_segment_start
+        if keep_dates[day]:
+            kept.loc[idx] = True
+        else:
+            purged += 1
+    return kept, purged
+
+
+def _has_both_classes(y: pd.Series) -> bool:
+    """判断标签中是否同时存在正负类。"""
+    if len(y) == 0:
+        return False
+    pos = int((y == 1).sum())
+    return 0 < pos < len(y)
 
 
 # ===========================================================================
@@ -390,8 +494,65 @@ def load_model(model_path: Optional[Path] = None) -> Tuple[Optional[lgb.Booster]
 
 
 # ===========================================================================
-# 滚动窗口训练
+# 历史版本选择与滚动窗口训练
 # ===========================================================================
+
+def _parse_model_version(path: Path) -> Optional[Date]:
+    """从 model_YYYYMMDD.pkl 文件名解析合法版本日期，非法名称返回 None。"""
+    stem = path.stem
+    if not stem.startswith("model_"):
+        return None
+    version = stem[len("model_"):]
+    if len(version) != 8 or not version.isdigit():
+        return None
+    try:
+        return Date(int(version[:4]), int(version[4:6]), int(version[6:]))
+    except ValueError:
+        return None
+
+
+def find_model_for_date(trade_date: Date, model_dir: Optional[Path] = None) -> Optional[Path]:
+    """
+    按截止日期选择最新合法模型文件，不打开或反序列化任何文件。
+
+    只接受合法日期版本且版本日期 <= trade_date 的 model_YYYYMMDD.pkl；
+    非法文件名、损坏文件名和未来版本均被忽略。无可用版本返回 None。
+    """
+    directory = Path(model_dir) if model_dir is not None else MODEL_DIR
+    if not directory.exists():
+        return None
+
+    candidates = []
+    for path in directory.iterdir():
+        if not path.is_file() or path.suffix != ".pkl":
+            continue
+        version_date = _parse_model_version(path)
+        if version_date is None or version_date > trade_date:
+            continue
+        candidates.append((version_date, path))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: (item[0], item[1].name))[1]
+
+
+def load_model_for_date(
+    trade_date: Date, model_dir: Optional[Path] = None
+) -> Tuple[Optional[lgb.Booster], Optional[str]]:
+    """按截止日期选择并加载最新合法模型；无可用版本时返回 (None, None)。"""
+    path = find_model_for_date(trade_date, model_dir=model_dir)
+    if path is None:
+        logger.warning(f"No model version on or before {trade_date}")
+        return None, None
+    return load_model(path)
+
+
+def _skip_train(test_date: Date, reason: str, **detail) -> dict:
+    """显式返回跳过结果并记录原因。"""
+    logger.warning(f"Rolling train skipped for {test_date}: {reason} ({detail})")
+    result = {"status": "skipped", "reason": reason}
+    result.update(detail)
+    return result
+
 
 def run_rolling_train(test_date: Date) -> dict:
     """
@@ -399,39 +560,150 @@ def run_rolling_train(test_date: Date) -> dict:
 
     函数作用:
         执行完整的滚动窗口训练流程：
-        1. 加载指定时间窗口的带标签数据（截止到test_date-1）
-        2. 按时间顺序划分训练集和验证集（后20%为验证集）
-        3. 训练LightGBM模型
-        4. 评估模型性能
+        1. 加载截止 test_date-1 且在 test_date 盘后已可用的标签
+        2. 按交易日约 70/10/20 划分训练、早停、独立留出三段
+        3. 剔除训练/早停尾部真实目标日触及下一段的样本
+        4. 仅用训练段训练、早停段提前停止，留出段只做最终评估
         5. 保存模型和特征重要性
 
     入参:
-        test_date: 测试/预测目标日期。
+        test_date: 预测目标日期，同时作为标签可见性截止 as_of。
 
     返回值:
-        dict: 包含评估指标的字典，训练被跳过时返回空字典。
+        dict: 成功时包含最终指标与三段可观测范围/行数/剔除数；
+        不足或类不足时返回 {"status": "skipped", "reason": ...}。
     """
+    from app.utils.market_calendar import next_session
+
     train_start = test_date - timedelta(days=TRAIN_WINDOW_DAYS)
     train_end = test_date - timedelta(days=1)
 
-    X, y, trade_dates = load_training_data(train_start, train_end, return_dates=True)
+    X, y, trade_dates = load_training_data(
+        train_start, train_end, return_dates=True, as_of=test_date
+    )
     if X.empty or len(X) < MIN_TRAIN_SAMPLES:
-        logger.warning(f"Not enough data for rolling train at {test_date}")
-        return {}
+        return _skip_train(test_date, "insufficient_total_samples", rows=int(len(X)))
 
-    # 按交易日边界划分：验证集取最后 20% 的交易日，避免同日横截面样本泄漏
-    X_train, y_train, X_val, y_val, val_dates = split_by_trade_date(
-        X, y, trade_dates, train_ratio=0.8
+    X = X.reset_index(drop=True)
+    y = y.reset_index(drop=True)
+    trade_dates = trade_dates.reset_index(drop=True)
+
+    segments = split_temporal_segments(trade_dates)
+    if segments is None:
+        return _skip_train(
+            test_date,
+            "insufficient_trading_days",
+            trading_days=int(pd.Series(trade_dates).nunique()),
+        )
+
+    train_dates = segments["train"]["dates"]
+    early_dates = segments["early_stop"]["dates"]
+    holdout_dates = segments["holdout"]["dates"]
+
+    train_mask = _segment_mask(trade_dates, train_dates)
+    early_mask = _segment_mask(trade_dates, early_dates)
+    holdout_mask = _segment_mask(trade_dates, holdout_dates)
+
+    # 训练/早停尾部标签的真实目标日不得触及下一段（不拆同日横截面）
+    train_keep, purged_train = _purge_reaching_segment(
+        trade_dates, train_mask, segments["early_stop"]["start"], next_session
+    )
+    early_keep, purged_early = _purge_reaching_segment(
+        trade_dates, early_mask, segments["holdout"]["start"], next_session
     )
 
-    model = train_model(X_train, y_train, X_val, y_val)
-    if model is None:
-        return {}
+    train_mask = train_keep
+    early_mask = early_keep
 
-    metrics = evaluate_model(model, X_val, y_val, trade_dates=val_dates)
+    X_train, y_train = X.iloc[train_mask.values].reset_index(drop=True), y.iloc[train_mask.values].reset_index(drop=True)
+    X_early, y_early = X.iloc[early_mask.values].reset_index(drop=True), y.iloc[early_mask.values].reset_index(drop=True)
+    early_dates_used = trade_dates.iloc[early_mask.values].reset_index(drop=True)
+    X_holdout, y_holdout = X.iloc[holdout_mask.values].reset_index(drop=True), y.iloc[holdout_mask.values].reset_index(drop=True)
+    holdout_dates_used = trade_dates.iloc[holdout_mask.values].reset_index(drop=True)
+
+    def _range(dates_list) -> dict:
+        return {
+            "start": dates_list[0].isoformat(),
+            "end": dates_list[-1].isoformat(),
+            "days": len(dates_list),
+        }
+
+    used_train_dates = sorted(trade_dates.iloc[train_mask.values].unique())
+    used_early_dates = sorted(early_dates_used.unique())
+    used_holdout_dates = sorted(holdout_dates_used.unique())
+    segment_info = {
+        "train": {
+            **(_range(used_train_dates) if used_train_dates else {"start": None, "end": None, "days": 0}),
+            "rows": int(len(X_train)),
+            "purged_rows": int(purged_train),
+        },
+        "early_stop": {
+            **(_range(used_early_dates) if used_early_dates else {"start": None, "end": None, "days": 0}),
+            "rows": int(len(X_early)),
+            "purged_rows": int(purged_early),
+        },
+        "holdout": {
+            **(_range(used_holdout_dates) if used_holdout_dates else {"start": None, "end": None, "days": 0}),
+            "rows": int(len(X_holdout)),
+            "purged_rows": 0,
+        },
+    }
+
+    if len(X_train) < MIN_TRAIN_SAMPLES:
+        return _skip_train(
+            test_date,
+            "insufficient_train_samples",
+            rows=int(len(X_train)),
+            segments=segment_info,
+        )
+    for name, count in (
+        ("early_stop", len(X_early)),
+        ("holdout", len(X_holdout)),
+    ):
+        if count == 0:
+            return _skip_train(
+                test_date,
+                f"empty_{name}_samples",
+                segments=segment_info,
+            )
+
+    # 训练/早停需要两类标签；留出段标签不影响是否拟合模型
+    for name, labels in (
+        ("train", y_train),
+        ("early_stop", y_early),
+    ):
+        if not _has_both_classes(labels):
+            return _skip_train(
+                test_date,
+                f"class_insufficient_{name}",
+                segments=segment_info,
+            )
+
+    model = train_model(X_train, y_train, X_early, y_early)
+    if model is None:
+        return _skip_train(test_date, "training_failed", segments=segment_info)
 
     version = test_date.strftime("%Y%m%d")
     save_model(model, version)
 
+    # 独立留出段只用于最终评估，绝不参与早停或模型选择
+    metrics = evaluate_model(model, X_holdout, y_holdout, trade_dates=holdout_dates_used)
+    holdout_auc_available = _has_both_classes(y_holdout)
+    if not holdout_auc_available:
+        metrics["auc"] = None
+        metrics["evaluation_status"] = "auc_unavailable_single_class"
+    else:
+        metrics["evaluation_status"] = "evaluated"
+
+    metrics.update({
+        "status": "evaluated",
+        "version": version,
+        "auc_available": holdout_auc_available,
+        "best_iteration": int(getattr(model, "best_iteration", 0) or 0),
+        "num_trees": int(model.num_trees()),
+        "early_stopping_used": True,
+        "holdout_used_for_early_stopping": False,
+        "segments": segment_info,
+    })
     logger.info(f"Rolling train complete: test_date={test_date}, metrics={metrics}")
     return metrics

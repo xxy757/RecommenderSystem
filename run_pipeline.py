@@ -3,9 +3,14 @@
 Usage:
     python run_pipeline.py                     # 自动选择最近交易日
     python run_pipeline.py --date 2026-05-14   # 指定日期
+    python run_pipeline.py --date 2026-05-14 --snapshot-id <id>
+
+最终 stdout 输出一行机器可读 JSON 结果；日志走 stderr。
 """
 
 import argparse
+import json
+import os
 import sys
 from datetime import datetime
 
@@ -18,6 +23,10 @@ from loguru import logger
 from app.services.pipeline_service import PipelineService
 
 
+def _emit(payload: dict) -> None:
+    print(json.dumps(payload, ensure_ascii=False))
+
+
 def main():
     """解析命令行参数并执行流水线。"""
     parser = argparse.ArgumentParser(description="运行 StockAdvisor 完整流水线")
@@ -25,9 +34,15 @@ def main():
         "--date", type=str, default=None,
         help="目标交易日，格式 YYYY-MM-DD。不指定则自动选择最近交易日。"
     )
+    parser.add_argument(
+        "--snapshot-id", type=str, default=None,
+        help="已发布的 daily_bars 批次号（也可由 HUB_SNAPSHOT_ID 提供）"
+    )
     args = parser.parse_args()
 
     from app.utils.trade_date import validate_pipeline_date, get_effective_trade_date
+
+    snapshot_id = args.snapshot_id or os.getenv("HUB_SNAPSHOT_ID") or None
 
     # ---- 确定目标交易日 ----
     if args.date:
@@ -36,6 +51,12 @@ def main():
         is_valid, msg = validate_pipeline_date(trade_date)
         if not is_valid:
             logger.error(msg)
+            _emit({
+                "trade_date": trade_date.isoformat(),
+                "overall_status": "error",
+                "snapshot_id": snapshot_id,
+                "steps": [{"step": "Validate Date", "status": "error", "message": msg}],
+            })
             sys.exit(1)
         if msg:
             logger.warning(msg)
@@ -46,17 +67,29 @@ def main():
 
     # ---- 执行流水线 ----
     service = PipelineService()
-    result = service.run_full_pipeline(trade_date)
+    result = service.run_full_pipeline(trade_date, snapshot_id=snapshot_id)
 
-    # ---- 输出结果摘要 ----
+    payload = {
+        "trade_date": result["trade_date"].isoformat() if hasattr(result["trade_date"], "isoformat") else str(result["trade_date"]),
+        "overall_status": result["overall_status"],
+        "steps": result["steps"],
+    }
+    if result.get("snapshot_id"):
+        payload["snapshot_id"] = result["snapshot_id"]
+
+    # ---- 输出结果摘要到日志 + 机器可读 JSON 到 stdout ----
     logger.info("=" * 50)
     logger.info(f"流水线完成: {trade_date} (状态: {result['overall_status']})")
     for step in result["steps"]:
-        status_icon = {"success": "✓", "warning": "⚠", "error": "✗"}.get(step["status"], "?")
+        status_icon = {
+            "success": "✓", "partial": "◐", "warning": "⚠",
+            "skipped": "↷", "blocked": "⛔", "error": "✗",
+        }.get(step["status"], "?")
         logger.info(f"  {status_icon} {step['step']}: {step['message']}")
     logger.info("=" * 50)
-    logger.info("打开 http://localhost:8501 查看 Streamlit 看板")
-    logger.info("或 http://localhost:8000/docs 查看 API 文档")
+    _emit(payload)
+    if result["overall_status"] == "error":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

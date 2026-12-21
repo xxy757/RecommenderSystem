@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -31,6 +33,7 @@ type Collector struct {
 	largeOrderThreshold float64
 
 	Rules         store.FocusRules
+	Now           func() time.Time
 	Universe      func(context.Context) ([]provider.UniverseStock, error)
 	universeMu    sync.Mutex
 	focusCursorMu sync.Mutex
@@ -61,6 +64,13 @@ func NewCollector(
 		bus:                 bus,
 		largeOrderThreshold: largeOrderThreshold,
 	}
+}
+
+func (c *Collector) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (c *Collector) emit(channel string, payload any) {
@@ -112,24 +122,29 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 		slog.Warn("fetch indices failed", "err", err)
 	}
 
+	day := c.hot.TradeDate()
 	codes := c.hot.UniverseCodes()
 	if len(codes) == 0 {
 		if err := c.RefreshUniverse(ctx); err != nil {
+			c.recordQuoteQuality(day, codes, nil, err, time.Now())
 			return err
 		}
 		codes = c.hot.UniverseCodes()
 	}
 	if len(codes) == 0 {
+		err := fmt.Errorf("empty universe for quote request")
+		c.recordQuoteQuality(day, codes, nil, err, time.Now())
 		return nil
 	}
 
 	quotes, err := c.quotes.FetchQuotes(ctx, codes)
 	if err != nil {
 		slog.Warn("refresh L1 quotes failed", "err", err)
+		c.recordQuoteQuality(day, codes, nil, err, time.Now())
 		return err
 	}
-	day := c.hot.TradeDate()
 	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, day) })
+	c.recordQuoteQuality(day, codes, quotes, nil, time.Now())
 	deltaAlerts := c.hot.UpdateQuotes(quotes, c.largeOrderThreshold*6)
 	c.touches(ctx)
 	ov := c.hot.Overview()
@@ -138,6 +153,131 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 		c.emit("alerts", deltaAlerts)
 	}
 	return nil
+}
+
+func (c *Collector) recordQuoteQuality(tradeDate string, expected []string, quotes []model.StockQuote, reqErr error, at time.Time) {
+	validSet := map[string]bool{}
+	if reqErr == nil {
+		for _, q := range quotes {
+			if q.Price > 0 {
+				validSet[q.Code] = true
+			}
+		}
+	}
+	missing := make([]string, 0)
+	valid := 0
+	seen := map[string]bool{}
+	for _, code := range expected {
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		if validSet[code] {
+			valid++
+		} else {
+			missing = append(missing, code)
+		}
+	}
+	sort.Strings(missing)
+	quality := "failed"
+	if reqErr == nil && len(seen) > 0 && len(missing) == 0 {
+		quality = "complete"
+	} else if reqErr == nil && valid > 0 {
+		quality = "partial"
+	}
+	c.hot.SetQuoteQuality(model.QuoteQuality{
+		TradeDate: tradeDate, RequestedAt: at, Expected: len(seen), Valid: valid, Missing: missing, Quality: quality,
+	})
+}
+
+func isSixDigitCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func poolIsFinal(tradeDate string, now time.Time) bool {
+	lt := now.In(calendar.ShanghaiLoc)
+	today := lt.Format("2006-01-02")
+	if tradeDate < today {
+		return true
+	}
+	if tradeDate > today {
+		return false
+	}
+	return lt.Hour()*100+lt.Minute() >= 1500
+}
+
+func poolSnapshotPayload(items []model.LimitPoolItem, isFinal bool) (string, []string, error) {
+	codes := make([]string, 0, len(items))
+	seen := map[string]bool{}
+	cp := append([]model.LimitPoolItem(nil), items...)
+	for _, it := range cp {
+		if !isSixDigitCode(it.Code) {
+			return "", nil, fmt.Errorf("invalid pool code %q", it.Code)
+		}
+		if seen[it.Code] {
+			continue
+		}
+		seen[it.Code] = true
+		codes = append(codes, it.Code)
+	}
+	sort.Strings(codes)
+	sort.Slice(cp, func(i, j int) bool { return cp[i].Code < cp[j].Code })
+	payload, err := json.Marshal(map[string]any{"codes": codes, "items": cp, "is_final": isFinal})
+	if err != nil {
+		return "", nil, err
+	}
+	return string(payload), codes, nil
+}
+
+func (c *Collector) publishCompleteSnapshot(ctx context.Context, dataset, tradeDate, payload string, at time.Time, source string) error {
+	if c.cold == nil {
+		return nil
+	}
+	if source == "" {
+		source = "unknown"
+	}
+	id := store.MakeSnapshotID(dataset, tradeDate, payload)
+	err := c.cold.PublishSnapshot(ctx, store.Snapshot{
+		Dataset: dataset, TradeDate: tradeDate, SnapshotID: id, Source: source,
+		AvailableAt: at.Format(time.RFC3339Nano), Quality: "complete", PayloadJSON: payload,
+	})
+	if err != nil {
+		return err
+	}
+	_, stale, err := c.cold.SnapshotStatus(ctx, dataset, tradeDate)
+	if err == nil && stale {
+		// Recovery of the same content after a later failed observation needs a fresh revision.
+		return c.cold.PublishSnapshot(ctx, store.Snapshot{
+			Dataset: dataset, TradeDate: tradeDate, SnapshotID: fmt.Sprintf("%s-r%d", id, at.UnixNano()), Source: source,
+			AvailableAt: at.Format(time.RFC3339Nano), Quality: "complete", PayloadJSON: payload,
+		})
+	}
+	return nil
+}
+
+func (c *Collector) publishFailedSnapshot(ctx context.Context, dataset, tradeDate string, at time.Time, source string, payload any) {
+	if c.cold == nil {
+		return
+	}
+	if source == "" {
+		source = "unknown"
+	}
+	raw, _ := json.Marshal(payload)
+	id := fmt.Sprintf("%s-%s-failed-%d", dataset, tradeDate, at.UnixNano())
+	if err := c.cold.PublishSnapshot(ctx, store.Snapshot{
+		Dataset: dataset, TradeDate: tradeDate, SnapshotID: id, Source: source,
+		AvailableAt: at.Format(time.RFC3339Nano), Quality: "failed", PayloadJSON: string(raw),
+	}); err != nil {
+		slog.Warn("publish failed snapshot", "dataset", dataset, "err", err)
+	}
 }
 
 // RefreshL2 fetches industry & concept sectors, all 4 authoritative pools (limit-up, broken,
@@ -149,14 +289,33 @@ func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
 		model.PoolLimitDown,
 		model.PoolPrevLimitUp,
 	}
+	source := c.hub.Name()
 	for _, pt := range pools {
+		now := c.now()
+		isFinal := poolIsFinal(tradeDate, now)
 		items, err := c.hub.FetchLimitPool(ctx, tradeDate, pt)
 		if err != nil {
 			slog.Warn("fetch pool failed", "pool", pt, "err", err)
+			if tradeDate == c.hot.TradeDate() {
+				c.hot.MarkPoolFailure(pt, now, source)
+			}
+			c.publishFailedSnapshot(ctx, string(pt), tradeDate, now, source, map[string]any{"codes": []string{}, "is_final": isFinal, "error": err.Error()})
 			continue
 		}
-		if len(items) > 0 && tradeDate == c.hot.TradeDate() {
-			c.hot.SetPool(pt, items)
+		payload, codes, verr := poolSnapshotPayload(items, isFinal)
+		if verr != nil {
+			slog.Warn("invalid pool payload", "pool", pt, "err", verr)
+			if tradeDate == c.hot.TradeDate() {
+				c.hot.MarkPoolFailure(pt, now, source)
+			}
+			c.publishFailedSnapshot(ctx, string(pt), tradeDate, now, source, map[string]any{"codes": codes, "is_final": isFinal, "error": verr.Error()})
+			continue
+		}
+		if err := c.publishCompleteSnapshot(ctx, string(pt), tradeDate, payload, now, source); err != nil {
+			slog.Warn("publish pool snapshot failed", "pool", pt, "err", err)
+		}
+		if tradeDate == c.hot.TradeDate() {
+			c.hot.SetPoolResult(pt, items, "complete", now, source)
 		}
 	}
 
@@ -267,6 +426,85 @@ func (c *Collector) FetchFocusOnDemand(ctx context.Context, code, tradeDate stri
 	return state, nil
 }
 
+// PublishDailyBars verifies closing quote coverage and publishes the daily_bars snapshot.
+// Partial quote coverage is recorded as partial and never switches hub_current.
+func (c *Collector) PublishDailyBars(ctx context.Context, tradeDate string) error {
+	if c.cold == nil {
+		return nil
+	}
+	expected := c.hot.UniverseCodes()
+	closing := map[string]model.StockQuote{}
+	for _, q := range c.hot.SnapshotQuotes() {
+		if store.QuoteOn(q, tradeDate) && len(q.QuoteTime) >= 12 && q.QuoteTime[8:12] >= "1500" && q.Price > 0 {
+			if prev, ok := closing[q.Code]; !ok || q.QuoteTime > prev.QuoteTime {
+				closing[q.Code] = q
+			}
+		}
+	}
+	bars := make([][]any, 0, len(expected))
+	missingCodes := make([]string, 0)
+	seen := map[string]bool{}
+	requestMissing := map[string]bool{}
+	forceIncomplete := true
+	if qq, ok := c.hot.QuoteQuality(); ok {
+		for _, code := range qq.Missing {
+			requestMissing[code] = true
+		}
+		expectedUnique := map[string]bool{}
+		for _, code := range expected {
+			expectedUnique[code] = true
+		}
+		forceIncomplete = qq.Quality != "complete" || qq.Expected != len(expectedUnique) || len(requestMissing) > 0
+	}
+	for _, code := range expected {
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		if requestMissing[code] {
+			missingCodes = append(missingCodes, code)
+			continue
+		}
+		q, ok := closing[code]
+		if !ok {
+			missingCodes = append(missingCodes, code)
+			continue
+		}
+		bars = append(bars, []any{code, q.Open, q.High, q.Low, q.Price, q.VolumeLots * 100, q.AmountYuan})
+	}
+	sort.Strings(missingCodes)
+	sort.Slice(bars, func(i, j int) bool { return bars[i][0].(string) < bars[j][0].(string) })
+	quality := "failed"
+	if !forceIncomplete && len(seen) > 0 && len(missingCodes) == 0 {
+		quality = "complete"
+	} else if len(bars) > 0 {
+		quality = "partial"
+	}
+	now := c.now()
+	raw, _ := json.Marshal(map[string]any{
+		"bars": bars, "expected": len(seen), "valid": len(bars),
+		"missing_codes": missingCodes, "observed_at": now.Format(time.RFC3339Nano), "quality": quality,
+	})
+	source := c.quotes.Name()
+	if source == "" {
+		source = "unknown"
+	}
+	if quality == "complete" {
+		if err := c.publishCompleteSnapshot(ctx, "daily_bars", tradeDate, string(raw), now, source); err != nil {
+			return err
+		}
+		return nil
+	}
+	id := fmt.Sprintf("daily_bars-%s-%s-%d", tradeDate, quality, now.UnixNano())
+	if err := c.cold.PublishSnapshot(ctx, store.Snapshot{
+		Dataset: "daily_bars", TradeDate: tradeDate, SnapshotID: id, Source: source,
+		AvailableAt: now.Format(time.RFC3339Nano), Quality: quality, PayloadJSON: string(raw),
+	}); err != nil {
+		return err
+	}
+	return fmt.Errorf("daily_bars %s: missing %d of %d stocks", quality, len(missingCodes), len(seen))
+}
+
 // ArchivePostMarket performs the complete post-market cold archive for tradeDate:
 // indices, accurate daily sentiment, industry & concept sectors, all 4 pools,
 // sector mappings and available ticks for active focus members.
@@ -278,8 +516,8 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 
 	marketErr := c.RefreshL1(ctx)
 	c.RefreshL2(ctx, tradeDate)
-	closeErr := c.cold.SaveCloses(ctx, c.hot, tradeDate)
-	if closeErr == nil {
+	publishErr := c.PublishDailyBars(ctx, tradeDate)
+	if publishErr == nil {
 		c.StartDay(ctx, tradeDate)
 	}
 	ov := c.hot.Overview()
@@ -361,8 +599,8 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) err
 		"focus_stocks", len(focusCodes),
 		"archived_ticks", archivedTicks, "missing", missing,
 	)
-	if closeErr != nil || marketErr != nil {
-		return errors.Join(marketErr, closeErr)
+	if marketErr != nil || publishErr != nil {
+		return errors.Join(marketErr, publishErr)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

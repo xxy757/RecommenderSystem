@@ -5,16 +5,11 @@
 
 ---
 
-## [~] F-1 评估集泄漏 + 预测加载未来模型（致命）
+## [x] F-1 评估集泄漏 + 预测加载未来模型（致命）
 
 - 【位置】`app/ml/trainer.py`、`app/ml/predictor.py`
-- 【现状核对（2026-12-09）】
-  - 已完成一半：`trainer.py` 已实现 `split_by_trade_date`（按交易日边界切分，解决同日横截面渗漏）
-  - **仍未完成**：① 当前仍是 80/20 两段切分，`X_val` 同时做早停与评估，指标仍有乐观偏差；② `predictor.py` 始终加载文件名最新模型，补跑历史日期会用到未来模型
-- 【整改】
-  1. 改为三段式切分：train / early-stop / holdout（如 70/10/20，最后 20% 仅评估不参与早停），AUC 与 P@K 只在 holdout 上报
-  2. 预测 `trade_date` 时只允许加载 `model_version <= trade_date` 的最新模型，严禁未来函数
-- 【验收】`pytest tests/test_ml.py` 全绿；新增历史回补不加载未来模型的单测
+- 2026-12-21 在隔离验收区完成。按交易日三段切分，剔除标签跨段行，留出仅用于最终评估。正式预测先按交易日选择合法模型，记录实际使用版本。
+- [时序样本与验收](../../openspec/changes/publish-snapshots-and-align-training/verification.md)。未上线、未追溯覆盖旧预测。
 
 ## [~] F-2 is_hit 阈值与 T+1 开盘价收益口径（致命）
 

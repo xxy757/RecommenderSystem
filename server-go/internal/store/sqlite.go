@@ -4,15 +4,18 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/stockadvisor/server-go/internal/calendar"
 	"github.com/stockadvisor/server-go/internal/model"
 	"github.com/stockadvisor/server-go/internal/provider"
 )
@@ -202,6 +205,42 @@ func (s *ColdStore) migrate() error {
 			stock_code TEXT PRIMARY KEY,
 			note TEXT DEFAULT '',
 			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS hub_snapshots (
+			dataset TEXT NOT NULL,
+			trade_date TEXT NOT NULL,
+			snapshot_id TEXT NOT NULL,
+			source TEXT NOT NULL,
+			available_at TEXT NOT NULL,
+			quality TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			PRIMARY KEY (dataset, trade_date, snapshot_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS hub_current (
+			dataset TEXT NOT NULL,
+			trade_date TEXT NOT NULL,
+			snapshot_id TEXT NOT NULL,
+			PRIMARY KEY (dataset, trade_date)
+		)`,
+		`CREATE TABLE IF NOT EXISTS hub_runs (
+			task TEXT NOT NULL,
+			trade_date TEXT NOT NULL,
+			snapshot_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			result_json TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (task, trade_date, snapshot_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS hub_snapshot_state (
+			dataset TEXT NOT NULL,
+			trade_date TEXT NOT NULL,
+			current_snapshot_id TEXT NOT NULL,
+			stale INTEGER NOT NULL,
+			last_quality TEXT NOT NULL,
+			last_available_at TEXT NOT NULL,
+			last_rowid INTEGER NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (dataset, trade_date)
 		)`,
 	}
 
@@ -515,6 +554,8 @@ func (s *ColdStore) ReplaceLimitPool(ctx context.Context, tradeDate string, pool
 }
 
 // GetLimitPool fetches one archived pool for tradeDate.
+// When a current published snapshot exists its code list is authoritative; missing details
+// remain zero-valued instead of inventing prices.
 func (s *ColdStore) GetLimitPool(ctx context.Context, tradeDate string, poolType model.PoolType) ([]model.LimitPoolItem, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT trade_date, pool_type, stock_code, market, stock_name, price, pct_change, limit_price,
@@ -530,6 +571,7 @@ func (s *ColdStore) GetLimitPool(ctx context.Context, tradeDate string, poolType
 	defer rows.Close()
 
 	var out []model.LimitPoolItem
+	byCode := map[string]model.LimitPoolItem{}
 	for rows.Next() {
 		var it model.LimitPoolItem
 		var pt string
@@ -540,9 +582,39 @@ func (s *ColdStore) GetLimitPool(ctx context.Context, tradeDate string, poolType
 			return nil, err
 		}
 		it.PoolType = model.PoolType(pt)
+		byCode[it.Code] = it
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	snap, err := s.CurrentSnapshot(ctx, string(poolType), tradeDate)
+	if err != nil {
+		return nil, err
+	}
+	if snap == nil || snap.Quality != "complete" {
+		return out, nil
+	}
+	var payload struct {
+		Codes []string `json:"codes"`
+	}
+	if err := json.Unmarshal([]byte(snap.PayloadJSON), &payload); err != nil {
+		return nil, fmt.Errorf("decode %s snapshot codes: %w", poolType, err)
+	}
+	codes := append([]string(nil), payload.Codes...)
+	sort.Strings(codes)
+	result := make([]model.LimitPoolItem, 0, len(codes))
+	for _, code := range codes {
+		if it, ok := byCode[code]; ok {
+			result = append(result, it)
+			continue
+		}
+		result = append(result, model.LimitPoolItem{
+			TradeDate: tradeDate, PoolType: poolType, Code: code,
+			Market: provider.MarketPrefix(code),
+		})
+	}
+	return result, nil
 }
 
 // SaveFocusTicks archives tick-by-tick intraday trades for L3 limit-up / broken focus stocks.
@@ -785,8 +857,23 @@ func (s *ColdStore) GetTopPredictions(ctx context.Context, tradeDate string, lim
 	return out, rows.Err()
 }
 
+func nextTradingDate(cal *calendar.Calendar, day string) string {
+	t, err := time.ParseInLocation(time.DateOnly, day, calendar.ShanghaiLoc)
+	if err != nil {
+		return ""
+	}
+	for i := 0; i < 30; i++ {
+		t = t.AddDate(0, 0, 1)
+		if cal.IsTradingDay(t) {
+			return t.Format(time.DateOnly)
+		}
+	}
+	return ""
+}
+
 func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate string) (model.TrackSummary, error) {
 	summary := model.TrackSummary{StartDate: startDate, EndDate: endDate}
+	cal := calendar.New(os.Getenv("HUB_HOLIDAY_FILE"))
 	if !s.tableExists(ctx, "track_results") {
 		return summary, nil
 	}
@@ -844,26 +931,35 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 		if mr.Valid {
 			v := mr.Float64
 			it.MaxReturn = &v
-			maxSum += v
-			maxCnt++
 		}
 		if cr.Valid {
 			v := cr.Float64
 			it.CloseReturn = &v
-			closeSum += v
-			closeCnt++
 		}
 		if hit.Valid {
 			v := int(hit.Int64)
 			it.IsHit = &v
-			evaluated++
-			if v == 1 {
-				hits++
-			}
 		}
 		if rank.Valid {
 			v := int(rank.Int64)
 			it.RecRank = &v
+		}
+		if it.TrackDate != nextTradingDate(cal, it.RecDate) {
+			continue
+		}
+		if it.MaxReturn != nil {
+			maxSum += *it.MaxReturn
+			maxCnt++
+		}
+		if it.CloseReturn != nil {
+			closeSum += *it.CloseReturn
+			closeCnt++
+		}
+		if it.IsHit != nil {
+			evaluated++
+			if *it.IsHit == 1 {
+				hits++
+			}
 		}
 		summary.Details = append(summary.Details, it)
 	}

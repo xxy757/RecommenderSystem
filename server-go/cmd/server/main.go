@@ -62,6 +62,7 @@ func main() {
 	}
 	pyWorker := worker.NewPythonWorker(cfg.PythonBin, cfg.PipelineScript, time.Duration(cfg.WorkerTimeoutMin)*time.Minute)
 	pyWorker.DBPath = cfg.DBPath
+	pyWorker.Gate = cold
 	sched := scheduler.New(cfg, cal, hot, cold, collector, pyWorker)
 
 	handler := api.NewHandler(cfg, cal, hot, cold, collector, tencentProv, emProv, pyWorker, wsHub)

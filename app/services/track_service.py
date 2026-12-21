@@ -3,8 +3,8 @@ T+1 收益跟踪服务。
 计算推荐个股在 T+1 日的实际表现（最大收益、收盘收益、涨停命中）。
 """
 
-from datetime import date as Date
-from typing import List, Dict
+from datetime import date as Date, date, datetime
+from typing import List, Dict, Optional
 
 from loguru import logger
 
@@ -13,7 +13,7 @@ from app.repository.track_repo import TrackRepository
 from app.repository.recommendation_repo import RecommendationRepository
 from app.repository.limit_up_repo import LimitUpRepository
 from app.external.akshare_client import fetch_stock_daily
-from app.utils.trade_date import find_last_trading_day, get_next_trading_day
+from app.utils.market_calendar import is_session, next_session, previous_session
 
 
 def get_limit_up_threshold(stock_code: str, stock_name: str = "") -> float:
@@ -45,60 +45,53 @@ class TrackService:
     函数作用:
         负责Step 7的完整工作：计算推荐个股在T+1日的实际表现
         （最大收益、收盘收益、涨停命中）。
-
-    入参:
-        无。
-
-    返回值:
-        无直接返回值，通过实例方法返回操作结果。
     """
 
     def track(self, rec_date: Date) -> int:
         """
         跟踪指定推荐日期个股的T+1表现。
 
-        函数作用:
-            1. 查找rec_date的推荐记录
-            2. 找到下一个有涨停数据的交易日作为track_date
-            3. 拉取T+1日线数据，计算收益指标
-            4. 写入track_results表
-
-        入参:
-            rec_date: 推荐日期。
-
-        返回值:
-            int: 已保存的跟踪记录数量。
+        仅使用交易日历定位推荐的精确下一交易日；目标日没有完整观测时
+        不写任何跨日跟踪。目标日个股无行情时保留未知价格/收益/命中，
+        不伪造表现。写入按 (rec_date, track_date, stock_code) 幂等，
+        不改动其他旧跟踪记录。
         """
         with session_scope() as session:
             rec_repo = RecommendationRepository(session)
             limit_up_repo = LimitUpRepository(session)
 
-            # 1. 获取推荐记录
             recs = rec_repo.get_by_date(rec_date)
             if not recs:
                 logger.info(f"No recommendations for {rec_date}")
                 return 0
 
-            # 2. 找 T+1 跟踪日（下一个有数据的交易日）
-            track_date = get_next_trading_day(session, rec_date)
+            if not is_session(rec_date):
+                logger.warning(f"{rec_date} is not a covered trading session; skip tracking")
+                return 0
+
+            track_date = next_session(rec_date)
             if track_date is None:
                 logger.warning(f"No track_date found after {rec_date}")
                 return 0
 
-            logger.info(f"Tracking: rec_date={rec_date}, track_date={track_date}")
+            observation = limit_up_repo.get_limit_up_observation(track_date)
+            if not observation.complete:
+                logger.warning(
+                    f"Target observation unavailable for {track_date} "
+                    f"({observation.source}:{observation.reason}); skipping {rec_date}"
+                )
+                return 0
 
-            # 获取 T+1 日本地涨停池（当日线接口不可用时兜底判定 is_hit 及收盘价）
-            limit_up_rows = {
-                row.stock_code: row
-                for row in limit_up_repo.get_by_date(track_date)
-            }
+            limit_up_codes = set(observation.codes or ())
+
+            logger.info(f"Tracking: rec_date={rec_date}, track_date={track_date}")
 
             # 3. 计算跟踪指标
             results = self._compute_tracking(
-                recs, rec_date, track_date, limit_up_rows=limit_up_rows
+                recs, rec_date, track_date, limit_up_rows=limit_up_codes
             )
 
-            # 4. 保存结果
+            # 4. 保存结果（upsert 同一推荐日/跟踪日/代码，保留其他旧日期证据）
             track_repo = TrackRepository(session)
             count = track_repo.save_tracking_results(results, rec_date, track_date)
             logger.info(f"Saved {count} tracking results for rec_date={rec_date}")
@@ -115,46 +108,38 @@ class TrackService:
         """
         计算每条推荐的T+1跟踪指标。
 
-        函数作用:
-            对每条推荐：
-            - 拉取track_date的日线数据
-            - 使用pre_close（推荐日收盘价）作为参考价
-            - max_return = (最高价 - 参考价) / 参考价 * 100
-            - close_return = (收盘价 - 参考价) / 参考价 * 100
-            - is_hit = 1 如果收盘涨幅 >= 对应板块涨停阈值（或存在于当日涨停池），否则 0
-            - 若外部日线接口返回空，但传入了本地涨停池 limit_up_rows，则使用本地涨停池兜底判定 is_hit
+        收益口径保持不变：
+        - 参考价为跟踪日行情中的 pre_close（推荐日收盘价）
+        - max_return = (最高价 - 参考价) / 参考价 * 100
+        - close_return = (收盘价 - 参考价) / 参考价 * 100
+        - is_hit = 1 当收盘涨幅 >= 对应板块涨停阈值；若收盘价/参考价缺失，
+          仅当有完整目标日涨停池观测时按池成员判定，否则保持未知。
+        - 行情缺失或行情日期列指向其他日期时，全部价格/收益/命中保持未知。
         """
         results = []
 
         for rec in recs:
             track_date_str = track_date.strftime("%Y%m%d")
             df = fetch_stock_daily(rec.stock_code, track_date_str)
+            row = self._select_row_for_track_date(df, track_date)
             threshold = get_limit_up_threshold(rec.stock_code, rec.stock_name)
 
-            if df.empty:
-                # 若传入了本地涨停池字典，可用本地涨停池精确判定是否命中涨停
-                lu_row = limit_up_rows.get(rec.stock_code) if limit_up_rows is not None else None
-                fallback_hit = (1 if lu_row is not None else 0) if limit_up_rows is not None else None
-                fallback_ret = (
-                    round(10.0 if threshold == 9.8 else (20.0 if threshold == 19.6 else (5.0 if threshold == 4.8 else 30.0)), 2)
-                    if lu_row is not None else None
-                )
+            if row is None:
                 results.append({
                     "rec_date": rec_date,
                     "track_date": track_date,
                     "stock_code": rec.stock_code,
                     "stock_name": rec.stock_name,
-                    "open_price": lu_row.open_price if lu_row else None,
-                    "high_price": lu_row.high_price if lu_row else None,
-                    "close_price": lu_row.close_price if lu_row else None,
-                    "max_return": fallback_ret,
-                    "close_return": fallback_ret,
-                    "is_hit": fallback_hit,
+                    "open_price": None,
+                    "high_price": None,
+                    "close_price": None,
+                    "max_return": None,
+                    "close_return": None,
+                    "is_hit": None,
                     "rec_rank": rec.rank,
                 })
                 continue
 
-            row = df.iloc[0]
             open_p = self._safe_float(row, ["open"])
             high_p = self._safe_float(row, ["high"])
             close_p = self._safe_float(row, ["close"])
@@ -196,35 +181,63 @@ class TrackService:
 
     def track_yesterday(self, trade_date: Date) -> int:
         """
-        流水线中的跟踪步骤。
-
-        函数作用:
-            自动找到trade_date前一个交易日的推荐并跟踪。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            int: 已保存的跟踪记录数量。
+        流水线中的跟踪步骤：用交易日历找到 trade_date 的前一交易日推荐并跟踪。
         """
-        with session_scope() as session:
-            yesterday = find_last_trading_day(session, trade_date)
+        if not is_session(trade_date):
+            logger.info(f"{trade_date} is not a covered trading session; skip track_yesterday")
+            return 0
+        yesterday = previous_session(trade_date)
+        if yesterday is None:
+            return 0
+        if next_session(yesterday) != trade_date:
+            return 0
         return self.track(yesterday)
+
+    @staticmethod
+    def _parse_row_date(value) -> Optional[date]:
+        if value is None:
+            return None
+        try:
+            import pandas as pd
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            pass
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        text = str(value).strip()
+        if not text:
+            return None
+        head = text.split(" ", 1)[0].split("T", 1)[0]
+        for fmt in ("%Y-%m-%d", "%Y%m%d", "%Y/%m/%d"):
+            try:
+                return datetime.strptime(head, fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    def _select_row_for_track_date(self, df, track_date: Date):
+        """选择与 track_date 同日的一行；若日期列存在但错日则拒绝。"""
+        if df is None or df.empty:
+            return None
+        date_cols = [
+            col for col in df.columns
+            if str(col).strip().lower() in {"date", "trade_date", "tradedate", "日期", "交易日", "时间"}
+        ]
+        if date_cols:
+            col = date_cols[0]
+            for _, candidate in df.iterrows():
+                if self._parse_row_date(candidate.get(col)) == track_date:
+                    return candidate
+            return None
+        return df.iloc[0]
 
     @staticmethod
     def _safe_float(row, candidates: List[str]):
         """
         安全地从DataFrame行中获取浮点数值。
-
-        函数作用:
-            按优先级尝试从多个候选列名中获取浮点数值。
-
-        入参:
-            row: DataFrame行数据。
-            candidates: 候选列名列表。
-
-        返回值:
-            float或None: 找到的浮点数值或None。
         """
         for col in candidates:
             if col in row.index and not (hasattr(row[col], '__len__') and len(row[col]) == 0):

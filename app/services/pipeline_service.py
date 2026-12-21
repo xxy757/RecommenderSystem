@@ -4,8 +4,11 @@
 消除代码重复，所有步骤通过独立 Service 执行。
 """
 
-from datetime import date as Date, timedelta
-from typing import List
+import os
+import sqlite3
+from datetime import date as Date
+from pathlib import Path
+from typing import List, Optional
 
 from loguru import logger
 
@@ -19,6 +22,15 @@ from app.services.llm_service import LLMService
 from app.services.track_service import TrackService
 
 
+class StepResult(str):
+    """String-compatible step message carrying an explicit business status."""
+
+    def __new__(cls, message: str, status: str = "success"):
+        obj = str.__new__(cls, message)
+        obj.status = status
+        return obj
+
+
 class PipelineService:
     """
     流水线编排服务。
@@ -27,7 +39,7 @@ class PipelineService:
         - CLI: run_pipeline.py --date YYYY-MM-DD
         - Scheduler: scheduler.py 每日 15:45 自动触发
 
-    每个步骤独立进行错误隔离，单步失败不影响后续步骤。
+    每个步骤按输入依赖隔离执行，单步失败只阻断依赖步骤。
     """
 
     def __init__(self):
@@ -39,176 +51,152 @@ class PipelineService:
         self.llm_service = LLMService()
         self.track_service = TrackService()
 
-    def run_full_pipeline(self, trade_date: Date) -> dict:
+    def _snapshot_error(self, trade_date: Date, snapshot_id: str) -> Optional[str]:
+        """Verify the worker-provided daily_bars revision is still current and complete."""
+        if not snapshot_id:
+            return None
+        try:
+            from app.config import SQLITE_PATH
+
+            db_path = os.getenv("SQLITE_PATH") or SQLITE_PATH
+            uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+            with sqlite3.connect(uri, uri=True) as con:
+                row = con.execute(
+                    """
+                    SELECT s.quality
+                    FROM hub_current c
+                    JOIN hub_snapshots s
+                      ON s.dataset = c.dataset
+                     AND s.trade_date = c.trade_date
+                     AND s.snapshot_id = c.snapshot_id
+                    WHERE c.dataset = 'daily_bars'
+                      AND c.trade_date = ?
+                      AND c.snapshot_id = ?
+                    """,
+                    (trade_date.isoformat(), snapshot_id),
+                ).fetchone()
+        except Exception as exc:
+            return f"snapshot validation failed: {exc}"
+        if row is None:
+            return f"daily_bars snapshot {snapshot_id} is not current for {trade_date.isoformat()}"
+        if row[0] != "complete":
+            return f"daily_bars snapshot {snapshot_id} quality is {row[0]}"
+        return None
+
+    def run_full_pipeline(self, trade_date: Date, snapshot_id: Optional[str] = None) -> dict:
         """
-        执行完整 7 步流水线。
+        执行完整 8 步流水线，按依赖隔离并报告业务状态。
 
         参数:
             trade_date: 目标交易日
+            snapshot_id: 可选的已发布日线批次号（Worker 传入时校验同一日期与当前指针）
 
         返回:
             {
                 "trade_date": date,
-                "steps": [{"step": "...", "status": "success/warning/error", "message": "..."}],
+                "steps": [{"step": "...", "status": "...", "message": "..."}],
                 "overall_status": "success/partial/error"
             }
         """
         logger.info(f"=== Starting full pipeline for {trade_date} ===")
+        if snapshot_id:
+            err = self._snapshot_error(trade_date, snapshot_id)
+            if err:
+                logger.error(f"Snapshot validation failed: {err}")
+                return {
+                    "trade_date": trade_date,
+                    "snapshot_id": snapshot_id,
+                    "steps": [{"step": "Snapshot Validation", "status": "error", "message": err}],
+                    "overall_status": "error",
+                }
+
+        specs = [
+            ("init", "Step 0: Init DB", self._step0, {}),
+            ("fetch", f"Step 1: Fetch & Save data for {trade_date}", lambda: self._step1(trade_date), {"init": {"success"}}),
+            ("features", f"Step 2: Compute Features for {trade_date}", lambda: self._step2(trade_date), {"fetch": {"success"}}),
+            ("labels", f"Step 3: Build Labels up to {trade_date}", lambda: self._step3(trade_date), {"features": {"success"}}),
+            ("train", f"Step 4: Train Model up to {trade_date}", lambda: self._step4(trade_date), {"features": {"success"}, "labels": {"success"}}),
+            ("predict", f"Step 5: Predict for {trade_date}", lambda: self._step5(trade_date), {"fetch": {"success"}, "features": {"success"}, "train": {"success", "skipped"}}),
+            ("llm", f"Step 6: LLM Recommend for {trade_date}", lambda: self._step6(trade_date), {"predict": {"success"}}),
+            ("track", "Step 7: Track recommendations", lambda: self._step7(trade_date), {"init": {"success"}}),
+        ]
+
         steps = []
+        results = {}
+        for key, name, func, deps in specs:
+            blocked_by = [
+                dep for dep, allowed in deps.items()
+                if results.get(dep, {}).get("status") not in allowed
+            ]
+            if blocked_by:
+                step = {
+                    "step": name,
+                    "status": "blocked",
+                    "message": f"Blocked by failed dependency: {', '.join(blocked_by)}",
+                }
+                logger.warning(f"=== {name} blocked by {', '.join(blocked_by)} ===")
+            else:
+                step = self._run_step(name, func)
+            results[key] = step
+            steps.append(step)
 
-        # ---- Step 0: 初始化数据库 ----
-        steps.append(self._run_step("Step 0: Init DB", self._step0))
-
-        # ---- Step 1: 数据获取与入库 ----
-        steps.append(self._run_step(
-            f"Step 1: Fetch & Save data for {trade_date}",
-            lambda: self._step1(trade_date)
-        ))
-
-        # ---- Step 2: 特征工程 ----
-        steps.append(self._run_step(
-            f"Step 2: Compute Features for {trade_date}",
-            lambda: self._step2(trade_date)
-        ))
-
-        # ---- Step 3: 标签构建 ----
-        steps.append(self._run_step(
-            f"Step 3: Build Labels up to {trade_date}",
-            lambda: self._step3(trade_date)
-        ))
-
-        # ---- Step 4: 模型训练 ----
-        steps.append(self._run_step(
-            f"Step 4: Train Model up to {trade_date}",
-            lambda: self._step4(trade_date)
-        ))
-
-        # ---- Step 5: 预测 ----
-        steps.append(self._run_step(
-            f"Step 5: Predict for {trade_date}",
-            lambda: self._step5(trade_date)
-        ))
-
-        # ---- Step 6: LLM 推荐 ----
-        steps.append(self._run_step(
-            f"Step 6: LLM Recommend for {trade_date}",
-            lambda: self._step6(trade_date)
-        ))
-
-        # ---- Step 7: T+1 跟踪 ----
-        steps.append(self._run_step(
-            f"Step 7: Track recommendations",
-            lambda: self._step7(trade_date)
-        ))
-
-        # 汇总状态
-        errors = [s for s in steps if s["status"] == "error"]
-        warnings = [s for s in steps if s["status"] == "warning"]
+        errors = [s for s in steps if s["status"] in ("error", "blocked")]
+        partials = [s for s in steps if s["status"] in ("partial", "warning")]
         if errors:
-            overall = "partial" if len(errors) < len(steps) else "error"
-        elif warnings:
+            successes = [s for s in steps if s["status"] == "success"]
+            overall = "partial" if successes else "error"
+        elif partials:
             overall = "partial"
         else:
             overall = "success"
 
         logger.info(f"=== Pipeline {'completed' if overall != 'error' else 'failed'} for {trade_date} ===")
-        return {
+        result = {
             "trade_date": trade_date,
             "steps": steps,
             "overall_status": overall,
         }
+        if snapshot_id:
+            result["snapshot_id"] = snapshot_id
+        return result
 
     # =====================================================================
     # 各步骤实现（每个步骤独立 try-except）
     # =====================================================================
 
     def _step0(self) -> str:
-        """
-        Step 0: 初始化数据库。
-
-        函数作用:
-            创建所有数据库表（如不存在）。
-
-        入参:
-            无。
-
-        返回值:
-            str: 初始化结果描述。
-        """
+        """Step 0: 初始化数据库。"""
         init_db()
         return "Database initialized"
 
     def _step1(self, trade_date: Date) -> str:
-        """
-        Step 1: 数据获取与入库。
-
-        函数作用:
-            从AKShare拉取指定日期的涨停板数据和市场情绪数据，保存到数据库。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含保存的记录数。
-        """
+        """Step 1: 数据获取与入库。"""
         result = self.data_service.fetch_and_save(trade_date)
         limit_up_count = result["limit_up_count"]
         failed = result.get("failed_tasks", [])
         msg = f"Saved {limit_up_count} limit-up records"
         if failed:
             msg += f" (partial failures: {', '.join(failed)})"
+            return StepResult(msg, "partial")
         return msg
 
     def _step2(self, trade_date: Date) -> str:
-        """
-        Step 2: 特征工程。
-
-        函数作用:
-            基于涨停板数据计算个股特征（封板时间、封单强度、跳空幅度等）。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含计算的特征记录数。
-        """
+        """Step 2: 特征工程。"""
         count = self.feature_service.compute_and_save(trade_date)
         if count == 0:
             return "No features computed (no limit-up stocks)"
         return f"Saved {count} feature records"
 
     def _step3(self, trade_date: Date) -> str:
-        """
-        Step 3: 标签构建。
-
-        函数作用:
-            根据T+1日涨停数据，为历史特征记录打标签。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含标注的特征数。
-        """
+        """Step 3: 标签构建。"""
         count = self.label_service.build_labels_for_pipeline(trade_date)
         return f"Built {count} labels"
 
     def _step4(self, trade_date: Date) -> str:
-        """
-        Step 4: 模型训练。
-
-        函数作用:
-            使用滚动窗口训练LightGBM模型，更新模型文件。
-
-        入参:
-            trade_date: 目标预测日期。
-
-        返回值:
-            str: 执行结果描述，包含训练指标（AUC、精确率、样本数）。
-        """
+        """Step 4: 模型训练。"""
         metrics = self.train_service.train(trade_date)
         if metrics is None:
-            return "Skipped model training (insufficient data)"
+            return StepResult("Skipped model training (insufficient data)", "skipped")
         return (
             f"Model trained: AUC={metrics.get('auc', 0):.4f}, "
             f"precision={metrics.get('precision', 0):.4f}, "
@@ -218,36 +206,14 @@ class PipelineService:
         )
 
     def _step5(self, trade_date: Date) -> str:
-        """
-        Step 5: 预测。
-
-        函数作用:
-            使用最新模型对当日涨停股进行涨停概率预测。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含预测记录数。
-        """
+        """Step 5: 预测。"""
         count = self.predict_service.predict_and_save(trade_date)
         if count == 0:
-            return "No predictions generated"
+            return StepResult("No predictions generated", "skipped")
         return f"Saved {count} predictions"
 
     def _step6(self, trade_date: Date) -> str:
-        """
-        Step 6: LLM推荐。
-
-        函数作用:
-            构建提示词调用DeepSeek API，生成最终推荐结果。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含推荐股票列表。
-        """
+        """Step 6: LLM推荐。"""
         items = self.llm_service.recommend(trade_date)
         if not items:
             return "No LLM recommendations generated (check API key or data)"
@@ -255,41 +221,21 @@ class PipelineService:
         return f"Received {len(items)} LLM recommendations: {stock_list}"
 
     def _step7(self, trade_date: Date) -> str:
-        """
-        Step 7: T+1跟踪。
-
-        函数作用:
-            计算昨日推荐的T+1日实际表现（最大收益、收盘收益）。
-
-        入参:
-            trade_date: 目标交易日期。
-
-        返回值:
-            str: 执行结果描述，包含跟踪记录数。
-        """
+        """Step 7: T+1跟踪。"""
         count = self.track_service.track_yesterday(trade_date)
         if count == 0:
             return "No tracking results (no prior recommendations)"
         return f"Saved {count} tracking results"
 
     def _run_step(self, step_name: str, func) -> dict:
-        """
-        执行单个流水线步骤并捕获异常。
-
-        函数作用:
-            封装步骤执行逻辑，提供统一的异常处理和日志记录。
-
-        入参:
-            step_name: 步骤名称描述。
-            func: 要执行的函数对象。
-
-        返回值:
-            dict: 包含step、status、message的字典。
-        """
+        """执行单个流水线步骤并捕获异常。"""
         logger.info(f"=== {step_name} ===")
         try:
             result = func()
-            return {"step": step_name, "status": "success", "message": str(result)}
+            status = getattr(result, "status", "success")
+            if status not in ("success", "partial", "warning", "skipped", "error"):
+                status = "success"
+            return {"step": step_name, "status": status, "message": str(result)}
         except Exception as e:
             logger.error(f"{step_name} failed: {e}", exc_info=True)
             return {"step": step_name, "status": "error", "message": str(e)}

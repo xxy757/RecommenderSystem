@@ -1,13 +1,16 @@
 """Build the offline, local-only daily membership explorer."""
 
 import json
+import os
+from pathlib import Path
 
 import duckdb
 
+import history_build
 from history_source import ROOT
 
 
-def render(db):
+def render(db, csv_href="replay.csv", source_href="../../history_view.py"):
     stats = db.execute("""select trade_date,active,added,renewed,exited
                         from replay where pool_window order by n""").fetchall()
     grouped = {
@@ -29,7 +32,9 @@ def render(db):
     values = json.dumps(
         [list(grouped.values()), names], ensure_ascii=False, separators=(",", ":")
     ).replace("<", "\\u003c")
-    return PAGE.replace("/*DATA*/", values)
+    html = PAGE.replace("/*DATA*/", values)
+    html = html.replace('href="replay.csv"', f'href="{csv_href}"')
+    return html.replace('href="../../history_view.py"', f'href="{source_href}"')
 
 
 PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -82,5 +87,15 @@ c.onclick=e=>show(Math.round(e.offsetX/c.clientWidth*(days.length-1)));window.on
 </script></html>"""
 
 if __name__ == "__main__":
-    with duckdb.connect(str(ROOT / "market.duckdb"), read_only=True) as db:
-        (ROOT / "index.html").write_text(render(db))
+    resolved = history_build.resolve_current(ROOT)
+    output_dir = Path(resolved["output_dir"])
+    csv_href = os.path.relpath(Path(resolved["replay_csv"]), output_dir).replace(
+        os.sep, "/"
+    )
+    source_href = os.path.relpath(Path(__file__).resolve(), output_dir).replace(
+        os.sep, "/"
+    )
+    with duckdb.connect(str(resolved["duckdb"]), read_only=True) as db:
+        (output_dir / "index.html").write_text(
+            render(db, csv_href=csv_href, source_href=source_href)
+        )

@@ -3,14 +3,39 @@
 提供涨停板明细的查询和写入操作。
 """
 
-from datetime import date as Date
+import json
+import re
+from dataclasses import dataclass
+from datetime import date as Date, datetime
 from typing import List, Optional
 
 import pandas as pd
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.orm import DailyLimitUp
 from app.models.database import upsert
+
+
+@dataclass(frozen=True)
+class LimitUpObservation:
+    """Resolved limit-up pool observation for one target trade date.
+
+    ``complete`` is True only when the target date has an authoritative
+    complete observation (a complete published ``hub_current`` limit_up
+    snapshot, including a complete empty pool, or legacy exact-next-day
+    ``daily_limit_up`` rows used only as compatibility evidence).
+    When ``complete`` is False, ``codes`` must not be treated as an empty pool.
+    """
+
+    trade_date: Date
+    complete: bool
+    codes: Optional[frozenset]
+    source: str
+    reason: str
+    known: bool = False
+    legacy: bool = False
+    available_at: Optional[str] = None
 
 
 class LimitUpRepository:
@@ -89,6 +114,196 @@ class LimitUpRepository:
             count += 1
 
         return count
+
+    def get_limit_up_observation(self, trade_date: Date) -> LimitUpObservation:
+        """
+        解析指定目标日的涨停池观测。
+
+        优先读取已发布且质量完整的 hub_current(limit_up) 快照（通过
+        hub_snapshots 校验），完整空池同样有效。目标日在快照清单中存在但
+        非当前完整版本（缺失当前指针、partial/failed、payload 非法）时返回
+        不完整观测，绝不回退到旧表或猜成空池。只有完全没有任何快照清单记录
+        的旧库日期，才允许用 daily_limit_up 在精确目标日已有的记录作为兼容
+        证据；旧表无记录仍为未知。
+        """
+        day_str = trade_date.isoformat()
+        tables = {
+            row[0]
+            for row in self.session.execute(
+                text(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type='table' AND name IN ('hub_current','hub_snapshots','daily_limit_up')"
+                )
+            ).fetchall()
+        }
+
+        if "hub_current" in tables and "hub_snapshots" in tables:
+            current = self.session.execute(
+                text(
+                    "SELECT s.snapshot_id, s.quality, s.payload_json, s.available_at "
+                    "FROM hub_current c "
+                    "JOIN hub_snapshots s "
+                    "  ON s.dataset = c.dataset "
+                    " AND s.trade_date = c.trade_date "
+                    " AND s.snapshot_id = c.snapshot_id "
+                    "WHERE c.dataset = 'limit_up' AND c.trade_date = :d"
+                ),
+                {"d": day_str},
+            ).mappings().first()
+            if current is not None:
+                available_at = current.get("available_at")
+                snapshot_id = current.get("snapshot_id")
+                quality = str(current.get("quality") or "").strip().lower()
+                if quality != "complete":
+                    return LimitUpObservation(
+                        trade_date=trade_date,
+                        complete=False,
+                        codes=None,
+                        source="hub_current",
+                        reason=f"snapshot_quality_{quality or 'missing'}",
+                        known=True,
+                        available_at=available_at,
+                    )
+                if not self._has_timezone(available_at):
+                    return LimitUpObservation(
+                        trade_date=trade_date,
+                        complete=False,
+                        codes=None,
+                        source="hub_current",
+                        reason="invalid_available_at_timezone",
+                        known=True,
+                        available_at=available_at,
+                    )
+                parsed = self._parse_limit_up_payload(current.get("payload_json"))
+                if parsed is None:
+                    return LimitUpObservation(
+                        trade_date=trade_date,
+                        complete=False,
+                        codes=None,
+                        source="hub_current",
+                        reason=f"invalid_or_non_final_payload:{snapshot_id}",
+                        known=True,
+                        available_at=available_at,
+                    )
+                return LimitUpObservation(
+                    trade_date=trade_date,
+                    complete=True,
+                    codes=frozenset(parsed),
+                    source="hub_current",
+                    reason="complete_snapshot",
+                    known=True,
+                    available_at=available_at,
+                )
+
+        if "hub_current" in tables:
+            dangling = self.session.execute(
+                text(
+                    "SELECT 1 FROM hub_current "
+                    "WHERE dataset = 'limit_up' AND trade_date = :d LIMIT 1"
+                ),
+                {"d": day_str},
+            ).first()
+            if dangling is not None:
+                return LimitUpObservation(
+                    trade_date=trade_date,
+                    complete=False,
+                    codes=None,
+                    source="hub_current",
+                    reason="current_snapshot_unresolved",
+                    known=True,
+                )
+
+        if "hub_snapshots" in tables:
+            exists = self.session.execute(
+                text(
+                    "SELECT 1 FROM hub_snapshots "
+                    "WHERE dataset = 'limit_up' AND trade_date = :d LIMIT 1"
+                ),
+                {"d": day_str},
+            ).first()
+            if exists is not None:
+                return LimitUpObservation(
+                    trade_date=trade_date,
+                    complete=False,
+                    codes=None,
+                    source="hub_snapshots",
+                    reason="snapshot_not_current",
+                    known=True,
+                )
+
+        # Legacy SQLite compatibility path: only exact target-day rows count as
+        # evidence.  Absence of rows is unknown, never a real negative pool.
+        if "daily_limit_up" not in tables:
+            return LimitUpObservation(
+                trade_date=trade_date,
+                complete=False,
+                codes=None,
+                source="none",
+                reason="no_observation_table",
+                known=False,
+            )
+        legacy_codes = self.get_limit_up_codes(trade_date)
+        if legacy_codes:
+            return LimitUpObservation(
+                trade_date=trade_date,
+                complete=True,
+                codes=frozenset(legacy_codes),
+                source="daily_limit_up",
+                reason="legacy_exact_target_rows",
+                known=True,
+                legacy=True,
+            )
+        return LimitUpObservation(
+            trade_date=trade_date,
+            complete=False,
+            codes=None,
+            source="none",
+            reason="no_target_observation",
+            known=False,
+        )
+
+    @staticmethod
+    def _has_timezone(value) -> bool:
+        if value is None:
+            return False
+        text = str(value).strip()
+        if not text:
+            return False
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return False
+        return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+    @staticmethod
+    def _parse_limit_up_payload(payload_json) -> Optional[set]:
+        """Validate snapshot payload_json.codes as an array of six-digit codes."""
+        if payload_json is None:
+            return None
+        try:
+            payload = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        # Explicitly non-final intraday pool snapshots cannot label close samples.
+        # Older/historical close manifests without the field remain compatible.
+        if payload.get("is_final") is False:
+            return None
+        codes = payload.get("codes")
+        if not isinstance(codes, list):
+            return None
+        normalized = set()
+        for item in codes:
+            if not isinstance(item, (str, int)):
+                return None
+            code = str(item).strip()
+            if not re.fullmatch(r"\d{6}", code):
+                return None
+            normalized.add(code)
+        return normalized
 
     def get_by_date(self, trade_date: Date) -> List[DailyLimitUp]:
         """

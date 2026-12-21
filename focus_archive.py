@@ -1,6 +1,7 @@
 """Import official daily history and export observed focus data for offline analysis."""
 import argparse
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +15,8 @@ from urllib.request import Request, urlopen
 
 import duckdb
 from dotenv import load_dotenv
+
+import history_build
 
 SH = timezone(timedelta(hours=8))
 
@@ -32,7 +35,17 @@ def api(path, **params):
     return result["data"]
 
 
-def import_history(db, engine, file, end):
+def import_history(
+    db,
+    engine,
+    file,
+    end,
+    *,
+    revision="v1",
+    source="hithink",
+    available_at=None,
+    snapshot_id=None,
+):
     hold = int(os.getenv("HUB_FOCUS_DAYS", "10"))
     depth = hold + max(10, int(os.getenv("HUB_SHORT_DAYS", "5")),
                        int(os.getenv("HUB_LONG_DAYS", "10"))) + 1
@@ -51,30 +64,152 @@ def import_history(db, engine, file, end):
     days = [r[0] for r in engine.execute("SELECT DISTINCT d FROM history ORDER BY d DESC").fetchall()]
     if not days:
         raise ValueError("No eligible daily bars")
-    with db:
-        rows = engine.execute("SELECT * FROM history")
-        while batch := rows.fetchmany(5000):
-            db.executemany("INSERT OR REPLACE INTO hub_daily_bars VALUES(?,?,?,?,?,?,?,?)",
-                           ((d.isoformat(), *rest) for d, *rest in batch))
+    end_text = end.isoformat() if hasattr(end, "isoformat") else str(end)
+    snapshot_id = snapshot_id or f"{revision}@{end_text}"
+    visible = available_at or datetime.now(SH)
+    history_build.ensure_schema(db)
+
+    def entries():
+        for day in days:
+            trade_date = day.isoformat() if hasattr(day, "isoformat") else str(day)
+            bars = []
+            missing = set()
+            cursor = engine.execute(
+                """SELECT code,open_price,high_price,low_price,close_price,
+                          volume,turnover FROM history WHERE d=? ORDER BY code""",
+                [day],
+            )
+            while batch := cursor.fetchmany(5000):
+                for code, open_price, high, low, close, volume, amount in batch:
+                    for name, value in (
+                        ("open_price", open_price),
+                        ("high_price", high),
+                        ("low_price", low),
+                        ("close_price", close),
+                        ("volume_shares", volume),
+                        ("amount_yuan", amount),
+                    ):
+                        if value is None:
+                            missing.add(name)
+                    bars.append(
+                        [
+                            str(code),
+                            open_price,
+                            high,
+                            low,
+                            close,
+                            volume,
+                            amount,
+                        ]
+                    )
+            payload = {"bars": bars}
+            if missing:
+                payload["missing_fields"] = sorted(missing)
+            yield {
+                "dataset": "daily_bars",
+                "trade_date": trade_date,
+                "snapshot_id": snapshot_id,
+                "source": source,
+                "available_at": visible,
+                "quality": "partial" if missing else "complete",
+                "payload": payload,
+            }
+
+    history_build.publish_snapshots(db, entries())
     print(f"Imported {len(days)}/{depth} sessions through {days[0]}")
     return days[:hold+1]
 
 
-def import_pools(db, days):
-    for d in days:
-        stamp = int(datetime.combine(d, datetime.min.time(), SH).timestamp()*1000)
-        for pool, reason in [("limit-up", "limit_up"), ("limit-break", "broken")]:
+def import_pools(
+    db,
+    days,
+    *,
+    revision="v1",
+    source="hithink",
+    available_at=None,
+    snapshot_id=None,
+):
+    days = list(days)
+    if not days:
+        return
+    end_day = max(days)
+    end_text = end_day.isoformat() if hasattr(end_day, "isoformat") else str(end_day)
+    snapshot_id = snapshot_id or f"{revision}@{end_text}"
+    visible = available_at or datetime.now(SH)
+    history_build.ensure_schema(db)
+    staged = []
+    failures = []
+    for day in days:
+        trade_date = day.isoformat() if hasattr(day, "isoformat") else str(day)
+        stamp = int(datetime.combine(day, datetime.min.time(), SH).timestamp()*1000)
+        for pool, dataset, reason in [
+            ("limit-up", "limit_up", "limit_up"),
+            ("limit-break", "broken", "broken"),
+        ]:
             page = 1
-            records = []
-            while True:
-                data = api(f"a-share/special-data/{pool}-pool", date_ms=stamp, page=page, size=200)
-                records.extend((d.isoformat(), row["ticker"], reason) for row in data["item"])
-                if page >= data["pagination"]["pages"]:
-                    break
-                page += 1
-            with db:
-                db.executemany("INSERT OR IGNORE INTO hub_focus_signals VALUES(?,?,?)", records)
+            codes = []
+            try:
+                while True:
+                    data = api(
+                        f"a-share/special-data/{pool}-pool",
+                        date_ms=stamp,
+                        page=page,
+                        size=200,
+                    )
+                    for row in data["item"]:
+                        ticker = row.get("ticker") if isinstance(row, dict) else None
+                        if not (
+                            isinstance(ticker, str)
+                            and len(ticker) == 6
+                            and ticker.isdigit()
+                        ):
+                            raise ValueError(f"missing or invalid ticker in {pool}: {ticker!r}")
+                        codes.append(ticker)
+                    if page >= data["pagination"]["pages"]:
+                        break
+                    page += 1
+            except Exception as exc:
+                failures.append(
+                    {
+                        "dataset": dataset,
+                        "trade_date": trade_date,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+            else:
+                staged.append(
+                    {
+                        "dataset": dataset,
+                        "trade_date": trade_date,
+                        "snapshot_id": snapshot_id,
+                        "source": source,
+                        "available_at": visible,
+                        "quality": "complete",
+                        "payload": {"codes": codes},
+                    }
+                )
             time.sleep(1)
+    if failures:
+        failed_entries = []
+        for failure in failures:
+            digest = hashlib.sha1(failure["error"].encode("utf-8")).hexdigest()[:8]
+            failed_entries.append(
+                {
+                    "dataset": failure["dataset"],
+                    "trade_date": failure["trade_date"],
+                    "snapshot_id": f"{snapshot_id}:failed:{failure['dataset']}:{digest}",
+                    "source": source,
+                    "available_at": visible,
+                    "quality": "failed",
+                    "payload": {"codes": [], "error": failure["error"]},
+                }
+            )
+        history_build.publish_snapshots(db, failed_entries)
+        raise RuntimeError(
+            "focus pool import failed: "
+            + "; ".join(f"{f['trade_date']}/{f['dataset']}" for f in failures)
+        )
+    history_build.publish_snapshots(db, staged)
 
 
 def export(db, engine, root, day):
@@ -133,6 +268,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--history", type=Path, help="HiThink daily-k Parquet file")
     group.add_argument("--bootstrap", action="store_true", help="Download daily-k and recent pools")
+    parser.add_argument("--revision", default="v1")
+    parser.add_argument("--source", default="hithink")
     args = parser.parse_args()
     root = args.db.parent / "focus"
     with sqlite3.connect(args.db.resolve().as_uri()+"?mode=rw", uri=True) as db, duckdb.connect(
@@ -144,10 +281,16 @@ def main():
                 file = Path(work) / "daily.parquet"
                 with urlopen(link, timeout=180) as src, file.open("wb") as dest:
                     shutil.copyfileobj(src, dest)
-                days = import_history(db, engine, file, args.date)
-            import_pools(db, days)
+                days = import_history(
+                    db, engine, file, args.date,
+                    revision=args.revision, source=args.source,
+                )
+            import_pools(db, days, revision=args.revision, source=args.source)
         elif args.history:
-            import_history(db, engine, args.history, args.date)
+            import_history(
+                db, engine, args.history, args.date,
+                revision=args.revision, source=args.source,
+            )
         else:
             export(db, engine, root, args.date.isoformat())
 

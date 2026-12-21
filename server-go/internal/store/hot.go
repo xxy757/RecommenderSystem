@@ -27,7 +27,10 @@ type HotStore struct {
 	indices           []model.IndexQuote
 	quotes            map[string]model.StockQuote
 	universeCodes     []string
-	moneyFlow         map[string][2]float64 // [main, super_large]
+	moneyFlow         map[string][2]*float64 // [main, super_large]; nil means unknown
+	quoteQuality      *model.QuoteQuality
+	poolMeta          map[model.PoolType]model.PoolQuality
+	poolKnown         map[model.PoolType]bool
 	industries        []model.SectorInfo
 	concepts          []model.SectorInfo
 	pools             map[model.PoolType][]model.LimitPoolItem
@@ -49,8 +52,10 @@ func NewHotStore(tradeDate string, initialCapacity int) *HotStore {
 		tradeDate: tradeDate,
 		phase:     "closed",
 		quotes:    make(map[string]model.StockQuote, 5600),
-		moneyFlow: make(map[string][2]float64, 5600),
+		moneyFlow: make(map[string][2]*float64, 5600),
 		pools:     make(map[model.PoolType][]model.LimitPoolItem),
+		poolMeta:  make(map[model.PoolType]model.PoolQuality),
+		poolKnown: make(map[model.PoolType]bool),
 		alertSeen: make(map[string]struct{}, maxHotAlerts),
 		watchlist: make(map[string]struct{}),
 		focus:     make(map[string]*model.FocusStockState, initialCapacity),
@@ -68,6 +73,10 @@ func (h *HotStore) ResetForNewDay(tradeDate string) {
 	h.tradeDate = tradeDate
 	h.rolling = make(map[string]model.FocusWindow)
 	h.quotes = make(map[string]model.StockQuote)
+	h.moneyFlow = make(map[string][2]*float64)
+	h.quoteQuality = nil
+	h.poolMeta = make(map[model.PoolType]model.PoolQuality)
+	h.poolKnown = make(map[model.PoolType]bool)
 	h.intradaySentiment = nil
 	h.alerts = nil
 	h.alertSeen = make(map[string]struct{}, maxHotAlerts)
@@ -108,12 +117,21 @@ func (h *HotStore) SetUniverse(stocks []provider.UniverseStock) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	codes := make([]string, 0, len(stocks))
+	h.moneyFlow = make(map[string][2]*float64, len(stocks))
 	for _, s := range stocks {
 		codes = append(codes, s.Code)
-		h.moneyFlow[s.Code] = [2]float64{s.MainNetInflow, s.SuperLargeInflow}
+		var mainPtr, superPtr *float64
+		if s.MainNetInflowKnown {
+			v := s.MainNetInflow
+			mainPtr = &v
+		}
+		if s.SuperLargeInflowKnown {
+			v := s.SuperLargeInflow
+			superPtr = &v
+		}
+		h.moneyFlow[s.Code] = [2]*float64{mainPtr, superPtr}
 		if q, ok := h.quotes[s.Code]; ok {
-			q.MainNetInflow = s.MainNetInflow
-			q.SuperLargeInflow = s.SuperLargeInflow
+			applyMoneyFlow(&q, mainPtr, superPtr)
 			h.quotes[s.Code] = q
 		}
 	}
@@ -150,8 +168,11 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 	var generated []model.AlertEvent
 	for _, q := range quotes {
 		if mf, ok := h.moneyFlow[q.Code]; ok {
-			q.MainNetInflow = mf[0]
-			q.SuperLargeInflow = mf[1]
+			applyMoneyFlow(&q, mf[0], mf[1])
+		} else {
+			q.MainNetInflow = nil
+			q.SuperLargeInflow = nil
+			q.MoneyFlowStatus = "unknown"
 		}
 
 		if prev, existed := h.quotes[q.Code]; existed && prev.Price > 0 && q.Price > 0 {
@@ -249,13 +270,76 @@ func (h *HotStore) SetSectors(kind model.SectorKind, sectors []model.SectorInfo)
 }
 
 func (h *HotStore) SetPool(poolType model.PoolType, items []model.LimitPoolItem) {
+	h.SetPoolResult(poolType, items, "complete", time.Now(), "realtime")
+}
+
+// SetPoolResult records a successful authoritative observation, including a valid empty pool.
+func (h *HotStore) SetPoolResult(poolType model.PoolType, items []model.LimitPoolItem, quality string, observedAt time.Time, source string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.pools[poolType] = items
+	cp := append([]model.LimitPoolItem(nil), items...)
+	h.pools[poolType] = cp
+	h.poolMeta[poolType] = model.PoolQuality{
+		ObservedAt: observedAt, Quality: quality, Stale: quality != "complete", Count: len(cp), Source: source,
+	}
+	if quality == "complete" {
+		h.poolKnown[poolType] = true
+	}
 	if poolType == model.PoolLimitUp || poolType == model.PoolBroken {
 		h.rebuildFocusLocked()
 	}
 	h.updatedAt = time.Now()
+}
+
+// MarkPoolFailure keeps the last observation timestamp and items, but marks the pool stale.
+func (h *HotStore) MarkPoolFailure(poolType model.PoolType, observedAt time.Time, source string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	meta, ok := h.poolMeta[poolType]
+	if !ok {
+		meta = model.PoolQuality{ObservedAt: observedAt, Count: len(h.pools[poolType])}
+	}
+	meta.Quality = "failed"
+	meta.Stale = true
+	meta.Source = source
+	h.poolMeta[poolType] = meta
+	h.updatedAt = time.Now()
+}
+
+// PoolKnown reports whether an authoritative observation (including empty) is available.
+func (h *HotStore) PoolKnown(poolType model.PoolType) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.poolKnown[poolType]
+}
+
+// PoolQuality returns metadata for one pool observation.
+func (h *HotStore) PoolQuality(poolType model.PoolType) (model.PoolQuality, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	q, ok := h.poolMeta[poolType]
+	return q, ok
+}
+
+// SetQuoteQuality stores coverage metadata for the latest quote request.
+func (h *HotStore) SetQuoteQuality(q model.QuoteQuality) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cp := q
+	cp.Missing = append([]string(nil), q.Missing...)
+	h.quoteQuality = &cp
+}
+
+// QuoteQuality returns coverage metadata for the latest quote request.
+func (h *HotStore) QuoteQuality() (model.QuoteQuality, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.quoteQuality == nil {
+		return model.QuoteQuality{}, false
+	}
+	cp := *h.quoteQuality
+	cp.Missing = append([]string(nil), h.quoteQuality.Missing...)
+	return cp, true
 }
 
 func (h *HotStore) AppendAlerts(events []model.AlertEvent) []model.AlertEvent {
@@ -555,17 +639,17 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 		}
 	}
 
-	// Prefer authoritative EastMoney pools when populated; fall back to live L1 calculations.
+	// Prefer authoritative EastMoney pools once observed; a valid empty pool must not fall back.
 	luCount := len(h.pools[model.PoolLimitUp])
-	if luCount == 0 {
+	if !h.poolKnown[model.PoolLimitUp] {
 		luCount = luFromQuotes
 	}
 	brokenCount := len(h.pools[model.PoolBroken])
-	if brokenCount == 0 {
+	if !h.poolKnown[model.PoolBroken] {
 		brokenCount = brokenFromQuotes
 	}
 	ldCount := len(h.pools[model.PoolLimitDown])
-	if ldCount == 0 {
+	if !h.poolKnown[model.PoolLimitDown] {
 		ldCount = ldFromQuotes
 	}
 
@@ -596,7 +680,7 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 	indicesCopy := make([]model.IndexQuote, len(h.indices))
 	copy(indicesCopy, h.indices)
 
-	return model.MarketOverview{
+	ov := model.MarketOverview{
 		TradeDate:      h.tradeDate,
 		Phase:          h.phase,
 		UpdatedAt:      h.updatedAt,
@@ -615,6 +699,18 @@ func (h *HotStore) computeOverviewLocked() model.MarketOverview {
 		SentimentScore: score,
 		Distribution:   buckets,
 	}
+	if h.quoteQuality != nil {
+		q := *h.quoteQuality
+		q.Missing = append([]string(nil), h.quoteQuality.Missing...)
+		ov.QuoteQuality = &q
+	}
+	if len(h.poolMeta) > 0 {
+		ov.PoolQuality = make(map[string]model.PoolQuality, len(h.poolMeta))
+		for pt, meta := range h.poolMeta {
+			ov.PoolQuality[string(pt)] = meta
+		}
+	}
+	return ov
 }
 
 func computeSentimentScore(up, down, lu, ld int, blinkRate, prevZTAvg float64) float64 {
@@ -729,6 +825,38 @@ func (h *HotStore) Quote(code string) (model.StockQuote, bool) {
 	defer h.mu.RUnlock()
 	q, ok := h.quotes[code]
 	return q, ok
+}
+
+func cloneFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
+func applyMoneyFlow(q *model.StockQuote, main, super *float64) {
+	q.MainNetInflow = cloneFloatPtr(main)
+	q.SuperLargeInflow = cloneFloatPtr(super)
+	switch {
+	case main != nil && super != nil:
+		q.MoneyFlowStatus = "ok"
+	case main != nil || super != nil:
+		q.MoneyFlowStatus = "partial"
+	default:
+		q.MoneyFlowStatus = "unknown"
+	}
+}
+
+// SnapshotQuotes returns a copy of all live quotes for verification and publishing.
+func (h *HotStore) SnapshotQuotes() []model.StockQuote {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]model.StockQuote, 0, len(h.quotes))
+	for _, q := range h.quotes {
+		out = append(out, q)
+	}
+	return out
 }
 
 func (h *HotStore) Stats() (quotesCnt, focusCnt int) {

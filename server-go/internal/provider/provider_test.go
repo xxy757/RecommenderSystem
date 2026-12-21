@@ -147,3 +147,37 @@ func TestUniverseAtomic(t *testing.T) {
 		t.Fatal(stocks, err)
 	}
 }
+
+func TestEastMoneyPoolRejectsMalformedAndAcceptsExplicitEmpty(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"data null", `{"data":null}`, true},
+		{"missing pool", `{"data":{"tc":0}}`, true},
+		{"pool null", `{"data":{"tc":0,"pool":null}}`, true},
+		{"partial tc mismatch", `{"data":{"tc":2,"pool":[{"c":"000001","n":"A"}]}}`, true},
+		{"missing code", `{"data":{"tc":1,"pool":[{"n":"A"}]}}`, true},
+		{"explicit empty", `{"data":{"tc":0,"pool":[]}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			em := NewEastMoneyProvider(srv.URL, srv.URL, time.Millisecond)
+			items, err := em.FetchLimitPool(context.Background(), "2026-12-08", model.PoolLimitUp)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got items=%+v", items)
+				}
+				return
+			}
+			if err != nil || len(items) != 0 {
+				t.Fatalf("expected explicit empty success, got items=%+v err=%v", items, err)
+			}
+		})
+	}
+}

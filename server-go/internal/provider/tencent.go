@@ -57,8 +57,8 @@ func NewTencentProvider(baseURL string) *TencentProvider {
 	}
 }
 
-func (p *TencentProvider) Name() string                  { return "tencent_quote" }
-func (p *TencentProvider) Health() model.ProviderHealth  { return p.breaker.Health() }
+func (p *TencentProvider) Name() string                 { return "tencent_quote" }
+func (p *TencentProvider) Health() model.ProviderHealth { return p.breaker.Health() }
 
 // FetchIndices retrieves snapshots for major A-share indices.
 func (p *TencentProvider) FetchIndices(ctx context.Context) ([]model.IndexQuote, error) {

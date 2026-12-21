@@ -28,8 +28,9 @@ export interface StockQuote {
   limit_down_price: number;
   bids: OrderLevel[];
   asks: OrderLevel[];
-  main_net_inflow: number;
-  super_large_net_inflow: number;
+  main_net_inflow: number | null;
+  super_large_net_inflow: number | null;
+  money_flow_status?: "ok" | "partial" | "unknown";
   quote_time: string;
   updated_at: string;
 }
@@ -72,6 +73,25 @@ export interface MarketOverview {
   total_amount_yi: number;
   sentiment_score: number; // 0..100 composite score from Go HotStore
   distribution: DistributionBucket[];
+  quote_quality?: {
+    trade_date?: string;
+    requested_at: string;
+    expected: number;
+    valid: number;
+    missing: string[] | null;
+    quality: string;
+  };
+  pool_quality?: Record<
+    string,
+    {
+      trade_date?: string;
+      observed_at: string;
+      quality: string;
+      stale: boolean;
+      count: number;
+      source?: string;
+    }
+  >;
 }
 
 export interface SentimentPoint {
@@ -268,11 +288,21 @@ export interface TrackSummary {
 export interface WorkerStatus {
   running: boolean;
   last_run_date?: string;
-  last_status?: "idle" | "running" | "success" | "error" | "disabled" | string;
+  last_status?:
+    | "idle"
+    | "running"
+    | "success"
+    | "partial"
+    | "blocked"
+    | "error"
+    | "disabled"
+    | string;
   started_at?: string;
   finished_at?: string;
   last_output?: string;
   last_error?: string;
+  last_snapshot_id?: string;
+  last_result?: string;
 }
 
 /* API envelope responses */

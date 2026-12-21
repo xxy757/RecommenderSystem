@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026-12-21.1",
+  "version": "2026-12-21.2",
   "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
   "contracts": {
     "go.const.PoolType.PoolBroken": {
@@ -416,9 +416,17 @@
           "tag": "json:\"phase\"",
           "type": "string"
         },
+        "PoolQuality": {
+          "tag": "json:\"pool_quality,omitempty\"",
+          "type": "map[string]PoolQuality"
+        },
         "PrevZTAvgPct": {
           "tag": "json:\"prev_zt_avg_pct\"",
           "type": "float64"
+        },
+        "QuoteQuality": {
+          "tag": "json:\"quote_quality,omitempty\"",
+          "type": "*QuoteQuality"
         },
         "SentimentScore": {
           "tag": "json:\"sentiment_score\"",
@@ -782,10 +790,14 @@
         },
         "MainNetInflow": {
           "tag": "json:\"main_net_inflow\"",
-          "type": "float64"
+          "type": "*float64"
         },
         "Market": {
           "tag": "json:\"market\"",
+          "type": "string"
+        },
+        "MoneyFlowStatus": {
+          "tag": "json:\"money_flow_status,omitempty\"",
           "type": "string"
         },
         "Name": {
@@ -818,7 +830,7 @@
         },
         "SuperLargeInflow": {
           "tag": "json:\"super_large_net_inflow\"",
-          "type": "float64"
+          "type": "*float64"
         },
         "TotalMarketCapYuan": {
           "tag": "json:\"total_market_cap_yuan\"",
@@ -1008,8 +1020,16 @@
           "tag": "json:\"last_output,omitempty\"",
           "type": "string"
         },
+        "LastResult": {
+          "tag": "json:\"last_result,omitempty\"",
+          "type": "string"
+        },
         "LastRunDate": {
           "tag": "json:\"last_run_date,omitempty\"",
+          "type": "string"
+        },
+        "LastSnapshotID": {
+          "tag": "json:\"last_snapshot_id,omitempty\"",
           "type": "string"
         },
         "LastStatus": {
@@ -2250,6 +2270,14 @@
         "distribution": {
           "type": "DistributionBucket[]",
           "optional": false
+        },
+        "quote_quality": {
+          "type": "{ trade_date?: string; requested_at: string; expected: number; valid: number; missing: string[]|null; quality: string; }",
+          "optional": true
+        },
+        "pool_quality": {
+          "type": "Record<string,{ trade_date?: string; observed_at: string; quality: string; stale: boolean; count: number; source?: string; }>",
+          "optional": true
         }
       },
       "extends": []
@@ -2802,12 +2830,16 @@
           "optional": false
         },
         "main_net_inflow": {
-          "type": "number",
+          "type": "number|null",
           "optional": false
         },
         "super_large_net_inflow": {
-          "type": "number",
+          "type": "number|null",
           "optional": false
+        },
+        "money_flow_status": {
+          "type": "\"ok\"|\"partial\"|\"unknown\"",
+          "optional": true
         },
         "quote_time": {
           "type": "string",
@@ -3046,7 +3078,7 @@
           "optional": true
         },
         "last_status": {
-          "type": "\"idle\"|\"running\"|\"success\"|\"error\"|\"disabled\"|string",
+          "type": "|\"idle\"|\"running\"|\"success\"|\"partial\"|\"blocked\"|\"error\"|\"disabled\"|string",
           "optional": true
         },
         "started_at": {
@@ -3064,9 +3096,77 @@
         "last_error": {
           "type": "string",
           "optional": true
+        },
+        "last_snapshot_id": {
+          "type": "string",
+          "optional": true
+        },
+        "last_result": {
+          "type": "string",
+          "optional": true
         }
       },
       "extends": []
+    },
+    "go.model.QuoteQuality": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Expected": {
+          "tag": "json:\"expected\"",
+          "type": "int"
+        },
+        "Missing": {
+          "tag": "json:\"missing\"",
+          "type": "[]string"
+        },
+        "Quality": {
+          "tag": "json:\"quality\"",
+          "type": "string"
+        },
+        "RequestedAt": {
+          "tag": "json:\"requested_at\"",
+          "type": "time.Time"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date,omitempty\"",
+          "type": "string"
+        },
+        "Valid": {
+          "tag": "json:\"valid\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.PoolQuality": {
+      "kind": "struct",
+      "file": "server-go/internal/model/types.go",
+      "fields": {
+        "Count": {
+          "tag": "json:\"count\"",
+          "type": "int"
+        },
+        "ObservedAt": {
+          "tag": "json:\"observed_at\"",
+          "type": "time.Time"
+        },
+        "Quality": {
+          "tag": "json:\"quality\"",
+          "type": "string"
+        },
+        "Source": {
+          "tag": "json:\"source,omitempty\"",
+          "type": "string"
+        },
+        "Stale": {
+          "tag": "json:\"stale\"",
+          "type": "bool"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date,omitempty\"",
+          "type": "string"
+        }
+      }
     }
   }
 }

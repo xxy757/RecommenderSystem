@@ -11,6 +11,7 @@ from sqlalchemy import func
 
 from app.models.orm import TrackResult
 from app.models.database import upsert
+from app.utils.market_calendar import is_session, next_session
 
 
 class TrackRepository:
@@ -68,12 +69,8 @@ class TrackRepository:
         返回值:
             int: 写入的记录数量。
         """
-        # 清理该 rec_date 下历史残留的其他 track_date 记录，防止补拉历史数据后同一推荐日出现两套跟踪结果
-        self.session.query(TrackResult).filter(
-            TrackResult.rec_date == rec_date,
-            TrackResult.track_date != track_date,
-        ).delete()
-
+        # 保留旧日期/旧批次跟踪记录作为可追溯证据，不删除其他 track_date 行；
+        # 同一 (rec_date, track_date, stock_code) 幂等 upsert。
         count = 0
         for r in results:
             values = {
@@ -108,7 +105,7 @@ class TrackRepository:
             List[TrackResult]: 跟踪记录列表。
         """
         from sqlalchemy import desc
-        return (
+        rows = (
             self.session.query(TrackResult)
             .filter(
                 TrackResult.rec_date >= start_date,
@@ -117,6 +114,16 @@ class TrackRepository:
             .order_by(desc(TrackResult.rec_date), TrackResult.rec_rank)
             .all()
         )
+        # 底表保留旧错日证据，但统计/查询仅接受交易日历的精确下一交易日；
+        # 无正确日或错日行 id 更晚时都不会被重新计入。
+        valid = []
+        for row in rows:
+            if not is_session(row.rec_date):
+                continue
+            if next_session(row.rec_date) != row.track_date:
+                continue
+            valid.append(row)
+        return valid
 
     def get_earliest_date(self) -> Optional[Date]:
         """

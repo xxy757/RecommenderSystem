@@ -495,7 +495,7 @@ def check_writes(manifest: Dict[str, Any], py: Dict[str, Any], go: Dict[str, Any
                 diags.append(Diagnostic("G2-TABLE-UNKNOWN", "violation", "G2-WRITE-TABLE", f"write to unregistered table {table} by {sym} ({w['file']}:{w['line']})", ticket=manifest.get("write_ticket", "XUE-25"), symbol=sym, file=w["file"], line=w["line"]))
                 continue
             _, spec = lookup
-            if _table_owner_match(spec, "python", w["module"]):
+            if _table_owner_match(spec, "python", w["module"]) or sym in spec.get("python_symbols", []):
                 continue
             ex = table_exception("python", table, sym)
             if ex:
@@ -813,6 +813,12 @@ def validate_governance(manifest: Dict[str, Any], manifest_path: Path, baseline:
         if not value or "*" in value or "?" in value:
             gov("G6-EXCEPTION", "G6-SYNC", f"{where} {field} must be an exact identity without wildcard: {value!r}")
 
+    for table, owners in manifest.get("table_owners", {}).items():
+        for symbol in owners.get("python_symbols", []):
+            check_exact_identity(table, "table", "symbol-level owner")
+            check_exact_identity(symbol, "symbol", f"writer of {table}")
+            if ":" not in symbol or owners.get("ticket") not in tickets:
+                gov("G6-OWNER", "G6-SYNC", f"writer of {table} must name a symbol and known ticket")
     for ex in manifest.get("dependency_exceptions", []):
         where = f"dependency exception {ex.get('from')}->{ex.get('to')}"
         if ex.get("rule") not in rule_ids:

@@ -23,11 +23,13 @@ type QuoteProvider interface {
 
 // UniverseStock holds minimal universe identity plus optional money-flow fields.
 type UniverseStock struct {
-	Code             string
-	Market           string
-	Name             string
-	MainNetInflow    float64
-	SuperLargeInflow float64
+	Code                  string
+	Market                string
+	Name                  string
+	MainNetInflow         float64
+	SuperLargeInflow      float64
+	MainNetInflowKnown    bool
+	SuperLargeInflowKnown bool
 }
 
 // HubDataProvider fetches market universe, sectors, pools, intraday alerts, and focus ticks.

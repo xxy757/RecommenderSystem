@@ -171,7 +171,9 @@ export function RecommenderPage() {
 
   const workerBadgeClass = worker?.running
     ? "gold"
-    : worker?.last_status === "error"
+    : worker?.last_status === "error" ||
+      worker?.last_status === "partial" ||
+      worker?.last_status === "blocked"
     ? "warn"
     : "tech";
 
@@ -179,7 +181,40 @@ export function RecommenderPage() {
     ? "Python Worker · 运行中"
     : worker?.last_status === "error"
     ? "Python Worker · 上次异常"
+    : worker?.last_status === "partial"
+    ? "Python Worker · 部分完成"
+    : worker?.last_status === "blocked"
+    ? "Python Worker · 输入不足"
+    : worker?.last_status === "disabled"
+    ? "Python Worker · 已禁用"
     : "Python Worker · 空闲 (0 MB)";
+
+  const workerStatusLabel =
+    worker?.last_status === "success"
+      ? "成功"
+      : worker?.last_status === "partial"
+      ? "部分完成"
+      : worker?.last_status === "blocked"
+      ? "输入不足"
+      : worker?.last_status === "error"
+      ? "异常"
+      : worker?.last_status === "running"
+      ? "运行中"
+      : worker?.last_status === "disabled"
+      ? "已禁用"
+      : "idle";
+
+  const workerReason = worker?.last_error
+    ? worker.last_error.split("\n")[0].trim().slice(0, 80)
+    : "";
+
+  const workerLog = [
+    worker?.last_error ? `ERROR: ${worker.last_error}` : "",
+    worker?.last_output || "",
+    worker?.last_result ? `RESULT: ${worker.last_result}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return (
     <>
@@ -188,7 +223,9 @@ export function RecommenderPage() {
           <span className={`badge ${workerBadgeClass}`}>{workerBadgeText}</span>
           <span className="secondary">
             {worker?.last_run_date
-              ? `最近执行：${worker.last_run_date} · 状态 ${worker.last_status || "idle"}`
+              ? `最近执行：${worker.last_run_date} · 状态 ${workerStatusLabel}${
+                  workerReason ? ` · ${workerReason}` : ""
+                }`
               : "盘中零驻留内存，每日 15:45 归档后由 Go 调度器按需拉起"}
           </span>
         </div>
@@ -215,9 +252,8 @@ export function RecommenderPage() {
 
       {showLog && (
         <div className="worker-log">
-          {worker?.last_error
-            ? `ERROR: ${worker.last_error}\n${worker.last_output || ""}`
-            : worker?.last_output || "暂无步骤执行日志（触发一次盘后 Worker 后将在此展示输出）"}
+          {workerLog ||
+            "暂无步骤执行日志（触发一次盘后 Worker 后将在此展示输出）"}
         </div>
       )}
 

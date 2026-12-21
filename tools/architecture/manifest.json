@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-21.1",
+  "version": "2026-12-21.2",
   "spec_path": "openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md",
   "tickets": {
     "XUE-22": {
@@ -81,6 +81,9 @@
       ]
     },
     "python": {
+      "calendar": [
+        "app.utils.market_calendar"
+      ],
       "config": [
         "app.config"
       ],
@@ -766,18 +769,35 @@
       "ticket": "XUE-26",
       "owner": "indicators",
       "exit": "pure indicator calculation imports only shared value types/calendar, no storage/network/runtime"
+    },
+    {
+      "id": "G1-PY-CALENDAR",
+      "analyzer": "python",
+      "mode": "transitive",
+      "from": [
+        "calendar"
+      ],
+      "forbid": [
+        "config",
+        "models",
+        "utils",
+        "schemas",
+        "external",
+        "ml",
+        "repository",
+        "services",
+        "api",
+        "entry",
+        "history",
+        "research",
+        "indicators"
+      ],
+      "ticket": "XUE-24",
+      "owner": "calendar",
+      "exit": "calendar must remain independent from all application layers"
     }
   ],
   "dependency_exceptions": [
-    {
-      "analyzer": "python",
-      "rule": "G1-PY-UTILS",
-      "from": "app.utils.trade_date",
-      "to": "app.models.orm",
-      "file": "app/utils/trade_date.py",
-      "ticket": "XUE-24",
-      "exit": "replace DB lookup in date utility with exchange trading calendar"
-    },
     {
       "analyzer": "python",
       "rule": "G1-PY-API",
@@ -1106,48 +1126,65 @@
         "history_build"
       ],
       "go": []
+    },
+    "hub_daily_bars": {
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "python_symbols": [
+        "history_build:<module>",
+        "history_build:_project_date"
+      ],
+      "ticket": "XUE-25"
+    },
+    "hub_focus_signals": {
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "python_symbols": [
+        "history_build:<module>",
+        "history_build:_project_date"
+      ],
+      "ticket": "XUE-25"
+    },
+    "hub_adjustments": {
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "python_symbols": [
+        "history_build:<module>",
+        "history_build:_project_date"
+      ],
+      "ticket": "XUE-25"
+    },
+    "hub_snapshots": {
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "python_symbols": [
+        "history_build:<module>",
+        "history_build:_insert_snapshot"
+      ],
+      "ticket": "XUE-25"
+    },
+    "hub_current": {
+      "go": [
+        "github.com/stockadvisor/server-go/internal/store"
+      ],
+      "python_symbols": [
+        "history_build:<module>",
+        "history_build:_insert_snapshot",
+        "history_build:rollback_snapshot",
+        "history_build:rollback_batch",
+        "history_build:restore_batch_snapshot"
+      ],
+      "ticket": "XUE-25"
     }
   },
   "table_write_helpers": [
     "app.models.database:upsert"
   ],
-  "table_exceptions": [
-    {
-      "analyzer": "python",
-      "table": "hub_daily_bars",
-      "symbol": "focus_archive:import_history",
-      "ticket": "XUE-25",
-      "exit": "route focus archive imports through published history snapshot interface"
-    },
-    {
-      "analyzer": "python",
-      "table": "hub_daily_bars",
-      "symbol": "history_build:sync",
-      "ticket": "XUE-25",
-      "exit": "replace direct sqlite sync with verified publish pointer handoff"
-    },
-    {
-      "analyzer": "python",
-      "table": "hub_focus_signals",
-      "symbol": "focus_archive:import_pools",
-      "ticket": "XUE-25",
-      "exit": "route pool archive writes through published snapshot interface"
-    },
-    {
-      "analyzer": "python",
-      "table": "hub_focus_signals",
-      "symbol": "history_build:sync",
-      "ticket": "XUE-25",
-      "exit": "replace direct sqlite sync with verified publish pointer handoff"
-    },
-    {
-      "analyzer": "python",
-      "table": "hub_adjustments",
-      "symbol": "history_build:sync",
-      "ticket": "XUE-25",
-      "exit": "replace direct sqlite sync with verified publish pointer handoff"
-    }
-  ],
+  "table_exceptions": [],
   "file_writer_owners": [
     {
       "analyzer": "python",
@@ -1281,6 +1318,27 @@
       "domain": "command_launch",
       "ticket": "XUE-15",
       "exit": "worker launch remains single orchestrated command entry"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_build:export_outputs",
+      "domain": "history_batch_artifacts",
+      "ticket": "XUE-25",
+      "exit": "only immutable staged batch export"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_build:_switch_pointer_and_commit",
+      "domain": "history_batch_pointer",
+      "ticket": "XUE-25",
+      "exit": "only switch between verified batch manifests"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "history_build:rollback_build",
+      "domain": "history_batch_pointer",
+      "ticket": "XUE-25",
+      "exit": "only switch between verified batch manifests"
     }
   ],
   "temporal_rules": [
@@ -1305,31 +1363,10 @@
   "temporal_exceptions": [
     {
       "analyzer": "python",
-      "rule": "G4-PY-DB-DATE",
-      "symbol": "app.utils.trade_date:get_next_trading_day",
-      "ticket": "XUE-24",
-      "exit": "replace DB search with exchange calendar and snapshot coverage check"
-    },
-    {
-      "analyzer": "python",
-      "rule": "G4-PY-DB-DATE",
-      "symbol": "app.utils.trade_date:find_last_trading_day",
-      "ticket": "XUE-24",
-      "exit": "replace DB back-search with exchange calendar"
-    },
-    {
-      "analyzer": "python",
       "rule": "G4-PY-IMPLICIT-MODEL",
       "symbol": "app.ml.trainer:load_model",
       "ticket": "XUE-17",
       "exit": "remove model_*.pkl latest glob fallback; require explicit version"
-    },
-    {
-      "analyzer": "python",
-      "rule": "G4-PY-IMPLICIT-MODEL",
-      "symbol": "app.ml.predictor:predict_for_date",
-      "ticket": "XUE-17",
-      "exit": "require explicit model path not later than prediction cutoff"
     }
   ],
   "contracts_file": "tools/architecture/contracts.json",

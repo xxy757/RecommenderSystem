@@ -1,6 +1,7 @@
 """Read public HiThink market data into a local directory, resuming completed files."""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -23,16 +24,86 @@ def midnight(day):
     return int(datetime.fromisoformat(day + "T00:00:00+08:00").timestamp() * 1000)
 
 
+def batch_dir(root, day, revision="v1"):
+    """Return the immutable directory for one date and revision."""
+    return Path(root) / "batches" / str(day) / str(revision)
+
+
+def is_batch_dir(path):
+    return (Path(path) / "requests").is_dir()
+
+
+def request_key(name, api_path, params):
+    canonical = json.dumps(
+        [name, api_path, params],
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def request_file(batch_root, name, api_path, ext="json", **params):
+    """File path isolated by date/revision directory and request parameters."""
+    suffix = ("." + ext) if ext else ""
+    key = request_key(name, api_path, params)
+    return Path(batch_root) / "requests" / key / (str(name) + suffix)
+
+
+def saved_file(root, name, api_path, ext="json", **params):
+    root = Path(root)
+    if is_batch_dir(root):
+        return request_file(root, name, api_path, ext, **params)
+    return root / (str(name) + ("." + ext if ext else ""))
+
+
+def dump_file(root, name):
+    return saved_file(
+        root, name, "dump/market-dumps/" + name + "/download-url", "parquet"
+    )
+
+
+def pool_name(day, kind, page=1):
+    base = kind + day
+    return base if page == 1 else f"{base}.{page}"
+
+
+def pool_file(root, kind, day, page=1):
+    root = Path(root)
+    name = pool_name(day, kind, page)
+    if is_batch_dir(root):
+        return request_file(
+            root,
+            name,
+            "a-share/special-data/" + kind + "-pool",
+            "json",
+            date_ms=midnight(day),
+            size=200,
+            page=page,
+        )
+    return root / (name + ".json")
+
+
 class Source:
-    def __init__(self, root, key, interval=0.22):
-        self.root = root
+    def __init__(self, root, key, interval=0.22, batch_end=None, revision="v1"):
+        self.root = Path(root)
         self.key = key
         self.interval = interval
+        self.revision = revision or "v1"
+        self.batch_end = batch_end
+        self.batch_dir = (
+            batch_dir(self.root, batch_end, self.revision)
+            if batch_end is not None
+            else None
+        )
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.next = 0
         self.local = threading.local()
-        root.mkdir(exist_ok=True, parents=True)
+        (self.batch_dir or self.root).mkdir(exist_ok=True, parents=True)
+        if self.batch_dir is not None:
+            (self.batch_dir / "requests").mkdir(exist_ok=True, parents=True)
 
     def read(self, path, **params):
         with self.lock:
@@ -57,7 +128,9 @@ class Source:
             status, code, data = 0, type(error).__name__, {}
         record = [path, params, status, code, round(1000 * (time.monotonic() - start))]
         with self.lock:
-            with (self.root / "calls.jsonl").open("a") as f:
+            log_root = self.batch_dir or self.root
+            log_root.mkdir(exist_ok=True, parents=True)
+            with (log_root / "calls.jsonl").open("a") as f:
                 print(json.dumps(record), file=f)
             if status == 429 or code == 4001:
                 if data.get("message") == "rate_limited":
@@ -77,24 +150,37 @@ class Source:
             return data["data"]
 
     def save(self, name, path, **params):
-        file = self.root / (name + ".json")
+        if self.batch_dir is not None:
+            file = request_file(self.batch_dir, name, path, "json", **params)
+        else:
+            file = self.root / (name + ".json")
         if file.exists():
             return json.loads(file.read_text())
         data = self.read(path, **params)
         if data is not None:
-            tmp = file.with_suffix(".part")
+            file.parent.mkdir(exist_ok=True, parents=True)
+            tmp = file.with_name(file.name + ".part")
             tmp.write_text(json.dumps(data, ensure_ascii=False))
             tmp.replace(file)
         return data
 
     def dump(self, name):
-        file = self.root / (name + ".parquet")
+        if self.batch_dir is not None:
+            file = request_file(
+                self.batch_dir,
+                name,
+                "dump/market-dumps/" + name + "/download-url",
+                "parquet",
+            )
+        else:
+            file = self.root / (name + ".parquet")
         if file.exists():
             return
         d = self.read("dump/market-dumps/" + name + "/download-url")
         if not d or not d["presigned_url"].startswith("https://"):
             raise RuntimeError(f"Dump not available: {name}")
-        tmp = file.with_suffix(".parquet.part")
+        file.parent.mkdir(exist_ok=True, parents=True)
+        tmp = file.with_name(file.name + ".part")
         try:
             with requests.get(d["presigned_url"], stream=True, timeout=120) as r:
                 r.raise_for_status()
@@ -164,11 +250,17 @@ class Source:
 
 
 def collect_history(src, end):
+    if getattr(src, "batch_dir", None) is None:
+        src.batch_end = end
+        src.batch_dir = batch_dir(src.root, end, getattr(src, "revision", "v1"))
+        src.batch_dir.mkdir(exist_ok=True, parents=True)
+        (src.batch_dir / "requests").mkdir(exist_ok=True, parents=True)
+    root = src.batch_dir
     for name in ["daily-k", "daily-k-10d", "adjustment-factors"]:
         src.dump(name)
     src.save("tickers", "meta/tickers/list", asset_type="a-share", limit=10000)
     latest = duckdb.execute(
-        "SELECT max(date_ms) FROM read_parquet(?)", [str(src.root / "daily-k.parquet")]
+        "SELECT max(date_ms) FROM read_parquet(?)", [str(dump_file(root, "daily-k"))]
     ).fetchone()[0]
     if midnight(end) > latest:
         raise ValueError("End exceeds latest closing day in local daily-k snapshot")
@@ -188,7 +280,7 @@ def collect_history(src, end):
         FROM read_parquet(?) WHERE date_ms<? AND date_ms>=? ORDER BY d DESC
     """,
         [
-            str(src.root / "daily-k.parquet"),
+            str(dump_file(root, "daily-k")),
             midnight(days[-1]),
             midnight(end) - 3 * 366 * 86400000,
         ],
@@ -211,7 +303,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--end", required=True, type=date.fromisoformat)
     parser.add_argument("--interval", type=float, default=0.22)
+    parser.add_argument("--revision", default="v1")
     args = parser.parse_args()
     collect_history(
-        Source(ROOT, os.environ["HITHINK_API_KEY"], args.interval), args.end.isoformat()
+        Source(
+            ROOT,
+            os.environ["HITHINK_API_KEY"],
+            args.interval,
+            batch_end=args.end.isoformat(),
+            revision=args.revision,
+        ),
+        args.end.isoformat(),
     )

@@ -13,6 +13,7 @@ from loguru import logger
 import lightgbm as lgb
 
 from app.ml.features import get_feature_columns, coerce_numeric_frame
+from app.ml import trainer as trainer_module
 from app.ml.trainer import load_model
 from app.repository import session_scope
 from app.models.orm import StockFeatures
@@ -27,18 +28,23 @@ def predict_for_date(
 
     函数作用:
         加载指定日期的特征数据，使用LightGBM模型预测涨停概率。
-        如果未指定模型，则自动加载最新保存的模型。
+        如果未指定模型，则只按合法日期版本选择不晚于 trade_date 的最新模型，
+        无可用版本时跳过且不写预测，不反序列化未来版本文件。
 
     入参:
         trade_date: 目标交易日期。
-        model: LightGBM模型对象（可选），如不指定则加载最新模型。
+        model: LightGBM模型对象（可选），如不指定则按截止日选择模型。
 
     返回值:
         Tuple[pd.DataFrame, str或None]: (结果DataFrame, 模型版本)元组。
         DataFrame包含stock_code、stock_name、limit_up_prob列，按概率降序排列。
     """
     if model is None:
-        model, version = load_model()
+        model_path = trainer_module.find_model_for_date(trade_date)
+        if model_path is None:
+            logger.warning(f"No model available for prediction on {trade_date}")
+            return pd.DataFrame(), None
+        model, version = load_model(model_path)
         if model is None:
             logger.warning(f"No model available for prediction on {trade_date}")
             return pd.DataFrame(), None

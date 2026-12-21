@@ -193,12 +193,16 @@ func (p *EastMoneyProvider) FetchUniverse(ctx context.Context) ([]UniverseStock,
 			}
 			seen[code] = struct{}{}
 			addedThisPage++
+			mainFlow, mainOK := optionalFloat(row["f62"])
+			superFlow, superOK := optionalFloat(row["f66"])
 			all = append(all, UniverseStock{
-				Code:             code,
-				Market:           MarketPrefix(code),
-				Name:             asString(row["f14"]),
-				MainNetInflow:    asFloat(row["f62"]),
-				SuperLargeInflow: asFloat(row["f66"]),
+				Code:                  code,
+				Market:                MarketPrefix(code),
+				Name:                  asString(row["f14"]),
+				MainNetInflow:         mainFlow,
+				SuperLargeInflow:      superFlow,
+				MainNetInflowKnown:    mainOK,
+				SuperLargeInflowKnown: superOK,
 			})
 		}
 		if resp.Data.Total > 0 && len(all) == resp.Data.Total {
@@ -355,23 +359,40 @@ func (p *EastMoneyProvider) FetchLimitPool(ctx context.Context, tradeDate string
 
 	var resp struct {
 		Data *struct {
-			TC   int              `json:"tc"`
-			Pool []map[string]any `json:"pool"`
+			TC   int             `json:"tc"`
+			Pool json.RawMessage `json:"pool"`
 		} `json:"data"`
 	}
 	endpoint := p.push2ExBase + path + "?" + q.Encode()
 	if err := p.doJSON(ctx, endpoint, &resp, p.poolBreaker); err != nil {
 		return nil, err
 	}
-	if resp.Data == nil || len(resp.Data.Pool) == 0 {
+	if resp.Data == nil {
+		return nil, fmt.Errorf("eastmoney %s response missing data", poolType)
+	}
+	poolRaw := strings.TrimSpace(string(resp.Data.Pool))
+	if poolRaw == "" || poolRaw == "null" {
+		return nil, fmt.Errorf("eastmoney %s response missing pool array", poolType)
+	}
+	var pool []map[string]any
+	if err := json.Unmarshal(resp.Data.Pool, &pool); err != nil {
+		return nil, fmt.Errorf("eastmoney %s pool array invalid: %w", poolType, err)
+	}
+	if resp.Data.TC > 0 && len(pool) != resp.Data.TC {
+		return nil, fmt.Errorf("eastmoney %s pool count mismatch: tc=%d rows=%d", poolType, resp.Data.TC, len(pool))
+	}
+	if len(pool) == 0 {
+		if resp.Data.TC != 0 {
+			return nil, fmt.Errorf("eastmoney %s empty pool with tc=%d", poolType, resp.Data.TC)
+		}
 		return nil, nil
 	}
 
-	items := make([]model.LimitPoolItem, 0, len(resp.Data.Pool))
-	for _, row := range resp.Data.Pool {
+	items := make([]model.LimitPoolItem, 0, len(pool))
+	for _, row := range pool {
 		code := asString(row["c"])
 		if code == "" {
-			continue
+			return nil, fmt.Errorf("eastmoney %s row missing stock code", poolType)
 		}
 		var statDays, statBoards int
 		if zttj, ok := row["zttj"].(map[string]any); ok {
@@ -579,6 +600,29 @@ func asString(v any) string {
 		return strconv.FormatInt(int64(x), 10)
 	default:
 		return strings.TrimSpace(fmt.Sprint(x))
+	}
+}
+
+func optionalFloat(v any) (float64, bool) {
+	if v == nil {
+		return 0, false
+	}
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" || s == "-" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		return f, err == nil
+	default:
+		return 0, false
 	}
 }
 

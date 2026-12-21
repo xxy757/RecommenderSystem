@@ -30,8 +30,9 @@ class TrainService:
         使用滚动窗口训练LightGBM模型。
 
         函数作用:
-            使用从历史到trade_date-1的数据训练模型，验证集为最近20%的数据。
-            模型训练完成后保存到models目录。
+            使用从历史到trade_date-1且在trade_date盘后已可用的标签训练模型，
+            按交易日约70/10/20划分训练、早停与独立留出；留出仅做最终评估。
+            模型训练完成后保存到models目录，跳过时返回None。
 
         入参:
             trade_date: 目标预测日期（训练数据截止到trade_date-1）。
@@ -42,15 +43,37 @@ class TrainService:
         """
         logger.info(f"Training model up to {trade_date}")
         metrics = run_rolling_train(trade_date)
-        if metrics:
-            logger.info(
-                f"Model trained: AUC={metrics.get('auc', 0):.4f}, "
-                f"precision={metrics.get('precision', 0):.4f}, "
-                f"P@3={metrics.get('precision_at_3', 0):.4f}, "
-                f"P@5={metrics.get('precision_at_5', 0):.4f}, "
-                f"samples={metrics.get('n_samples', 0)}"
-            )
-            return metrics
-        else:
-            logger.warning(f"Skipped model training (insufficient data)")
+        if not metrics or metrics.get("status") == "skipped":
+            reason = (metrics or {}).get("reason", "insufficient_data")
+            logger.warning(f"Skipped model training: {reason}")
             return None
+
+        segments = metrics.get("segments", {})
+
+        def _fmt(value) -> str:
+            if value is None:
+                return "unavailable"
+            try:
+                if value != value:  # NaN
+                    return "unavailable"
+                return f"{value:.4f}"
+            except (TypeError, ValueError):
+                return str(value)
+
+        logger.info(
+            f"Model trained: version={metrics.get('version')}, "
+            f"AUC={_fmt(metrics.get('auc'))}, "
+            f"precision={_fmt(metrics.get('precision', 0))}, "
+            f"P@3={_fmt(metrics.get('precision_at_3', 0))}, "
+            f"P@5={_fmt(metrics.get('precision_at_5', 0))}, "
+            f"holdout_samples={metrics.get('n_samples', 0)}, "
+            f"train={segments.get('train')}, "
+            f"early_stop={segments.get('early_stop')}, "
+            f"holdout={segments.get('holdout')}, "
+            f"best_iteration={metrics.get('best_iteration')}"
+        )
+        # 下游流水线按数值格式化 AUC；单类留出以 NaN + auc_available=False 表示不可用
+        result = dict(metrics)
+        if result.get("auc") is None:
+            result["auc"] = float("nan")
+        return result

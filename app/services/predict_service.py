@@ -45,9 +45,16 @@ class PredictService:
         logger.info(f"Predicting for {trade_date}")
         pred_df, actual_version = predict_for_date(trade_date)
 
-        if pred_df.empty:
-            logger.warning(f"No predictions generated for {trade_date}")
+        if pred_df.empty or actual_version is None:
+            logger.warning(
+                f"No predictions generated for {trade_date} "
+                f"(model_version={actual_version})"
+            )
             return 0
+
+        logger.info(
+            f"Using model version {actual_version} for {trade_date} predictions"
+        )
 
         with session_scope() as session:
             repo = PredictionRepository(session)

@@ -257,8 +257,9 @@ func (s *Server) handlePools(w http.ResponseWriter, r *http.Request) {
 	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
 	effDate := s.cal.EffectiveTradeDate(time.Now())
 	if reqDate == "" || reqDate == effDate {
-		if items := s.hot.Pool(poolType); len(items) > 0 {
-			writeJSON(w, http.StatusOK, map[string]any{"trade_date": effDate, "pool_type": poolType, "count": len(items), "items": items})
+		if s.hot.PoolKnown(poolType) {
+			items := s.hot.Pool(poolType)
+			writeJSON(w, http.StatusOK, map[string]any{"trade_date": effDate, "pool_type": poolType, "count": len(items), "items": nonNilSlice(items)})
 			return
 		}
 		reqDate = effDate

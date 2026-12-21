@@ -320,12 +320,11 @@ def test_go_contract_optional_additive_field_is_legal(repo_copy):
 def test_wildcard_exception_rejected_by_governance(repo_copy):
     mp = repo_copy / MANIFEST_REL
     manifest = json.loads(mp.read_text(encoding="utf-8"))
-    for ex in manifest["table_exceptions"]:
-        if ex["symbol"] == "history_build:sync":
-            ex["symbol"] = "history_build:*"
-            break
-    else:
-        raise AssertionError("fixture missing history_build:sync exception")
+    # The old history_build:sync exception has been retired. Inject a fresh wildcard.
+    manifest["table_exceptions"].append({
+        "analyzer": "python", "table": "hub_daily_bars", "symbol": "history_build:*",
+        "ticket": "XUE-25", "exit": "negative test",
+    })
     mp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     rc, report = run_check(repo_copy)
     assert rc == 4
@@ -469,3 +468,33 @@ def test_runtime_guard_cli_denies_and_cleans_temp_db(repo_copy):
     assert result["denied_readonly"] is True
     assert result["temp_dir_removed"] is True
     assert not (repo_copy / "data" / "stock_advisor.db").exists()
+
+
+def test_published_table_access_is_granted_to_exact_writer_only(repo_copy):
+    source = repo_copy / "history_build.py"
+    with source.open("a", encoding="utf-8") as fh:
+        fh.write("\ndef bypass(conn):\n    conn.execute('DELETE FROM hub_current')\n")
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    assert any(item["code"] == "G2-TABLE-WRITE" and item["symbol"] == "history_build:bypass"
+               for item in report["diagnostics"]), messages(report)
+
+
+def test_pure_calendar_must_not_import_orm(repo_copy):
+    calendar = repo_copy / "app" / "utils" / "market_calendar.py"
+    with calendar.open("a", encoding="utf-8") as fh:
+        fh.write("\nfrom app.models.orm import DailyLimitUp\n")
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    assert any(item["rule"] == "G1-PY-CALENDAR" for item in report["diagnostics"])
+
+
+def test_stock_quote_unknown_flow_cannot_silently_become_required(repo_copy):
+    path = repo_copy / "client-macos" / "src" / "types" / "api.ts"
+    old = path.read_text(encoding="utf-8")
+    assert "main_net_inflow: number | null" in old
+    path.write_text(old.replace("main_net_inflow: number | null", "main_net_inflow: number"), encoding="utf-8")
+    rc, report = run_check(repo_copy)
+    assert rc == 2
+    assert any(item["code"] == "G3-CONTRACT-FIELD-CHANGED" and item["symbol"] == "ts.StockQuote"
+               for item in report["diagnostics"]), messages(report)
