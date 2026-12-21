@@ -11,20 +11,15 @@
 - 2026-12-21 在隔离验收区完成。按交易日三段切分，剔除标签跨段行，留出仅用于最终评估。正式预测先按交易日选择合法模型，记录实际使用版本。
 - [时序样本与验收](../../openspec/changes/archive/2026-12-21-publish-snapshots-and-align-training/verification.md)。未上线、未追溯覆盖旧预测。
 
-## [~] F-2 is_hit 阈值与 T+1 开盘价收益口径（致命）
+## [x] F-2 is_hit 阈值与 T+1 开盘价收益口径（致命）
 
-- 【位置】`app/services/track_service.py`、`app/config.py`
-- 【现状核对（2026-12-09）】
-  - 已完成一半：`track_service.py` 已实现 `get_limit_up_threshold` 按板块分派涨停阈值（主板 9.8% / 创业科创 19.6% / 北交 29.4% / ST 4.8%）+ 本地涨停池兜底，且 `tests/test_tracking.py` 已覆盖
-  - **仍未完成**：① 收益基准仍是 T 日收盘价 `pre_close`（收盘后才出推荐，实际最早只能在 T+1 开盘买入，收益虚高）；② 阈值表尚未抽到统一配置
-- 【整改】新增按 T+1 `open_price` 为买入基准的实盘可实现收益字段（与原涨幅字段清晰区分），统一阈值配置
-- 【验收】单测覆盖 T+1 竞价高开/一字板不可买场景；`pytest tests/test_tracking.py` 绿
+- 【位置】`app/services/track_service.py`、`app/config.py`、`server-go/internal/store/sqlite.go`
+- 2026-12-21（`v0.3.0` / `XUE-18`）已完成：板块涨停阈值抽离至 `app/config.py:LIMIT_UP_THRESHOLDS`；新增 `open_max_return`/`open_close_return`/`is_buyable`/`buyability_reason` 与幂等列迁移；`v0.4.0` 补齐 Go 只读透出与 SQLAlchemy `DATE` 列兼容。
 
-## [ ] F-3 scale_pos_weight 概率重校准（严重）
+## [x] F-3 scale_pos_weight 概率重校准（严重）
 
-- 【位置】`app/ml/trainer.py`、`app/ml/predictor.py`
-- 【整改】训练保持类别平衡，预测后使用 Isotonic / Platt 重校准概率（或明确展示层命名为「排序分」而非「涨停概率」）
-- 【验收】holdout 校准曲线斜率接近 1；新增校准函数单测
+- 【位置】`app/ml/calibrator.py`、`app/ml/trainer.py`、`app/ml/predictor.py`
+- 2026-12-21（`v0.3.0` / `XUE-19`）已完成：训练保留类别平衡，Platt/Isotonic 校准严格仅在 `early_stop` 段拟合（零 holdout 泄漏），输出校准概率 `limit_up_prob` 与 `raw_score`。
 
 ## [x] F-4 评估口径对齐线上 Top-K（严重）
 
@@ -32,24 +27,20 @@
 - 【现状核对（2026-12-09）】已完成：已实现按交易日计算的 `_compute_precision_at_k`，并在 `evaluate_model` 与流水线日志中输出 `precision_at_3`、`precision_at_5`，`tests/test_ml.py` 已覆盖
 - 【验收】后续完成 F-1 三段切分后，需在 holdout 集重新核验 P@3/P@5 高于随机基线
 
-## [~] F-5 交易可行性：可成交性过滤（致命，产品层）
+## [x] F-5 交易可行性：可成交性过滤（致命，产品层）
 
-- 【位置】`app/services/llm_service.py` + 候选过滤模块
-- 【现状核对（2026-12-09）】仅在 Prompt 中加了 `[竞价/秒板]` 标签和风险提示（软约束），尚未做候选池硬过滤
-- 【整改】按方案 a 实施候选池硬过滤：剔除 T 日全天一字板及封单/流通比超阈值的标的（大概率 T+1 一字买不进）；保留开板回封/换手充分的标的，并在候选文本标注可成交性评级
-- 【验收】过滤函数单测（一字板被剔除、换手板保留）；LLM 不再把买不进的一字板排入主推
+- 【位置】`app/services/tradability_filter.py`、`app/services/llm_service.py`
+- 2026-12-21（`v0.3.0` / `XUE-19`）已完成：候选池硬过滤剔除 T 日全天一字板及高封单/流通比标的，并在 `LLMService.recommend` 中增加防幻觉拒绝门卫。
 
-## [ ] F-6 组合级回测与基准对照（严重）
+## [x] F-6 组合级回测与基准对照（严重）
 
-- 【位置】新增 `app/services/backtest_service.py`
-- 【整改】基于 `track_results` 聚合日级净值曲线（T+1 开盘等权买入）、最大回撤、胜率/盈亏比，与「涨停池等权」「沪深 300」双基准对照，结果落表供 macOS 客户端展示
-- 【验收】对历史 `track_results` 跑出完整回测报表，严格无未来函数
+- 【位置】`app/services/backtest_service.py`、`app/repository/backtest_repo.py`、`server-go/internal/store/backtest.go`、`client-macos/src/pages/Recommender/index.tsx`
+- 2026-12-21（`v0.4.0` / `XUE-20`）已完成：按精确下一交易日与 T+1 开盘可买口径计算净值、最大回撤、胜率/盈亏比，落表 `backtest_daily`（支持 `0bps`/`15bps`），对照「全买涨停池」「沪深 300」双基准并接入 macOS 客户端四曲线展示。见[验收报告](../../openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md)。
 
-## [ ] F-7 LLM 终审 vs 纯模型 Top-N 对照实验（严重）
+## [x] F-7 LLM 终审 vs 纯模型 Top-N 对照实验（严重）
 
-- 【位置】`app/services/llm_service.py`、`app/repository/track_repo.py`
-- 【整改】`track_results` 同步记录「纯模型 Top3」同日表现，在客户端推荐子模块中展示双曲线对照，量化检验 LLM 是否真正带来超额收益
-- 【验收】连续跟踪 4 周输出胜率与收益差对比
+- 【位置】`app/services/backtest_service.py`、`app/services/track_service.py`、`app/repository/backtest_repo.py`、`client-macos/src/pages/Recommender/index.tsx`
+- 2026-12-21（`v0.4.0` / `XUE-20`）已完成：独立落表 `model_ab_track_results` 同步追踪「纯模型 Top-3（可买过滤）」与「纯模型 Top-3（原始参考）」，在严格对齐重叠交易日输出收益/胜率/命中率/回撤差并接入客户端同图对照（历史 18 日回放已验证有效，持续实盘跟踪待运行积累）。
 
 ## [~] F-8 特征补强与 L3 盘口特征反哺（中等 → 高价值）
 

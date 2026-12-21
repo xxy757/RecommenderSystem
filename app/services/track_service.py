@@ -240,7 +240,16 @@ class TrackService:
             return 0
         if next_session(yesterday) != trade_date:
             return 0
-        return self.track(yesterday)
+        count = self.track(yesterday)
+        # XUE-20 / F-7: 同步记录同日纯模型 Top-3 表现并增量刷新 backtest_daily（零阻断既有追踪）
+        from app.services.backtest_service import BacktestService
+
+        BacktestService(session_scope_fn=session_scope).sync_after_track(
+            yesterday,
+            quote_fetcher=fetch_stock_daily,
+            allow_network=False,
+        )
+        return count
 
     @staticmethod
     def _parse_row_date(value) -> Optional[date]:

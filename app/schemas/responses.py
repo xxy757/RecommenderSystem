@@ -132,3 +132,78 @@ class TableStats(BaseModel):
 class DataMonitor(BaseModel):
     """数据监控面板汇总"""
     table_stats: List[TableStats]
+
+
+# ---------------------------------------------------------------------------
+# 组合回测与 LLM vs 纯模型 A/B 对照（XUE-20 / F-6 / F-7）
+# ---------------------------------------------------------------------------
+class BacktestStrategyMetrics(BaseModel):
+    """单个策略或基准的组合级回测汇总指标"""
+    strategy: str
+    label: str
+    trading_days: int = 0
+    active_days: int = 0
+    cash_days: int = 0
+    total_picks: int = 0
+    buyable_picks: int = 0
+    unbuyable_picks: int = 0
+    hit_count: int = 0
+    evaluated_hit_count: int = 0
+    hit_rate: Optional[float] = None
+    final_nav: float = 1.0
+    cumulative_return_pct: float = 0.0
+    max_drawdown_pct: float = 0.0
+    win_rate: Optional[float] = None
+    profit_loss_ratio: Optional[float] = None
+    avg_daily_return_pct: Optional[float] = None
+    excess_vs_limit_up_pct: Optional[float] = None
+    excess_vs_csi300_pct: Optional[float] = None
+
+
+class BacktestABDiff(BaseModel):
+    """LLM 终审相对纯模型基线在重叠交易日上的量化对比差"""
+    baseline_strategy: str
+    overlap_days: int = 0
+    llm_cumulative_return_pct: Optional[float] = None
+    baseline_cumulative_return_pct: Optional[float] = None
+    cumulative_return_diff_pct: Optional[float] = None
+    avg_daily_return_diff_pct: Optional[float] = None
+    win_rate_diff: Optional[float] = None
+    hit_rate_diff: Optional[float] = None
+    max_drawdown_diff_pct: Optional[float] = None
+
+
+class BacktestABComparison(BaseModel):
+    """LLM 终审 vs 纯模型 Top-3 双口径对照"""
+    llm_vs_model_top3_filtered: BacktestABDiff
+    llm_vs_model_top3_raw: BacktestABDiff
+
+
+class BacktestPoint(BaseModel):
+    """单个推荐日的对齐净值与日收益点"""
+    rec_date: str
+    track_date: str
+    llm_nav: Optional[float] = None
+    llm_return: Optional[float] = None
+    llm_buyable: int = 0
+    llm_unbuyable: int = 0
+    model_top3_nav: Optional[float] = None
+    model_top3_return: Optional[float] = None
+    model_top3_buyable: int = 0
+    model_top3_raw_nav: Optional[float] = None
+    model_top3_raw_return: Optional[float] = None
+    limit_up_nav: Optional[float] = None
+    limit_up_return: Optional[float] = None
+    csi300_nav: Optional[float] = None
+    csi300_return: Optional[float] = None
+
+
+class BacktestSummary(BaseModel):
+    """组合回测与双基准对照汇总响应"""
+    start_date: str
+    end_date: str
+    cost_bps: float = 0.0
+    total_days: int = 0
+    strategies: List[BacktestStrategyMetrics]
+    ab_comparison: BacktestABComparison
+    points: List[BacktestPoint]

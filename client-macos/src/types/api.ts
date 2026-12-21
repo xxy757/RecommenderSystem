@@ -362,8 +362,13 @@ export interface TrackResultItem {
   open_price: number | null;
   high_price: number | null;
   close_price: number | null;
+  low_price?: number | null;
   max_return: number | null;
   close_return: number | null;
+  open_max_return?: number | null;
+  open_close_return?: number | null;
+  is_buyable?: number | null;
+  buyability_reason?: string | null;
   is_hit: number | null;
   rec_rank: number | null;
 }
@@ -375,9 +380,80 @@ export interface TrackSummary {
   hit_rate: number;
   avg_max_return: number;
   avg_close_return: number;
+  buyable_count?: number;
+  unbuyable_count?: number;
+  avg_open_max_return?: number | null;
+  avg_open_close_return?: number | null;
   start_date: string;
   end_date: string;
   details: TrackResultItem[];
+}
+
+export interface BacktestStrategyMetrics {
+  strategy: string;
+  label: string;
+  trading_days: number;
+  active_days: number;
+  cash_days: number;
+  total_picks: number;
+  buyable_picks: number;
+  unbuyable_picks: number;
+  hit_count: number;
+  evaluated_hit_count: number;
+  hit_rate: number | null;
+  final_nav: number;
+  cumulative_return_pct: number;
+  max_drawdown_pct: number;
+  win_rate: number | null;
+  profit_loss_ratio: number | null;
+  avg_daily_return_pct: number | null;
+  excess_vs_limit_up_pct: number | null;
+  excess_vs_csi300_pct: number | null;
+}
+
+export interface BacktestABDiff {
+  baseline_strategy: string;
+  overlap_days: number;
+  llm_cumulative_return_pct: number | null;
+  baseline_cumulative_return_pct: number | null;
+  cumulative_return_diff_pct: number | null;
+  avg_daily_return_diff_pct: number | null;
+  win_rate_diff: number | null;
+  hit_rate_diff: number | null;
+  max_drawdown_diff_pct: number | null;
+}
+
+export interface BacktestABComparison {
+  llm_vs_model_top3_filtered: BacktestABDiff;
+  llm_vs_model_top3_raw: BacktestABDiff;
+}
+
+export interface BacktestPoint {
+  rec_date: string;
+  track_date: string;
+  llm_nav: number | null;
+  llm_return: number | null;
+  llm_buyable: number;
+  llm_unbuyable: number;
+  model_top3_nav: number | null;
+  model_top3_return: number | null;
+  model_top3_buyable: number;
+  model_top3_raw_nav: number | null;
+  model_top3_raw_return: number | null;
+  limit_up_nav: number | null;
+  limit_up_return: number | null;
+  csi300_nav: number | null;
+  csi300_return: number | null;
+}
+
+export interface BacktestSummary {
+  start_date: string;
+  end_date: string;
+  cost_bps: number;
+  total_days: number;
+  strategies: BacktestStrategyMetrics[];
+  ab_comparison: BacktestABComparison;
+  points: BacktestPoint[];
 }
 
 export interface WorkerStatus {

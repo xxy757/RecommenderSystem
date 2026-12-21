@@ -197,3 +197,76 @@ class TrackResult(Base):
     __table_args__ = (
         UniqueConstraint("rec_date", "track_date", "stock_code", name="uq_track_results"),
     )
+
+
+# ---------------------------------------------------------------------------
+# 表7: model_ab_track_results —— 纯模型 Top-N 对照跟踪结果（XUE-20 / F-7）
+# ---------------------------------------------------------------------------
+class ModelABTrackResult(Base):
+    """纯模型 Top-N 策略 T+1 跟踪明细：与 track_results 物理隔离，用于 LLM 终审 A/B 对照。"""
+    __tablename__ = "model_ab_track_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rec_date: Mapped[Date] = mapped_column(SADate, nullable=False, index=True)
+    track_date: Mapped[Date] = mapped_column(SADate, nullable=False)
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    stock_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    stock_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_prob: Mapped[float] = mapped_column(Float, nullable=True)
+    rank: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    open_price: Mapped[float] = mapped_column(Float, nullable=True)
+    high_price: Mapped[float] = mapped_column(Float, nullable=True)
+    close_price: Mapped[float] = mapped_column(Float, nullable=True)
+    low_price: Mapped[float] = mapped_column(Float, nullable=True)
+    max_return: Mapped[float] = mapped_column(Float, nullable=True)
+    close_return: Mapped[float] = mapped_column(Float, nullable=True)
+    open_max_return: Mapped[float] = mapped_column(Float, nullable=True)
+    open_close_return: Mapped[float] = mapped_column(Float, nullable=True)
+    is_buyable: Mapped[int] = mapped_column(Integer, nullable=True)
+    buyability_reason: Mapped[str] = mapped_column(String(32), nullable=True)
+    is_hit: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "rec_date", "track_date", "strategy", "stock_code",
+            name="uq_model_ab_track_results",
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 表8: backtest_daily —— 组合级日频回测与双基准净值（XUE-20 / F-6）
+# ---------------------------------------------------------------------------
+class BacktestDaily(Base):
+    """组合级日频净值与回撤表：涵盖 LLM、纯模型 Top-3、全买涨停池与沪深 300 基准。"""
+    __tablename__ = "backtest_daily"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    rec_date: Mapped[Date] = mapped_column(SADate, nullable=False, index=True)
+    track_date: Mapped[Date] = mapped_column(SADate, nullable=False)
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    cost_bps: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+
+    total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    buyable_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unbuyable_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    evaluated_hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    daily_return: Mapped[float] = mapped_column(Float, nullable=True)
+    gross_daily_return: Mapped[float] = mapped_column(Float, nullable=True)
+    legacy_close_return: Mapped[float] = mapped_column(Float, nullable=True)
+    nav: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    drawdown: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "rec_date", "track_date", "strategy", "cost_bps",
+            name="uq_backtest_daily",
+        ),
+    )

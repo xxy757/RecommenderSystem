@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-21.5",
+  "version": "2026-12-21.6",
   "spec_path": "openspec/specs/architecture-checks/spec.md",
   "tickets": {
     "XUE-22": {
@@ -29,6 +29,10 @@
     "XUE-19": {
       "url": "https://linear.app/xxxue/issue/XUE-19",
       "role": "tradability hard filter and leak-free probability calibration"
+    },
+    "XUE-20": {
+      "url": "https://linear.app/xxxue/issue/XUE-20",
+      "role": "portfolio dual-benchmark backtest and LLM vs pure-model Top-3 A/B evaluation"
     },
     "XUE-24": {
       "url": "https://linear.app/xxxue/issue/XUE-24",
@@ -1077,6 +1081,18 @@
     "track_results": {
       "python": [
         "app.repository.track_repo"
+      ],
+      "go": []
+    },
+    "model_ab_track_results": {
+      "python": [
+        "app.repository.backtest_repo"
+      ],
+      "go": []
+    },
+    "backtest_daily": {
+      "python": [
+        "app.repository.backtest_repo"
       ],
       "go": []
     },

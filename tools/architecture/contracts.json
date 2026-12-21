@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026-12-21.5",
+  "version": "2026-12-21.6",
   "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
   "contracts": {
     "go.const.PoolType.PoolBroken": {
@@ -124,6 +124,244 @@
         "TradeDate": {
           "tag": "json:\"trade_date\"",
           "type": "string"
+        }
+      }
+    },
+    "go.model.BacktestABComparison": {
+      "kind": "struct",
+      "file": "server-go/internal/model/backtest.go",
+      "fields": {
+        "LLMVsModelTop3Filtered": {
+          "tag": "json:\"llm_vs_model_top3_filtered\"",
+          "type": "BacktestABDiff"
+        },
+        "LLMVsModelTop3Raw": {
+          "tag": "json:\"llm_vs_model_top3_raw\"",
+          "type": "BacktestABDiff"
+        }
+      }
+    },
+    "go.model.BacktestABDiff": {
+      "kind": "struct",
+      "file": "server-go/internal/model/backtest.go",
+      "fields": {
+        "AvgDailyReturnDiffPct": {
+          "tag": "json:\"avg_daily_return_diff_pct\"",
+          "type": "*float64"
+        },
+        "BaselineCumulativeRetPct": {
+          "tag": "json:\"baseline_cumulative_return_pct\"",
+          "type": "*float64"
+        },
+        "BaselineStrategy": {
+          "tag": "json:\"baseline_strategy\"",
+          "type": "string"
+        },
+        "CumulativeReturnDiffPct": {
+          "tag": "json:\"cumulative_return_diff_pct\"",
+          "type": "*float64"
+        },
+        "HitRateDiff": {
+          "tag": "json:\"hit_rate_diff\"",
+          "type": "*float64"
+        },
+        "LLMCumulativeReturnPct": {
+          "tag": "json:\"llm_cumulative_return_pct\"",
+          "type": "*float64"
+        },
+        "MaxDrawdownDiffPct": {
+          "tag": "json:\"max_drawdown_diff_pct\"",
+          "type": "*float64"
+        },
+        "OverlapDays": {
+          "tag": "json:\"overlap_days\"",
+          "type": "int"
+        },
+        "WinRateDiff": {
+          "tag": "json:\"win_rate_diff\"",
+          "type": "*float64"
+        }
+      }
+    },
+    "go.model.BacktestPoint": {
+      "kind": "struct",
+      "file": "server-go/internal/model/backtest.go",
+      "fields": {
+        "CSI300NAV": {
+          "tag": "json:\"csi300_nav\"",
+          "type": "*float64"
+        },
+        "CSI300Return": {
+          "tag": "json:\"csi300_return\"",
+          "type": "*float64"
+        },
+        "LLMBuyable": {
+          "tag": "json:\"llm_buyable\"",
+          "type": "int"
+        },
+        "LLMNAV": {
+          "tag": "json:\"llm_nav\"",
+          "type": "*float64"
+        },
+        "LLMReturn": {
+          "tag": "json:\"llm_return\"",
+          "type": "*float64"
+        },
+        "LLMUnbuyable": {
+          "tag": "json:\"llm_unbuyable\"",
+          "type": "int"
+        },
+        "LimitUpNAV": {
+          "tag": "json:\"limit_up_nav\"",
+          "type": "*float64"
+        },
+        "LimitUpReturn": {
+          "tag": "json:\"limit_up_return\"",
+          "type": "*float64"
+        },
+        "ModelTop3Buyable": {
+          "tag": "json:\"model_top3_buyable\"",
+          "type": "int"
+        },
+        "ModelTop3NAV": {
+          "tag": "json:\"model_top3_nav\"",
+          "type": "*float64"
+        },
+        "ModelTop3RawNAV": {
+          "tag": "json:\"model_top3_raw_nav\"",
+          "type": "*float64"
+        },
+        "ModelTop3RawRet": {
+          "tag": "json:\"model_top3_raw_return\"",
+          "type": "*float64"
+        },
+        "ModelTop3Return": {
+          "tag": "json:\"model_top3_return\"",
+          "type": "*float64"
+        },
+        "RecDate": {
+          "tag": "json:\"rec_date\"",
+          "type": "string"
+        },
+        "TrackDate": {
+          "tag": "json:\"track_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.BacktestStrategyMetrics": {
+      "kind": "struct",
+      "file": "server-go/internal/model/backtest.go",
+      "fields": {
+        "ActiveDays": {
+          "tag": "json:\"active_days\"",
+          "type": "int"
+        },
+        "AvgDailyReturnPct": {
+          "tag": "json:\"avg_daily_return_pct\"",
+          "type": "*float64"
+        },
+        "BuyablePicks": {
+          "tag": "json:\"buyable_picks\"",
+          "type": "int"
+        },
+        "CashDays": {
+          "tag": "json:\"cash_days\"",
+          "type": "int"
+        },
+        "CumulativeReturnPct": {
+          "tag": "json:\"cumulative_return_pct\"",
+          "type": "float64"
+        },
+        "EvaluatedHitCount": {
+          "tag": "json:\"evaluated_hit_count\"",
+          "type": "int"
+        },
+        "ExcessVsCSI300Pct": {
+          "tag": "json:\"excess_vs_csi300_pct\"",
+          "type": "*float64"
+        },
+        "ExcessVsLimitUpPct": {
+          "tag": "json:\"excess_vs_limit_up_pct\"",
+          "type": "*float64"
+        },
+        "FinalNAV": {
+          "tag": "json:\"final_nav\"",
+          "type": "float64"
+        },
+        "HitCount": {
+          "tag": "json:\"hit_count\"",
+          "type": "int"
+        },
+        "HitRate": {
+          "tag": "json:\"hit_rate\"",
+          "type": "*float64"
+        },
+        "Label": {
+          "tag": "json:\"label\"",
+          "type": "string"
+        },
+        "MaxDrawdownPct": {
+          "tag": "json:\"max_drawdown_pct\"",
+          "type": "float64"
+        },
+        "ProfitLossRatio": {
+          "tag": "json:\"profit_loss_ratio\"",
+          "type": "*float64"
+        },
+        "Strategy": {
+          "tag": "json:\"strategy\"",
+          "type": "string"
+        },
+        "TotalPicks": {
+          "tag": "json:\"total_picks\"",
+          "type": "int"
+        },
+        "TradingDays": {
+          "tag": "json:\"trading_days\"",
+          "type": "int"
+        },
+        "UnbuyablePicks": {
+          "tag": "json:\"unbuyable_picks\"",
+          "type": "int"
+        },
+        "WinRate": {
+          "tag": "json:\"win_rate\"",
+          "type": "*float64"
+        }
+      }
+    },
+    "go.model.BacktestSummary": {
+      "kind": "struct",
+      "file": "server-go/internal/model/backtest.go",
+      "fields": {
+        "ABComparison": {
+          "tag": "json:\"ab_comparison\"",
+          "type": "BacktestABComparison"
+        },
+        "CostBps": {
+          "tag": "json:\"cost_bps\"",
+          "type": "float64"
+        },
+        "EndDate": {
+          "tag": "json:\"end_date\"",
+          "type": "string"
+        },
+        "Points": {
+          "tag": "json:\"points\"",
+          "type": "[]BacktestPoint"
+        },
+        "StartDate": {
+          "tag": "json:\"start_date\"",
+          "type": "string"
+        },
+        "Strategies": {
+          "tag": "json:\"strategies\"",
+          "type": "[]BacktestStrategyMetrics"
+        },
+        "TotalDays": {
+          "tag": "json:\"total_days\"",
+          "type": "int"
         }
       }
     },
@@ -2141,6 +2379,10 @@
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
       "fields": {
+        "BuyabilityReason": {
+          "tag": "json:\"buyability_reason,omitempty\"",
+          "type": "*string"
+        },
         "ClosePrice": {
           "tag": "json:\"close_price\"",
           "type": "*float64"
@@ -2153,12 +2395,28 @@
           "tag": "json:\"high_price\"",
           "type": "*float64"
         },
+        "IsBuyable": {
+          "tag": "json:\"is_buyable,omitempty\"",
+          "type": "*int"
+        },
         "IsHit": {
           "tag": "json:\"is_hit\"",
           "type": "*int"
         },
+        "LowPrice": {
+          "tag": "json:\"low_price,omitempty\"",
+          "type": "*float64"
+        },
         "MaxReturn": {
           "tag": "json:\"max_return\"",
+          "type": "*float64"
+        },
+        "OpenCloseReturn": {
+          "tag": "json:\"open_close_return,omitempty\"",
+          "type": "*float64"
+        },
+        "OpenMaxReturn": {
+          "tag": "json:\"open_max_return,omitempty\"",
           "type": "*float64"
         },
         "OpenPrice": {
@@ -2199,6 +2457,18 @@
           "tag": "json:\"avg_max_return\"",
           "type": "float64"
         },
+        "AvgOpenCloseReturn": {
+          "tag": "json:\"avg_open_close_return,omitempty\"",
+          "type": "*float64"
+        },
+        "AvgOpenMaxReturn": {
+          "tag": "json:\"avg_open_max_return,omitempty\"",
+          "type": "*float64"
+        },
+        "BuyableCount": {
+          "tag": "json:\"buyable_count,omitempty\"",
+          "type": "int"
+        },
         "Details": {
           "tag": "json:\"details\"",
           "type": "[]TrackResultItem"
@@ -2225,6 +2495,10 @@
         },
         "Total": {
           "tag": "json:\"total\"",
+          "type": "int"
+        },
+        "UnbuyableCount": {
+          "tag": "json:\"unbuyable_count,omitempty\"",
           "type": "int"
         }
       }
@@ -2304,6 +2578,94 @@
           "type": "time.Time"
         }
       }
+    },
+    "python.orm.backtest_daily": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "backtest_daily",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "rec_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "track_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "strategy": {
+          "type": "String(32)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "cost_bps": {
+          "type": "Float",
+          "nullable": false,
+          "primary_key": false
+        },
+        "total_count": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": false
+        },
+        "buyable_count": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": false
+        },
+        "unbuyable_count": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": false
+        },
+        "hit_count": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": false
+        },
+        "evaluated_hit_count": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": false
+        },
+        "daily_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "gross_daily_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "legacy_close_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "nav": {
+          "type": "Float",
+          "nullable": false,
+          "primary_key": false
+        },
+        "drawdown": {
+          "type": "Float",
+          "nullable": false,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "BacktestDaily"
     },
     "python.orm.daily_limit_up": {
       "kind": "orm",
@@ -2475,6 +2837,114 @@
         }
       },
       "class": "DailySentiment"
+    },
+    "python.orm.model_ab_track_results": {
+      "kind": "orm",
+      "file": "app/models/orm.py",
+      "fields": {
+        "__tablename__": "model_ab_track_results",
+        "id": {
+          "type": "Integer",
+          "nullable": false,
+          "primary_key": true
+        },
+        "rec_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "track_date": {
+          "type": "SADate",
+          "nullable": false,
+          "primary_key": false
+        },
+        "strategy": {
+          "type": "String(32)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_code": {
+          "type": "String(16)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "stock_name": {
+          "type": "String(64)",
+          "nullable": false,
+          "primary_key": false
+        },
+        "model_prob": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "rank": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "high_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "close_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "low_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "max_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "close_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_max_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_close_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_buyable": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "buyability_reason": {
+          "type": "String(32)",
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_hit": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "created_at": {
+          "type": "DateTime",
+          "nullable": false,
+          "primary_key": false
+        }
+      },
+      "class": "ModelABTrackResult"
     },
     "python.orm.model_predictions": {
       "kind": "orm",
@@ -2782,6 +3252,296 @@
         }
       },
       "class": "TrackResult"
+    },
+    "python.schema.BacktestABComparison": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "llm_vs_model_top3_filtered": {
+          "type": "BacktestABDiff",
+          "optional": false,
+          "required": true
+        },
+        "llm_vs_model_top3_raw": {
+          "type": "BacktestABDiff",
+          "optional": false,
+          "required": true
+        }
+      }
+    },
+    "python.schema.BacktestABDiff": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "baseline_strategy": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "overlap_days": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "llm_cumulative_return_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "baseline_cumulative_return_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "cumulative_return_diff_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "avg_daily_return_diff_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "win_rate_diff": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "hit_rate_diff": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "max_drawdown_diff_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.BacktestPoint": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "rec_date": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "track_date": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "llm_nav": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "llm_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "llm_buyable": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "llm_unbuyable": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "model_top3_nav": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "model_top3_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "model_top3_buyable": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "model_top3_raw_nav": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "model_top3_raw_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "limit_up_nav": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "limit_up_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "csi300_nav": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "csi300_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.BacktestStrategyMetrics": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "strategy": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "label": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "trading_days": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "active_days": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "cash_days": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "total_picks": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "buyable_picks": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "unbuyable_picks": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "hit_count": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "evaluated_hit_count": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "hit_rate": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "final_nav": {
+          "type": "float",
+          "optional": false,
+          "required": false
+        },
+        "cumulative_return_pct": {
+          "type": "float",
+          "optional": false,
+          "required": false
+        },
+        "max_drawdown_pct": {
+          "type": "float",
+          "optional": false,
+          "required": false
+        },
+        "win_rate": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "profit_loss_ratio": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "avg_daily_return_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "excess_vs_limit_up_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "excess_vs_csi300_pct": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        }
+      }
+    },
+    "python.schema.BacktestSummary": {
+      "kind": "schema",
+      "file": "app/schemas/responses.py",
+      "fields": {
+        "start_date": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "end_date": {
+          "type": "str",
+          "optional": false,
+          "required": true
+        },
+        "cost_bps": {
+          "type": "float",
+          "optional": false,
+          "required": false
+        },
+        "total_days": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "strategies": {
+          "type": "List[BacktestStrategyMetrics]",
+          "optional": false,
+          "required": true
+        },
+        "ab_comparison": {
+          "type": "BacktestABComparison",
+          "optional": false,
+          "required": true
+        },
+        "points": {
+          "type": "List[BacktestPoint]",
+          "optional": false,
+          "required": true
+        }
+      }
     },
     "python.schema.DataMonitor": {
       "kind": "schema",
@@ -3243,6 +4003,249 @@
         },
         "traySummaryEnabled": {
           "type": "boolean",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.BacktestABComparison": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "llm_vs_model_top3_filtered": {
+          "type": "BacktestABDiff",
+          "optional": false
+        },
+        "llm_vs_model_top3_raw": {
+          "type": "BacktestABDiff",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.BacktestABDiff": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "baseline_strategy": {
+          "type": "string",
+          "optional": false
+        },
+        "overlap_days": {
+          "type": "number",
+          "optional": false
+        },
+        "llm_cumulative_return_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "baseline_cumulative_return_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "cumulative_return_diff_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "avg_daily_return_diff_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "win_rate_diff": {
+          "type": "number|null",
+          "optional": false
+        },
+        "hit_rate_diff": {
+          "type": "number|null",
+          "optional": false
+        },
+        "max_drawdown_diff_pct": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.BacktestPoint": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "rec_date": {
+          "type": "string",
+          "optional": false
+        },
+        "track_date": {
+          "type": "string",
+          "optional": false
+        },
+        "llm_nav": {
+          "type": "number|null",
+          "optional": false
+        },
+        "llm_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "llm_buyable": {
+          "type": "number",
+          "optional": false
+        },
+        "llm_unbuyable": {
+          "type": "number",
+          "optional": false
+        },
+        "model_top3_nav": {
+          "type": "number|null",
+          "optional": false
+        },
+        "model_top3_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "model_top3_buyable": {
+          "type": "number",
+          "optional": false
+        },
+        "model_top3_raw_nav": {
+          "type": "number|null",
+          "optional": false
+        },
+        "model_top3_raw_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "limit_up_nav": {
+          "type": "number|null",
+          "optional": false
+        },
+        "limit_up_return": {
+          "type": "number|null",
+          "optional": false
+        },
+        "csi300_nav": {
+          "type": "number|null",
+          "optional": false
+        },
+        "csi300_return": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.BacktestStrategyMetrics": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "strategy": {
+          "type": "string",
+          "optional": false
+        },
+        "label": {
+          "type": "string",
+          "optional": false
+        },
+        "trading_days": {
+          "type": "number",
+          "optional": false
+        },
+        "active_days": {
+          "type": "number",
+          "optional": false
+        },
+        "cash_days": {
+          "type": "number",
+          "optional": false
+        },
+        "total_picks": {
+          "type": "number",
+          "optional": false
+        },
+        "buyable_picks": {
+          "type": "number",
+          "optional": false
+        },
+        "unbuyable_picks": {
+          "type": "number",
+          "optional": false
+        },
+        "hit_count": {
+          "type": "number",
+          "optional": false
+        },
+        "evaluated_hit_count": {
+          "type": "number",
+          "optional": false
+        },
+        "hit_rate": {
+          "type": "number|null",
+          "optional": false
+        },
+        "final_nav": {
+          "type": "number",
+          "optional": false
+        },
+        "cumulative_return_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "max_drawdown_pct": {
+          "type": "number",
+          "optional": false
+        },
+        "win_rate": {
+          "type": "number|null",
+          "optional": false
+        },
+        "profit_loss_ratio": {
+          "type": "number|null",
+          "optional": false
+        },
+        "avg_daily_return_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "excess_vs_limit_up_pct": {
+          "type": "number|null",
+          "optional": false
+        },
+        "excess_vs_csi300_pct": {
+          "type": "number|null",
+          "optional": false
+        }
+      },
+      "extends": []
+    },
+    "ts.BacktestSummary": {
+      "kind": "interface",
+      "file": "client-macos/src/types/api.ts",
+      "members": {
+        "start_date": {
+          "type": "string",
+          "optional": false
+        },
+        "end_date": {
+          "type": "string",
+          "optional": false
+        },
+        "cost_bps": {
+          "type": "number",
+          "optional": false
+        },
+        "total_days": {
+          "type": "number",
+          "optional": false
+        },
+        "strategies": {
+          "type": "BacktestStrategyMetrics[]",
+          "optional": false
+        },
+        "ab_comparison": {
+          "type": "BacktestABComparison",
+          "optional": false
+        },
+        "points": {
+          "type": "BacktestPoint[]",
           "optional": false
         }
       },
@@ -4734,6 +5737,10 @@
           "type": "number|null",
           "optional": false
         },
+        "low_price": {
+          "type": "number|null",
+          "optional": true
+        },
         "max_return": {
           "type": "number|null",
           "optional": false
@@ -4741,6 +5748,22 @@
         "close_return": {
           "type": "number|null",
           "optional": false
+        },
+        "open_max_return": {
+          "type": "number|null",
+          "optional": true
+        },
+        "open_close_return": {
+          "type": "number|null",
+          "optional": true
+        },
+        "is_buyable": {
+          "type": "number|null",
+          "optional": true
+        },
+        "buyability_reason": {
+          "type": "string|null",
+          "optional": true
         },
         "is_hit": {
           "type": "number|null",
@@ -4780,6 +5803,22 @@
         "avg_close_return": {
           "type": "number",
           "optional": false
+        },
+        "buyable_count": {
+          "type": "number",
+          "optional": true
+        },
+        "unbuyable_count": {
+          "type": "number",
+          "optional": true
+        },
+        "avg_open_max_return": {
+          "type": "number|null",
+          "optional": true
+        },
+        "avg_open_close_return": {
+          "type": "number|null",
+          "optional": true
         },
         "start_date": {
           "type": "string",

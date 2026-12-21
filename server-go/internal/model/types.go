@@ -330,30 +330,39 @@ type PredictionItem struct {
 
 // TrackResultItem mirrors the existing SQLite track_results table.
 type TrackResultItem struct {
-	RecDate     string   `json:"rec_date"`
-	TrackDate   string   `json:"track_date"`
-	StockCode   string   `json:"stock_code"`
-	StockName   string   `json:"stock_name"`
-	OpenPrice   *float64 `json:"open_price"`
-	HighPrice   *float64 `json:"high_price"`
-	ClosePrice  *float64 `json:"close_price"`
-	MaxReturn   *float64 `json:"max_return"`
-	CloseReturn *float64 `json:"close_return"`
-	IsHit       *int     `json:"is_hit"`
-	RecRank     *int     `json:"rec_rank"`
+	RecDate          string   `json:"rec_date"`
+	TrackDate        string   `json:"track_date"`
+	StockCode        string   `json:"stock_code"`
+	StockName        string   `json:"stock_name"`
+	OpenPrice        *float64 `json:"open_price"`
+	HighPrice        *float64 `json:"high_price"`
+	ClosePrice       *float64 `json:"close_price"`
+	LowPrice         *float64 `json:"low_price,omitempty"`
+	MaxReturn        *float64 `json:"max_return"`
+	CloseReturn      *float64 `json:"close_return"`
+	OpenMaxReturn    *float64 `json:"open_max_return,omitempty"`
+	OpenCloseReturn  *float64 `json:"open_close_return,omitempty"`
+	IsBuyable        *int     `json:"is_buyable,omitempty"`
+	BuyabilityReason *string  `json:"buyability_reason,omitempty"`
+	IsHit            *int     `json:"is_hit"`
+	RecRank          *int     `json:"rec_rank"`
 }
 
 // TrackSummary aggregates track_results for the recommender sub-module.
 type TrackSummary struct {
-	Total          int               `json:"total"`
-	Evaluated      int               `json:"evaluated"`
-	Hits           int               `json:"hits"`
-	HitRate        float64           `json:"hit_rate"`
-	AvgMaxReturn   float64           `json:"avg_max_return"`
-	AvgCloseReturn float64           `json:"avg_close_return"`
-	StartDate      string            `json:"start_date"`
-	EndDate        string            `json:"end_date"`
-	Details        []TrackResultItem `json:"details"`
+	Total              int               `json:"total"`
+	Evaluated          int               `json:"evaluated"`
+	Hits               int               `json:"hits"`
+	HitRate            float64           `json:"hit_rate"`
+	AvgMaxReturn       float64           `json:"avg_max_return"`
+	AvgCloseReturn     float64           `json:"avg_close_return"`
+	BuyableCount       int               `json:"buyable_count,omitempty"`
+	UnbuyableCount     int               `json:"unbuyable_count,omitempty"`
+	AvgOpenMaxReturn   *float64          `json:"avg_open_max_return,omitempty"`
+	AvgOpenCloseReturn *float64          `json:"avg_open_close_return,omitempty"`
+	StartDate          string            `json:"start_date"`
+	EndDate            string            `json:"end_date"`
+	Details            []TrackResultItem `json:"details"`
 }
 
 // WorkerStatus reports the state of the one-shot Python post-market ML/LLM worker.

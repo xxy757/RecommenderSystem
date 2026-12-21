@@ -865,8 +865,16 @@ func (s *ColdStore) GetTopPredictions(ctx context.Context, tradeDate string, lim
 	return out, rows.Err()
 }
 
+func normalizeDateOnly(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 10 {
+		return s[:10]
+	}
+	return s
+}
+
 func nextTradingDate(cal *calendar.Calendar, day string) string {
-	t, err := time.ParseInLocation(time.DateOnly, day, calendar.ShanghaiLoc)
+	t, err := time.ParseInLocation(time.DateOnly, normalizeDateOnly(day), calendar.ShanghaiLoc)
 	if err != nil {
 		return ""
 	}
@@ -879,15 +887,51 @@ func nextTradingDate(cal *calendar.Calendar, day string) string {
 	return ""
 }
 
+func (s *ColdStore) tableColumns(ctx context.Context, tableName string) map[string]bool {
+	cols := make(map[string]bool)
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+tableName+`)`)
+	if err != nil {
+		return cols
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			colType    string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &pk); err == nil {
+			cols[name] = true
+		}
+	}
+	return cols
+}
+
 func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate string) (model.TrackSummary, error) {
 	summary := model.TrackSummary{StartDate: startDate, EndDate: endDate}
 	cal := calendar.New(os.Getenv("HUB_HOLIDAY_FILE"))
 	if !s.tableExists(ctx, "track_results") {
 		return summary, nil
 	}
+	cols := s.tableColumns(ctx, "track_results")
+	colOrNull := func(name string) string {
+		if cols[name] {
+			return name
+		}
+		return "NULL"
+	}
 	query := `
-		SELECT rec_date, track_date, stock_code, stock_name, open_price, high_price, close_price,
-		       max_return, close_return, is_hit, rec_rank
+		SELECT CAST(rec_date AS TEXT), CAST(track_date AS TEXT), stock_code, stock_name, open_price, high_price, close_price,
+		       ` + colOrNull("low_price") + `,
+		       max_return, close_return,
+		       ` + colOrNull("open_max_return") + `,
+		       ` + colOrNull("open_close_return") + `,
+		       ` + colOrNull("is_buyable") + `,
+		       ` + colOrNull("buyability_reason") + `,
+		       is_hit, rec_rank
 		FROM track_results
 		WHERE 1=1
 	`
@@ -909,21 +953,30 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 	defer rows.Close()
 
 	var (
-		evaluated int
-		hits      int
-		maxSum    float64
-		maxCnt    int
-		closeSum  float64
-		closeCnt  int
+		evaluated      int
+		hits           int
+		maxSum         float64
+		maxCnt         int
+		closeSum       float64
+		closeCnt       int
+		buyableCnt     int
+		unbuyableCnt   int
+		openMaxSum     float64
+		openMaxCnt     int
+		openCloseSum   float64
+		openCloseCnt   int
 	)
 	for rows.Next() {
 		var it model.TrackResultItem
-		var op, hp, cp, mr, cr sql.NullFloat64
-		var hit, rank sql.NullInt64
+		var op, hp, cp, lp, mr, cr, omr, ocr sql.NullFloat64
+		var buyable, hit, rank sql.NullInt64
+		var buyReason sql.NullString
 		if err := rows.Scan(&it.RecDate, &it.TrackDate, &it.StockCode, &it.StockName,
-			&op, &hp, &cp, &mr, &cr, &hit, &rank); err != nil {
+			&op, &hp, &cp, &lp, &mr, &cr, &omr, &ocr, &buyable, &buyReason, &hit, &rank); err != nil {
 			return summary, err
 		}
+		it.RecDate = normalizeDateOnly(it.RecDate)
+		it.TrackDate = normalizeDateOnly(it.TrackDate)
 		if op.Valid {
 			v := op.Float64
 			it.OpenPrice = &v
@@ -936,6 +989,10 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 			v := cp.Float64
 			it.ClosePrice = &v
 		}
+		if lp.Valid {
+			v := lp.Float64
+			it.LowPrice = &v
+		}
 		if mr.Valid {
 			v := mr.Float64
 			it.MaxReturn = &v
@@ -943,6 +1000,22 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 		if cr.Valid {
 			v := cr.Float64
 			it.CloseReturn = &v
+		}
+		if omr.Valid {
+			v := omr.Float64
+			it.OpenMaxReturn = &v
+		}
+		if ocr.Valid {
+			v := ocr.Float64
+			it.OpenCloseReturn = &v
+		}
+		if buyable.Valid {
+			v := int(buyable.Int64)
+			it.IsBuyable = &v
+		}
+		if buyReason.Valid {
+			v := buyReason.String
+			it.BuyabilityReason = &v
 		}
 		if hit.Valid {
 			v := int(hit.Int64)
@@ -963,6 +1036,21 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 			closeSum += *it.CloseReturn
 			closeCnt++
 		}
+		if it.IsBuyable != nil {
+			if *it.IsBuyable == 1 {
+				buyableCnt++
+				if it.OpenMaxReturn != nil {
+					openMaxSum += *it.OpenMaxReturn
+					openMaxCnt++
+				}
+				if it.OpenCloseReturn != nil {
+					openCloseSum += *it.OpenCloseReturn
+					openCloseCnt++
+				}
+			} else if *it.IsBuyable == 0 {
+				unbuyableCnt++
+			}
+		}
 		if it.IsHit != nil {
 			evaluated++
 			if *it.IsHit == 1 {
@@ -978,6 +1066,8 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 	summary.Total = len(summary.Details)
 	summary.Evaluated = evaluated
 	summary.Hits = hits
+	summary.BuyableCount = buyableCnt
+	summary.UnbuyableCount = unbuyableCnt
 	if evaluated > 0 {
 		summary.HitRate = model.Round2(float64(hits) / float64(evaluated))
 	}
@@ -986,6 +1076,14 @@ func (s *ColdStore) GetTrackingSummary(ctx context.Context, startDate, endDate s
 	}
 	if closeCnt > 0 {
 		summary.AvgCloseReturn = model.Round2(closeSum / float64(closeCnt))
+	}
+	if openMaxCnt > 0 {
+		v := model.Round2(openMaxSum / float64(openMaxCnt))
+		summary.AvgOpenMaxReturn = &v
+	}
+	if openCloseCnt > 0 {
+		v := model.Round2(openCloseSum / float64(openCloseCnt))
+		summary.AvgOpenCloseReturn = &v
 	}
 	return summary, nil
 }

@@ -4,6 +4,32 @@
 
 ---
 
+## [v0.4.0] - 2026-12-21
+
+**主题**：组合级双基准净值回测与 LLM 终审 vs 纯模型 Top-3 对照实验（[XUE-20](https://linear.app/xxxue/issue/XUE-20)）
+
+### 新增与改进
+- **Python 组合级双基准回测与 A/B 对照引擎（`F-6` / `F-7`）**
+  - 新增 ORM 表 `model_ab_track_results` 与 `backtest_daily`（`app/models/orm.py`），由 `app/repository/backtest_repo.py` 独占写入权，与原有 `track_results` 历史证据物理隔离。
+  - 新增 `app/services/backtest_service.py`（兼 CLI `python -m app.services.backtest_service`）与只读端点 `GET /api/backtest/summary`（`app/api/backtest.py`）：
+    - 严格按交易日历精确下一交易日 `track_date == next_session(rec_date)` 计算 **T+1 开盘等权买入 → T+1 收盘卖出**净值、最大回撤、胜率与盈亏比，剔除 `is_buyable=0` 的一字涨停买不进标的，全不可买按空仓日（0.0% 收益、零扣费）记账，支持 `0bps`（无摩擦）与 `15bps`（双边 0.15%）双费率。
+    - 同步计算**全买涨停池基准**（同口径 T+1 开盘可买等权）与**沪深 300 基准**（`app/external/akshare_client.py:fetch_index_daily`，新浪主源 + 腾讯/东财备源），缺失交易日保持 `null` 不造假。
+    - 同步追踪同日「**纯模型 Top-3（可成交性硬过滤）**」与「**纯模型 Top-3（原始参考）**」，在严格对齐重叠交易日上输出 LLM 终审 vs 纯模型 Top-3 的累计收益差、日均收益差、胜率差、命中率差与最大回撤差，并接入 `TrackService.track_yesterday` 盘后增量刷新。
+- **Go 只读网关与 TrackSummary 兼容升级（`server-go/`）**
+  - 新增 `internal/model/backtest.go`、`internal/store/backtest.go` 与鉴权只读端点 `GET /api/v1/backtest/summary`（支持任意 `cost_bps` 确定性派生，未建表优雅返回空 200）。
+  - 兼容补齐 `TrackResultItem` / `TrackSummary` 的 `low_price`、`open_max_return`、`open_close_return`、`is_buyable`、`buyability_reason` 等可选字段读取。
+- **macOS 客户端 `⌘5 AI 选股推荐` 工作台升级（`client-macos/`）**
+  - 升级 [Recommender/index.tsx](client-macos/src/pages/Recommender/index.tsx) 为 **4 曲线同图对照（LLM 精选 / 纯模型 Top-3（可买过滤）/ 全买涨停池基准 / 沪深 300 基准**，图例可展开原始 Top-3），新增 `0% / 0.15%` 费率切换（`reqSeq` + `AbortController` 防竞态）、KPI/A/B 对比条及 `T+1 跟踪明细` 开盘可买收益列。
+
+### 缺陷修复
+- **修复 Go `modernc.org/sqlite` 扫描 SQLAlchemy `DATE` 列失配**：`server-go/internal/store/{sqlite.go,backtest.go}` 统一使用 `CAST(... AS TEXT)` + `normalizeDateOnly` 截断 `YYYY-MM-DD`，彻底消除跨端扫描 `DATE` 列为 RFC3339 导致日历对齐丢失的问题。
+
+### 架构与验收
+- 架构防漂移门禁升级至 **`2026-12-21.6`**（`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
+- Python `pytest` **238 passed**；Go 全 10 包 `-race` + `go vet` 全绿；客户端 `tsc` + `vite build` + 真 Chrome CDP **8/8** 场景全绿；临时副本真实历史 20 日回测 Python vs Go **100% 逐项一致**；OpenSpec 验收记录：[openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md](openspec/changes/add-portfolio-backtest-and-ab-eval/verification.md)。
+
+---
+
 ## [v0.3.1] - 2026-12-21
 
 **主题**：标准分时图、320 日前复权日 K 线、重点池一年日线自动补齐与客户端看盘体验打磨

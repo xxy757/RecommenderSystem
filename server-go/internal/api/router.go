@@ -96,6 +96,7 @@ func NewHandler(
 	mux.HandleFunc("GET /api/v1/recommendations/date/{date}", s.handleRecommendationsByDate)
 	mux.HandleFunc("GET /api/v1/predictions/top", s.handlePredictionsTop)
 	mux.HandleFunc("GET /api/v1/tracking/performance", s.handleTrackingPerformance)
+	mux.HandleFunc("GET /api/v1/backtest/summary", s.handleBacktestSummary)
 
 	// Manual collection, archive, and one-shot Python worker control
 	mux.HandleFunc("POST /api/v1/collector/refresh", s.handleCollectorRefresh)
@@ -737,6 +738,28 @@ func (s *Server) handleTrackingPerformance(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	summary.Details = nonNilSlice(summary.Details)
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (s *Server) handleBacktestSummary(w http.ResponseWriter, r *http.Request) {
+	start := strings.TrimSpace(r.URL.Query().Get("start"))
+	end := strings.TrimSpace(r.URL.Query().Get("end"))
+	costBps := 0.0
+	if raw := strings.TrimSpace(r.URL.Query().Get("cost_bps")); raw != "" {
+		parsed, err := strconv.ParseFloat(raw, 64)
+		if err != nil || parsed < 0 || parsed > 200 {
+			writeJSONError(w, http.StatusBadRequest, "invalid cost_bps (expected 0..200)")
+			return
+		}
+		costBps = parsed
+	}
+	summary, err := s.cold.GetBacktestSummary(r.Context(), start, end, costBps)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	summary.Strategies = nonNilSlice(summary.Strategies)
+	summary.Points = nonNilSlice(summary.Points)
 	writeJSON(w, http.StatusOK, summary)
 }
 

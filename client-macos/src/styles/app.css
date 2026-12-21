@@ -989,16 +989,63 @@ html, body, #root {
 }
 .alpha-layout {
   display: grid;
-  grid-template-columns: 1.08fr 1fr;
+  grid-template-columns: 1.02fr 1.06fr;
   gap: 10px;
   flex: 1;
   min-height: 480px;
 }
 .alpha-right {
   display: grid;
-  grid-template-rows: 1fr 0.92fr;
+  grid-template-rows: 0.92fr 1.08fr;
   gap: 10px;
   min-height: 0;
+}
+.bt-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+}
+.bt-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  flex-shrink: 0;
+}
+.bt-kpi-item {
+  background: var(--sa-bg-surface);
+  border: 1px solid var(--sa-border);
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bt-kpi-label {
+  font-size: 10px;
+  color: var(--sa-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bt-kpi-value {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bt-kpi-sub {
+  font-size: 9.5px;
+  color: var(--sa-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bt-chart-wrap {
+  flex: 1;
+  min-height: 145px;
+  position: relative;
 }
 .rec-item {
   padding: 11px 13px;

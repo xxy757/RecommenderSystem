@@ -8,12 +8,13 @@ from sqlalchemy import inspect
 from app.models.orm import (
     DailyLimitUp, DailySentiment, StockFeatures,
     ModelPrediction, Recommendation, TrackResult,
+    ModelABTrackResult, BacktestDaily,
 )
 from app.models.database import upsert
 
 
 def test_create_all_tables(test_engine):
-    """验证建表后内存库中恰好存在全部 6 张表。"""
+    """验证建表后内存库中恰好存在全部 8 张核心表。"""
     inspector = inspect(test_engine)
     tables = set(inspector.get_table_names())
 
@@ -24,18 +25,22 @@ def test_create_all_tables(test_engine):
         "model_predictions",
         "recommendations",
         "track_results",
+        "model_ab_track_results",
+        "backtest_daily",
     }
     assert tables == expected, f"Got tables: {tables}"
 
 
 def test_all_models_instantiatable():
-    """冒烟测试：全部 6 个模型类均可实例化。"""
+    """冒烟测试：全部 8 个模型类均可实例化。"""
     DailyLimitUp(trade_date=date(2025, 1, 3), stock_code="000001", stock_name="test")
     DailySentiment(trade_date=date(2025, 1, 3))
     StockFeatures(trade_date=date(2025, 1, 3), stock_code="000001", stock_name="test")
     ModelPrediction(trade_date=date(2025, 1, 3), stock_code="000001", stock_name="test", limit_up_prob=0.5)
     Recommendation(trade_date=date(2025, 1, 3), stock_code="000001", stock_name="test")
     TrackResult(rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6), stock_code="000001", stock_name="test")
+    ModelABTrackResult(rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6), strategy="model_top3_filtered", stock_code="000001", stock_name="test")
+    BacktestDaily(rec_date=date(2025, 1, 3), track_date=date(2025, 1, 6), strategy="llm", cost_bps=0.0)
 
 
 def test_daily_limit_up_upsert(session):
@@ -79,5 +84,9 @@ def test_unique_constraint_names(test_engine):
     inspector = inspect(test_engine)
     uq_limit_up = inspector.get_unique_constraints("daily_limit_up")
     uq_features = inspector.get_unique_constraints("stock_features")
+    uq_ab = inspector.get_unique_constraints("model_ab_track_results")
+    uq_bt = inspector.get_unique_constraints("backtest_daily")
     assert any(set(c["column_names"]) == {"trade_date", "stock_code"} for c in uq_limit_up)
     assert any(set(c["column_names"]) == {"trade_date", "stock_code"} for c in uq_features)
+    assert any(set(c["column_names"]) == {"rec_date", "track_date", "strategy", "stock_code"} for c in uq_ab)
+    assert any(set(c["column_names"]) == {"rec_date", "track_date", "strategy", "cost_bps"} for c in uq_bt)

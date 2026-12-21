@@ -221,6 +221,89 @@ def fetch_stock_daily(stock_code: str, trade_date: str) -> pd.DataFrame:
     return _retry(_do_fetch)
 
 
+def fetch_index_daily(
+    symbol: str = "sh000300",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> pd.DataFrame:
+    """
+    获取指数日线行情（默认沪深 300: sh000300），并计算前收盘与收盘涨跌幅。
+
+    入参:
+        symbol: 指数代码，如 "sh000300"。
+        start_date: 起始日期，支持 "YYYYMMDD" 或 "YYYY-MM-DD"（可选）。
+        end_date: 截止日期，支持 "YYYYMMDD" 或 "YYYY-MM-DD"（可选）。
+
+    返回值:
+        pd.DataFrame: 包含 date(Date), open, high, low, close, pre_close, pct_change, volume, amount。
+    """
+    from datetime import timedelta
+
+    start_dt = _parse_akshare_date(start_date) if start_date else None
+    end_dt = _parse_akshare_date(end_date) if end_date else None
+    # 往前多拉 20 个自然日以保证首个目标交易日能精确计算 pre_close 与 pct_change
+    fetch_start = (start_dt - timedelta(days=20)).strftime("%Y%m%d") if start_dt else None
+    fetch_end = end_dt.strftime("%Y%m%d") if end_dt else None
+
+    def _do_fetch():
+        import akshare as ak
+
+        df = None
+        last_err = None
+        for fetcher_name, call in (
+            ("stock_zh_index_daily", lambda: ak.stock_zh_index_daily(symbol=symbol)),
+            ("stock_zh_index_daily_tx", lambda: ak.stock_zh_index_daily_tx(symbol=symbol)),
+            (
+                "stock_zh_index_daily_em",
+                lambda: ak.stock_zh_index_daily_em(
+                    symbol=symbol,
+                    **({} if not fetch_start else {"start_date": fetch_start}),
+                    **({} if not fetch_end else {"end_date": fetch_end}),
+                ),
+            ),
+        ):
+            try:
+                cand = call()
+                if cand is not None and not cand.empty:
+                    df = cand
+                    logger.info(f"Index {symbol} loaded via {fetcher_name} ({len(df)} raw rows)")
+                    break
+            except Exception as exc:
+                last_err = exc
+                logger.warning(f"fetch_index_daily({symbol}) via {fetcher_name} failed: {exc}")
+
+        if df is None or df.empty:
+            if last_err is not None:
+                raise last_err
+            logger.info(f"No index daily data for {symbol} ({start_date}..{end_date})")
+            return pd.DataFrame()
+
+        df = pd.DataFrame(df)
+        df["date"] = df["date"].apply(_parse_akshare_date)
+        df = df[df["date"].notna()].sort_values("date").drop_duplicates(subset=["date"])
+        for col in ("open", "high", "low", "close", "volume", "amount"):
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        df["pre_close"] = df["close"].shift(1)
+        df["pct_change"] = df.apply(
+            lambda r: round((r["close"] - r["pre_close"]) / r["pre_close"] * 100, 4)
+            if pd.notna(r["close"]) and pd.notna(r["pre_close"]) and r["pre_close"] > 0
+            else None,
+            axis=1,
+        )
+
+        if start_dt is not None:
+            df = df[df["date"] >= start_dt]
+        if end_dt is not None:
+            df = df[df["date"] <= end_dt]
+
+        logger.info(f"Fetched {len(df)} index daily rows for {symbol}")
+        return df.reset_index(drop=True)
+
+    return _retry(_do_fetch)
+
+
 # ===========================================================================
 # 内部工具函数 解析日期
 # ===========================================================================

@@ -1,5 +1,6 @@
 import type {
   AlertsResp,
+  BacktestSummary,
   DailyKlineResp,
   FocusArchiveResp,
   FocusListResp,
@@ -312,6 +313,22 @@ export class HubApiClient {
     if (end) params.set("end", end);
     const qs = params.toString();
     return this.request<TrackSummary>(`/api/v1/tracking/performance${qs ? `?${qs}` : ""}`);
+  }
+
+  getBacktestSummary(opts?: {
+    start?: string;
+    end?: string;
+    costBps?: number;
+    signal?: AbortSignal;
+  }): Promise<BacktestSummary> {
+    const params = new URLSearchParams();
+    if (opts?.start) params.set("start", opts.start);
+    if (opts?.end) params.set("end", opts.end);
+    if (opts?.costBps !== undefined) params.set("cost_bps", String(opts.costBps));
+    const qs = params.toString();
+    return this.request<BacktestSummary>(`/api/v1/backtest/summary${qs ? `?${qs}` : ""}`, {
+      signal: opts?.signal,
+    });
   }
 
   triggerCollectorRefresh(): Promise<{ status: string; trade_date: string; overview: MarketOverview }> {

@@ -807,6 +807,270 @@ function createMockServer() {
     if (pathname === "/api/v1/worker/status") {
       return sendJson({ running: false, last_status: "idle" });
     }
+    if (pathname === "/api/v1/recommendations/dates") {
+      return sendJson([D1, D2]);
+    }
+    if (pathname === "/api/v1/recommendations/today") {
+      return sendJson({
+        trade_date: D1,
+        recommendations: [
+          {
+            trade_date: D1,
+            stock_code: "000001",
+            stock_name: "LIVE_STOCK_A",
+            reason: "换手充分，封板稳健",
+            risk: "注意板块分歧",
+            model_prob: 0.782,
+            rank: 1,
+          },
+        ],
+      });
+    }
+    if (pathname === "/api/v1/predictions/top") {
+      return sendJson({
+        trade_date: D1,
+        top_predictions: [
+          {
+            trade_date: D1,
+            rank: 1,
+            stock_code: "000001",
+            stock_name: "LIVE_STOCK_A",
+            limit_up_prob: 0.782,
+            model_version: "20261218",
+          },
+        ],
+      });
+    }
+    if (pathname === "/api/v1/tracking/performance") {
+      return sendJson({
+        total: 2,
+        evaluated: 2,
+        hits: 1,
+        hit_rate: 0.5,
+        avg_max_return: 8.0,
+        avg_close_return: 4.5,
+        buyable_count: 1,
+        unbuyable_count: 1,
+        avg_open_max_return: 6.0,
+        avg_open_close_return: 3.2,
+        start_date: D2,
+        end_date: D1,
+        details: [
+          {
+            rec_date: D1,
+            track_date: EFF_DATE,
+            stock_code: "000001",
+            stock_name: "LIVE_STOCK_A",
+            open_price: 10.0,
+            high_price: 10.6,
+            close_price: 10.32,
+            low_price: 9.9,
+            max_return: 6.0,
+            close_return: 3.2,
+            open_max_return: 6.0,
+            open_close_return: 3.2,
+            is_buyable: 1,
+            buyability_reason: "buyable",
+            is_hit: 0,
+            rec_rank: 1,
+          },
+          {
+            rec_date: D2,
+            track_date: D1,
+            stock_code: "000002",
+            stock_name: "LIVE_STOCK_B",
+            open_price: 11.0,
+            high_price: 11.0,
+            close_price: 11.0,
+            low_price: 11.0,
+            max_return: 10.0,
+            close_return: 10.0,
+            open_max_return: null,
+            open_close_return: null,
+            is_buyable: 0,
+            buyability_reason: "t1_one_word_limit_up",
+            is_hit: 1,
+            rec_rank: 1,
+          },
+        ],
+      });
+    }
+    if (pathname === "/api/v1/backtest/summary") {
+      const bps = Number(url.searchParams.get("cost_bps") || "0");
+      const fee = bps / 100;
+      const llmCum = Number((5.2 - fee * 3).toFixed(2));
+      const mCum = Number((2.8 - fee * 3).toFixed(2));
+      const diffCum = Number((llmCum - mCum).toFixed(2));
+      return sendJson({
+        start_date: "2026-12-08",
+        end_date: D1,
+        cost_bps: bps,
+        total_days: 3,
+        strategies: [
+          {
+            strategy: "llm",
+            label: "LLM 精选",
+            trading_days: 3,
+            active_days: 3,
+            cash_days: 0,
+            total_picks: 6,
+            buyable_picks: 5,
+            unbuyable_picks: 1,
+            hit_count: 2,
+            evaluated_hit_count: 6,
+            hit_rate: 0.3333,
+            final_nav: Number((1 + llmCum / 100).toFixed(4)),
+            cumulative_return_pct: llmCum,
+            max_drawdown_pct: Number((-1.8 - fee).toFixed(2)),
+            win_rate: 0.6667,
+            profit_loss_ratio: 1.85,
+            avg_daily_return_pct: Number((llmCum / 3).toFixed(2)),
+            excess_vs_limit_up_pct: Number((llmCum - 1.4).toFixed(2)),
+            excess_vs_csi300_pct: Number((llmCum - 0.6).toFixed(2)),
+          },
+          {
+            strategy: "model_top3_filtered",
+            label: "纯模型 Top-3 (可买过滤)",
+            trading_days: 3,
+            active_days: 3,
+            cash_days: 0,
+            total_picks: 9,
+            buyable_picks: 8,
+            unbuyable_picks: 1,
+            hit_count: 2,
+            evaluated_hit_count: 9,
+            hit_rate: 0.2222,
+            final_nav: Number((1 + mCum / 100).toFixed(4)),
+            cumulative_return_pct: mCum,
+            max_drawdown_pct: -2.4,
+            win_rate: 0.6667,
+            profit_loss_ratio: 1.35,
+            avg_daily_return_pct: Number((mCum / 3).toFixed(2)),
+            excess_vs_limit_up_pct: Number((mCum - 1.4).toFixed(2)),
+            excess_vs_csi300_pct: Number((mCum - 0.6).toFixed(2)),
+          },
+          {
+            strategy: "benchmark_limit_up",
+            label: "全买涨停池基准",
+            trading_days: 3,
+            active_days: 3,
+            cash_days: 0,
+            total_picks: 90,
+            buyable_picks: 75,
+            unbuyable_picks: 15,
+            hit_count: 20,
+            evaluated_hit_count: 90,
+            hit_rate: 0.2222,
+            final_nav: 1.014,
+            cumulative_return_pct: 1.4,
+            max_drawdown_pct: -1.5,
+            win_rate: 0.6667,
+            profit_loss_ratio: 1.1,
+            avg_daily_return_pct: 0.46,
+            excess_vs_limit_up_pct: null,
+            excess_vs_csi300_pct: 0.8,
+          },
+          {
+            strategy: "benchmark_csi300",
+            label: "沪深 300 基准",
+            trading_days: 3,
+            active_days: 3,
+            cash_days: 0,
+            total_picks: 3,
+            buyable_picks: 3,
+            unbuyable_picks: 0,
+            hit_count: 0,
+            evaluated_hit_count: 0,
+            hit_rate: null,
+            final_nav: 1.006,
+            cumulative_return_pct: 0.6,
+            max_drawdown_pct: -0.7,
+            win_rate: 0.6667,
+            profit_loss_ratio: 1.2,
+            avg_daily_return_pct: 0.2,
+            excess_vs_limit_up_pct: -0.8,
+            excess_vs_csi300_pct: null,
+          },
+        ],
+        ab_comparison: {
+          llm_vs_model_top3_filtered: {
+            baseline_strategy: "model_top3_filtered",
+            overlap_days: 3,
+            llm_cumulative_return_pct: llmCum,
+            baseline_cumulative_return_pct: mCum,
+            cumulative_return_diff_pct: diffCum,
+            avg_daily_return_diff_pct: 0.8,
+            win_rate_diff: 0.0,
+            hit_rate_diff: 0.1111,
+            max_drawdown_diff_pct: 0.6,
+          },
+          llm_vs_model_top3_raw: {
+            baseline_strategy: "model_top3_raw",
+            overlap_days: 3,
+            llm_cumulative_return_pct: llmCum,
+            baseline_cumulative_return_pct: Number((mCum - 0.5).toFixed(2)),
+            cumulative_return_diff_pct: Number((diffCum + 0.5).toFixed(2)),
+            avg_daily_return_diff_pct: 0.96,
+            win_rate_diff: 0.0,
+            hit_rate_diff: 0.1111,
+            max_drawdown_diff_pct: 0.9,
+          },
+        },
+        points: [
+          {
+            rec_date: "2026-12-08",
+            track_date: "2026-12-09",
+            llm_nav: Number((1.03 - fee / 100).toFixed(4)),
+            llm_return: Number((3.0 - fee).toFixed(2)),
+            llm_buyable: 2,
+            llm_unbuyable: 0,
+            model_top3_nav: 1.015,
+            model_top3_return: 1.5,
+            model_top3_buyable: 3,
+            model_top3_raw_nav: 1.01,
+            model_top3_raw_return: 1.0,
+            limit_up_nav: 1.01,
+            limit_up_return: 1.0,
+            csi300_nav: 1.004,
+            csi300_return: 0.4,
+          },
+          {
+            rec_date: D2,
+            track_date: D1,
+            llm_nav: Number((1.011 - (fee * 2) / 100).toFixed(4)),
+            llm_return: Number((-1.8 - fee).toFixed(2)),
+            llm_buyable: 2,
+            llm_unbuyable: 0,
+            model_top3_nav: 0.992,
+            model_top3_return: -2.26,
+            model_top3_buyable: 2,
+            model_top3_raw_nav: 0.988,
+            model_top3_raw_return: -2.17,
+            limit_up_nav: 0.996,
+            limit_up_return: -1.38,
+            csi300_nav: 0.998,
+            csi300_return: -0.6,
+          },
+          {
+            rec_date: D1,
+            track_date: EFF_DATE,
+            llm_nav: Number((1 + llmCum / 100).toFixed(4)),
+            llm_return: Number((4.0 - fee).toFixed(2)),
+            llm_buyable: 1,
+            llm_unbuyable: 1,
+            model_top3_nav: Number((1 + mCum / 100).toFixed(4)),
+            model_top3_return: 3.62,
+            model_top3_buyable: 3,
+            model_top3_raw_nav: Number((1 + (mCum - 0.5) / 100).toFixed(4)),
+            model_top3_raw_return: 3.54,
+            limit_up_nav: 1.014,
+            limit_up_return: 1.8,
+            csi300_nav: 1.006,
+            csi300_return: 0.8,
+          },
+        ],
+      });
+    }
 
     // Static client assets / SPA fallback
     let rel = decodeURIComponent(pathname);
@@ -1247,10 +1511,10 @@ async function main() {
     const wsLogBeforeS2 = state.wsLog.length;
     await setDateInput(D1);
     await waitExpr(
-      "replay D1 focus archive rendered",
+      "replay D1 focus archive and overview rendered",
       `document.querySelector('.top-date-input')?.value === ${JSON.stringify(
         D1
-      )} && document.body.innerText.includes('09:45:00') && document.body.innerText.includes('6.18') && document.body.innerText.includes('复盘 ${D1}')`
+      )} && document.body.innerText.includes('09:45:00') && document.body.innerText.includes('6.18') && document.body.innerText.includes('复盘 ${D1}') && document.body.innerText.includes('HIST_D1_INDEX')`
     );
     await waitUntil(
       "focus WS unsubscribed in replay mode",
@@ -1580,6 +1844,53 @@ async function main() {
     pass(
       "R2-6",
       "replay sentiment edge: 0.0->0.0/冰点, null->—/暂无数据 with missing reasons and distribution placeholder"
+    );
+
+    // ---------------------------------------------------------------------
+    // Scenario B1: Recommender 4-curve backtest + A/B KPIs + cost_bps toggle
+    // ---------------------------------------------------------------------
+    console.log("---- Scenario B1: Recommender backtest 4-curve & cost toggle ----");
+    await clickButtonByText("荐股");
+    await waitUntil(
+      "backtest summary cost_bps=0 requested",
+      () => state.requestLog.some((r) => r.path === "/api/v1/backtest/summary" && r.search.includes("cost_bps=0")),
+      6000,
+      50
+    );
+    await waitExpr(
+      "backtest chart canvas and KPI metrics rendered",
+      `Boolean(document.querySelector('[data-testid="bt-chart-body"] canvas')) && document.body.innerText.includes('+5.20%') && document.body.innerText.includes('+2.40%')`
+    );
+    const kpiBefore = String(
+      await evaluate("document.querySelector('[data-testid=\"bt-kpi-strip\"]')?.innerText || ''")
+    );
+    assert(
+      kpiBefore.includes("+5.20%") && kpiBefore.includes("+2.40%") && kpiBefore.includes("费率 0%"),
+      `B1: unexpected 0bps KPI strip: ${kpiBefore}`
+    );
+    await evaluate(`document.querySelector('[data-testid="bt-cost-15"]')?.click()`);
+    await waitUntil(
+      "backtest summary cost_bps=15 requested",
+      () => state.requestLog.some((r) => r.path === "/api/v1/backtest/summary" && r.search.includes("cost_bps=15")),
+      6000,
+      50
+    );
+    await waitExpr(
+      "backtest KPI updated to 15bps cost",
+      `document.body.innerText.includes('+4.75%') && document.body.innerText.includes('费率 0.15%')`
+    );
+    await clickButtonByText("T+1 跟踪明细");
+    await waitExpr(
+      "tracking table shows open-to-close return and one-word unbuyable badge",
+      `document.body.innerText.includes('一字不可买') && document.body.innerText.includes('+3.20%')`
+    );
+    assert(
+      consoleErrors.length === 0,
+      `B1: uncaught browser errors on Recommender page: ${JSON.stringify(consoleErrors)}`
+    );
+    pass(
+      "B1",
+      "Recommender 4-curve backtest & A/B KPIs rendered; 0% -> 0.15% cost_bps toggle re-fetched and updated (+5.20% -> +4.75%); T+1 open-to-close & unbuyable column verified with zero browser errors"
     );
 
     console.log("\nALL REPLAY ISOLATION SCENARIOS PASSED");
