@@ -181,26 +181,26 @@ func (s *mockTDXServer) handleConn(conn net.Conn) {
 }
 
 func (s *mockTDXServer) readRequest(conn net.Conn) (string, any, error) {
-	head := make([]byte, 3)
+	head := make([]byte, 12)
 	if _, err := io.ReadFull(conn, head); err != nil {
 		return "", nil, err
 	}
 	if head[0] != 0x0c {
 		return "", nil, fmt.Errorf("unexpected tdx packet start %#x", head[0])
 	}
-	switch head[2] {
-	case 0x18:
-		total := 13
-		if head[1] == 0x03 {
-			total = 42
-		}
-		rest := make([]byte, total-3)
-		if _, err := io.ReadFull(conn, rest); err != nil {
-			return "", nil, err
+	cmd := binary.LittleEndian.Uint16(head[10:12])
+	switch cmd {
+	case 0x000d, 0x0fdb:
+		bodyLen := int(binary.LittleEndian.Uint16(head[6:8])) - 2
+		if bodyLen > 0 {
+			rest := make([]byte, bodyLen)
+			if _, err := io.ReadFull(conn, rest); err != nil {
+				return "", nil, err
+			}
 		}
 		return "setup", nil, nil
-	case 0x20:
-		rest := make([]byte, 19)
+	case 0x053e:
+		rest := make([]byte, 10)
 		if _, err := io.ReadFull(conn, rest); err != nil {
 			return "", nil, err
 		}
@@ -219,8 +219,8 @@ func (s *mockTDXServer) readRequest(conn net.Conn) (string, any, error) {
 			})
 		}
 		return "quotes", secs, nil
-	case 0x08:
-		rest := make([]byte, 21)
+	case 0x0fc5:
+		rest := make([]byte, 12)
 		if _, err := io.ReadFull(conn, rest); err != nil {
 			return "", nil, err
 		}
@@ -232,7 +232,7 @@ func (s *mockTDXServer) readRequest(conn net.Conn) (string, any, error) {
 			Count:  binary.LittleEndian.Uint16(req[22:24]),
 		}, nil
 	default:
-		return "", nil, fmt.Errorf("unknown tdx request prefix %x", head)
+		return "", nil, fmt.Errorf("unknown tdx request cmd %#04x header=%x", cmd, head)
 	}
 }
 
@@ -524,8 +524,8 @@ func almostEqual(a, b, tol float64) bool {
 func TestTDXCodecAndMockServerT1(t *testing.T) {
 	// Setup frames sanity.
 	setups := TDXSetupPackets()
-	if len(setups) != 3 || len(setups[0]) != 13 || len(setups[1]) != 13 || len(setups[2]) != 42 {
-		t.Fatalf("unexpected setup packets: lengths %d/%d/%d", len(setups[0]), len(setups[1]), len(setups[2]))
+	if len(setups) != 1 || len(setups[0]) != 13 || setups[0][5] != 0x01 {
+		t.Fatalf("unexpected setup packets: %x", setups)
 	}
 
 	// Signed varint roundtrip.
@@ -551,7 +551,7 @@ func TestTDXCodecAndMockServerT1(t *testing.T) {
 	if err != nil || len(req) != 22+2*7 {
 		t.Fatalf("quote request build: len=%d err=%v", len(req), err)
 	}
-	if binary.LittleEndian.Uint16(req[0:2]) != 0x010c || binary.LittleEndian.Uint32(req[10:14]) != 0x0005053e {
+	if req[0] != 0x0c || req[5] != 0x01 || binary.LittleEndian.Uint32(req[10:14]) != 0x0005053e {
 		t.Fatalf("unexpected quote request header: %x", req[:22])
 	}
 	tickReq, err := BuildGetTransactionDataRequest(TDXMarketSZ, "000001", 0, 200)

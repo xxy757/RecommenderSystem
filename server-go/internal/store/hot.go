@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stockadvisor/server-go/internal/calendar"
 	"github.com/stockadvisor/server-go/internal/model"
 )
 
@@ -162,7 +163,7 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	now := time.Now()
+	now := time.Now().In(calendar.ShanghaiLoc)
 	nowStr := now.Format("15:04:05")
 	if deltaAlertYuan <= 0 {
 		deltaAlertYuan = 5_000_000
@@ -170,6 +171,26 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 
 	var generated []model.AlertEvent
 	for _, q := range quotes {
+		if prev, existed := h.quotes[q.Code]; existed {
+			if q.Name == "" && prev.Name != "" {
+				q.Name = prev.Name
+			}
+			if q.FloatMarketCapYuan <= 0 && prev.FloatMarketCapYuan > 0 {
+				q.FloatMarketCapYuan = prev.FloatMarketCapYuan
+			}
+			if q.TotalMarketCapYuan <= 0 && prev.TotalMarketCapYuan > 0 {
+				q.TotalMarketCapYuan = prev.TotalMarketCapYuan
+			}
+			if q.TurnoverRate <= 0 && prev.TurnoverRate > 0 {
+				q.TurnoverRate = prev.TurnoverRate
+			}
+			if q.LimitUpPrice <= 0 && prev.LimitUpPrice > 0 {
+				q.LimitUpPrice = prev.LimitUpPrice
+			}
+			if q.LimitDownPrice <= 0 && prev.LimitDownPrice > 0 {
+				q.LimitDownPrice = prev.LimitDownPrice
+			}
+		}
 		if mf, ok := h.moneyFlow[q.Code]; ok {
 			applyMoneyFlow(&q, mf[0], mf[1])
 		} else {
@@ -477,7 +498,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	now := time.Now()
+	now := time.Now().In(calendar.ShanghaiLoc)
 	fs, ok := h.focus[code]
 	if !ok {
 		fs = &model.FocusStockState{Code: code, Tags: []string{"adhoc"}}
@@ -485,6 +506,26 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 	}
 	if q != nil {
 		qCopy := *q
+		if prev, existed := h.quotes[code]; existed {
+			if qCopy.Name == "" && prev.Name != "" {
+				qCopy.Name = prev.Name
+			}
+			if qCopy.FloatMarketCapYuan <= 0 && prev.FloatMarketCapYuan > 0 {
+				qCopy.FloatMarketCapYuan = prev.FloatMarketCapYuan
+			}
+			if qCopy.TotalMarketCapYuan <= 0 && prev.TotalMarketCapYuan > 0 {
+				qCopy.TotalMarketCapYuan = prev.TotalMarketCapYuan
+			}
+			if qCopy.TurnoverRate <= 0 && prev.TurnoverRate > 0 {
+				qCopy.TurnoverRate = prev.TurnoverRate
+			}
+			if qCopy.LimitUpPrice <= 0 && prev.LimitUpPrice > 0 {
+				qCopy.LimitUpPrice = prev.LimitUpPrice
+			}
+			if qCopy.LimitDownPrice <= 0 && prev.LimitDownPrice > 0 {
+				qCopy.LimitDownPrice = prev.LimitDownPrice
+			}
+		}
 		fs.Quote = &qCopy
 		if q.Name != "" {
 			fs.Name = q.Name

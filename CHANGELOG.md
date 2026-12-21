@@ -1,0 +1,69 @@
+# Changelog
+
+本文件按 [Semantic Versioning](https://semver.org/) 与 Git 附注标签（Annotated Tag）记录 StockAdvisor 的版本演进、对应 Linear 票据、架构防漂移门禁版本、重要契约变化与已知限制。
+
+---
+
+## [v0.3.0] - 2026-12-21
+
+**主题**：数据源抗断连（TDX TCP 备源）、千股监控池容量核验与量化实盘口径收口（Batch 4）
+
+### 新增与改进
+- **通达信 TCP 二进制备源与自动 Failover（[XUE-16](https://linear.app/xxxue/issue/XUE-16)）**
+  - 新增纯 Go 协议编解码与适配器 `server-go/internal/provider/{tdx_codec.go,tdx.go,failover.go}`，支持现代单帧握手（`0x000d` / `Control=0x01`）、zlib 解压、五档盘口（`0x053e`）、大盘指数与分页分笔成交（`0x0fc5`），惰性建连不阻塞启动。
+  - 支持 `SelectFastestHost` 并行测速择优与断线自动切节点；`FailoverQuoteProvider` / `FailoverHubProvider` 支持 `HUB_TDX_MODE=off|auto|tdx_only`（默认 `auto`），主源失败或熔断时自动无感切 TDX；新增 `-tdx-smoke` 实盘探针。
+  - `HotStore` 在备源行情缺股票名称/流通市值/涨跌停价时自动保留已有元数据，防止切换时画面字段闪烁。
+- **千股监控池容量压测与覆盖率遥测（[XUE-27](https://linear.app/xxxue/issue/XUE-27)）**
+  - 新增 `server-go/internal/model/capacity.go`、`server-go/internal/store/capacity.go` 与零副作用只读接口 `GET /api/v1/system/coverage`，严格区分轮询成功率、五档在池分母覆盖率（99% 目标标明 `provisional`）与无独立真值分笔状态（`unverified_no_ground_truth`）。
+  - 泛化 `Collector.ProviderHealths()`，自动汇聚主备源 `DetailHealths()`。
+  - 新增离线压测 CLI `server-go/cmd/capbench`，实测 **1,000 / 1,700 / 4,600** 三档合成规模（峰值堆内存 `10.72 MB`、盘后归档 `479 ms`、SQLite `12.5 MB`）。
+- **T+1 开盘买入可实现收益与统一涨停阈值（[XUE-18](https://linear.app/xxxue/issue/XUE-18)）**
+  - 将板块涨停阈值表抽离至 `app/config.py:LIMIT_UP_THRESHOLDS`（支持环境变量覆盖）。
+  - `track_results` 及追踪 API 新增 `low_price`、`open_max_return`、`open_close_return`、`is_buyable`、`buyability_reason` 与 `buyable_count` / `unbuyable_count` / `avg_open_*_return`，准确识别 T+1 一字涨停不可买并从可实现均收益中剔除，保留既有 `max_return`/`close_return`/`is_hit` 口径不变。
+  - `app/models/database.py:init_db` 新增通用幂等列迁移 `_ensure_sqlite_columns`，存量 SQLite 库无损升级。
+- **候选池可成交性硬过滤与无泄漏概率重校准（[XUE-19](https://linear.app/xxxue/issue/XUE-19)）**
+  - 新增 `app/services/tradability_filter.py`，送入 LLM 前硬剔除全天一字板及高封单/流通比标的，保留换手板并分级标注（`高/中/低`），在 `LLMService.recommend` 中增加防幻觉门卫拦截被剔除代码。
+  - 新增 `app/ml/calibrator.py`（Platt / Isotonic 校准与 Brier / ECE / 校准斜率评估），训练保留 `scale_pos_weight`，校准器严格仅在 `early_stop` 段拟合（零 holdout 泄漏），随 `save_model` 写入向后兼容 sidecar `calibrator_YYYYMMDD.pkl`；预测与 API 明确区分 `limit_up_prob`（校准概率）、`raw_score` 与 `calibration_method`。
+
+### 缺陷修复
+- **修复容器 UTC 时区导致封单轨迹/异动时间慢 8 小时**：[hot.go](server-go/internal/store/hot.go) 统一使用 `calendar.ShanghaiLoc` 格式化 `15:04:05`，并在 [deploy/docker-compose.yml](deploy/docker-compose.yml) 显式设置 `TZ=Asia/Shanghai`。
+
+### 架构与验收
+- 架构防漂移门禁升级至 **`2026-12-21.4`**（`violation=0, governance=0, unable=0, info=0, debt=16, runtime.ok=True`）。
+- Python `pytest` **235 passed**；Go 全 10 包 `go test -race ./...` + `go vet ./...` 全绿；实盘 `-tdx-smoke` 实测联通（39ms 择优，19ms 拉回真实五档与 200 条分笔）。
+- OpenSpec 验收记录：[openspec/changes/stabilize-hub-and-quant-filters/verification.md](openspec/changes/stabilize-hub-and-quant-filters/verification.md)。
+
+### 已知限制
+- `XUE-27` 已完成离线三档压测与线上覆盖率遥测接入，仍需在 `voice-screen` 连续实盘运行 3 个完整交易日完成实盘覆盖率验收。
+- `⌘5 AI 选股推荐` 页在方案 A 下等待本地 Mac 跑完 `run_pipeline.py --from-hub` 后的纯结果表回传闭环。
+
+---
+
+## [v0.2.0] - 2026-12-21
+
+**主题**：数据底座分层重构、架构防漂移门禁、macOS 桌面客户端与方案 A 加密部署（Batch 1–3，基线提交 `8ef8985`）
+
+### 新增与改进
+- **架构防漂移门禁与标签审计（Batch 1 · XUE-23 / XUE-24）**
+  - 建立 G1–G6 自动化架构检查器（`tools/architecture/check.py`），覆盖 Go / Python / TypeScript 依赖方向、数据表与文件写入权、契约快照、时序规则与运行时 SQLite 权限探针。
+  - 完成 3,191 条样本 T+1 标签只读审计与逐股核对页面。
+- **版本化快照发布、日历对齐与三段式时序训练（Batch 2 · XUE-25 / XUE-24 / XUE-17）**
+  - 实现快照质量判定（区分 `complete`/`partial`/`failed` 与合法空池、资金流 `NULL` 与真实 `0`）、版本发布与显式回退。
+  - 接入交易所日历 `market_calendar.py`、候选标签版本切换及 70/10/20 三段式跨段清洗训练，严格禁止预测加载未来模型。
+- **单调度收口、独立纯指标与复盘彻底隔离（Batch 3 · XUE-15 / XUE-26 / XUE-28）**
+  - `hub_stock_universe` 持久化全市场 5,587 只股票代码表，容器重启 36ms 秒级恢复；Python `--from-hub` 零 AKShare 复用中台数据；关闭 FastAPI 内置调度并废弃旧 `scheduler.py`。
+  - 抽离纯计算指标层 Go `internal/indicators` 与 Python `app/indicators`（`market.sentiment.v2` 默认区分 `null` 与真实 `0.0/冰点`，`focus.rolling.v1` 跨端可配置统一，永久清零 `store -> provider` 旧债）。
+  - 前后端严格隔离实时与历史复盘状态（`reqSeq` + `AbortController` + 只读零副作用），通过真 Chrome CDP 6/6 场景 E2E。
+- **macOS Tauri v2 桌面客户端与方案 A 加密部署**
+  - `client-macos/` 五大工作台上线，Bearer Token 托管至 macOS Keychain。
+  - 完成 `voice-screen`（4C8G Rocky Linux 10）方案 A 加密部署：`garble` 混淆无 Shell `FROM scratch` 镜像、12GB LUKS2 加密卷、fail-closed 配置、轮转 JSON 日志、盘后 WAL 热备与 SSH 隧道运维脚本 `deploy/`。
+
+### 架构与验收
+- 架构防漂移门禁版本：**`2026-12-21.3`**（`violation=0, debt=16`）；Python 211 passed；Go 全包 `-race` 通过。
+
+---
+
+## [v0.1.0] - 2026-12-09
+
+**主题**：早期原型基线
+- Python 盘后涨停板 LightGBM + DeepSeek 8 步推荐流水线与基础 Go 数据中台原型。

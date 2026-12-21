@@ -151,6 +151,7 @@ RecommenderSystem/
 
 ## 五、关键文档索引
 
+- 版本发布记录：[CHANGELOG.md](CHANGELOG.md)
 - 整体架构设计与审查：[docs/architecture.md](docs/architecture.md) · [D1 架构阅读版](openspec/changes/define-stockadvisor-architecture/overview.html)
 - 整改与迭代总览：[docs/TODO/00-README.md](docs/TODO/00-README.md) · [Linear 项目大纲 XUE-22](https://linear.app/xxxue/issue/XUE-22)
 - 方案 A 加密容器运维手册：[deploy/README.md](deploy/README.md)
@@ -159,3 +160,4 @@ RecommenderSystem/
   - 第一批（XUE-23/24 架构门禁与标签审计）：[verification.md](openspec/changes/enforce-boundaries-audit-labels/verification.md)
   - 第二批（XUE-25/24/17 快照发布与时序训练）：[verification.md](openspec/changes/publish-snapshots-and-align-training/verification.md)
   - 第三批（XUE-15/26/28 单调度、独立指标与复盘隔离）：[verification.md](openspec/changes/unify-hub-indicators-replay/verification.md)
+  - 第四批（XUE-16/27/18/19 TDX 备源、千股压测与量化实盘口径）：[verification.md](openspec/changes/stabilize-hub-and-quant-filters/verification.md)

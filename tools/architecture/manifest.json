@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-21.3",
+  "version": "2026-12-21.4",
   "spec_path": "openspec/changes/enforce-boundaries-audit-labels/specs/architecture-checks/spec.md",
   "tickets": {
     "XUE-22": {
@@ -14,9 +14,21 @@
       "url": "https://linear.app/xxxue/issue/XUE-15",
       "role": "single orchestration entry"
     },
+    "XUE-16": {
+      "url": "https://linear.app/xxxue/issue/XUE-16",
+      "role": "TDX TCP backup provider and automatic failover"
+    },
     "XUE-17": {
       "url": "https://linear.app/xxxue/issue/XUE-17",
       "role": "model time and sample boundaries"
+    },
+    "XUE-18": {
+      "url": "https://linear.app/xxxue/issue/XUE-18",
+      "role": "T+1 open-price buy return, buyability flag, and configurable limit-up thresholds"
+    },
+    "XUE-19": {
+      "url": "https://linear.app/xxxue/issue/XUE-19",
+      "role": "tradability hard filter and leak-free probability calibration"
     },
     "XUE-24": {
       "url": "https://linear.app/xxxue/issue/XUE-24",
@@ -1309,6 +1321,13 @@
       "domain": "runtime_logs",
       "ticket": "XUE-15",
       "exit": "bounded size-based rotation for structured operational logs"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/cmd/capbench:runBenchmark",
+      "domain": "benchmark_temp_cleanup",
+      "ticket": "XUE-27",
+      "exit": "offline capacity benchmark removes only its own os.MkdirTemp directory"
     },
     {
       "analyzer": "go",

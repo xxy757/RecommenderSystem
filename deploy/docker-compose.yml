@@ -2,6 +2,8 @@ services:
   svc-hub:
     image: svc-hub:latest
     container_name: svc-hub
+    environment:
+      - TZ=Asia/Shanghai
     command: ["-config-file", "/data/config/runtime.cfg"]
     ports:
       - "127.0.0.1:18080:8080"

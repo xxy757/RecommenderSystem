@@ -575,9 +575,6 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 		return
 	}
 	if tradeDate != c.hot.TradeDate() {
-		if c.Coverage != nil {
-			c.Coverage.RecordL3QuotePoll(codes, nil, nil, time.Since(started))
-		}
 		return
 	}
 	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, tradeDate) })

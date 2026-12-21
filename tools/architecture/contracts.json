@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "2026-12-21.3",
+  "version": "2026-12-21.4",
   "note": "Reviewed public contract snapshot; no CLI auto-update. Breaking diffs fail the gate.",
   "contracts": {
     "go.const.PoolType.PoolBroken": {
@@ -94,6 +94,268 @@
         "TradeDate": {
           "tag": "json:\"trade_date\"",
           "type": "string"
+        }
+      }
+    },
+    "go.model.ArchiveTelemetry": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "LastDurationMs": {
+          "tag": "json:\"last_duration_ms\"",
+          "type": "float64"
+        },
+        "LastError": {
+          "tag": "json:\"last_error,omitempty\"",
+          "type": "string"
+        },
+        "LastFocusCount": {
+          "tag": "json:\"last_focus_count\"",
+          "type": "int"
+        },
+        "LastMissingTicks": {
+          "tag": "json:\"last_missing_ticks\"",
+          "type": "int"
+        },
+        "Runs": {
+          "tag": "json:\"runs\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.CapacityBenchmarkReport": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "GeneratedAt": {
+          "tag": "json:\"generated_at\"",
+          "type": "time.Time"
+        },
+        "GoVersion": {
+          "tag": "json:\"go_version\"",
+          "type": "string"
+        },
+        "NumCPU": {
+          "tag": "json:\"num_cpu\"",
+          "type": "int"
+        },
+        "Recommendations": {
+          "tag": "json:\"recommendations\"",
+          "type": "[]string"
+        },
+        "Tiers": {
+          "tag": "json:\"tiers\"",
+          "type": "[]CapacityTierResult"
+        }
+      }
+    },
+    "go.model.CapacityTierResult": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "ArchiveDurationMs": {
+          "tag": "json:\"archive_duration_ms\"",
+          "type": "float64"
+        },
+        "BooksDirBytes": {
+          "tag": "json:\"books_dir_bytes\"",
+          "type": "int64"
+        },
+        "CPUTimeMs": {
+          "tag": "json:\"cpu_time_ms\"",
+          "type": "float64"
+        },
+        "Coverage": {
+          "tag": "json:\"coverage\"",
+          "type": "CoverageReport"
+        },
+        "HeapAllocMB": {
+          "tag": "json:\"heap_alloc_mb\"",
+          "type": "float64"
+        },
+        "HeapSysMB": {
+          "tag": "json:\"heap_sys_mb\"",
+          "type": "float64"
+        },
+        "L1Cycles": {
+          "tag": "json:\"l1_cycles\"",
+          "type": "int"
+        },
+        "L1LatencyMaxMs": {
+          "tag": "json:\"l1_latency_max_ms\"",
+          "type": "float64"
+        },
+        "L1LatencyP50Ms": {
+          "tag": "json:\"l1_latency_p50_ms\"",
+          "type": "float64"
+        },
+        "L1LatencyP95Ms": {
+          "tag": "json:\"l1_latency_p95_ms\"",
+          "type": "float64"
+        },
+        "L3Cycles": {
+          "tag": "json:\"l3_cycles\"",
+          "type": "int"
+        },
+        "L3LatencyMaxMs": {
+          "tag": "json:\"l3_latency_max_ms\"",
+          "type": "float64"
+        },
+        "L3LatencyP50Ms": {
+          "tag": "json:\"l3_latency_p50_ms\"",
+          "type": "float64"
+        },
+        "L3LatencyP95Ms": {
+          "tag": "json:\"l3_latency_p95_ms\"",
+          "type": "float64"
+        },
+        "Limitations": {
+          "tag": "json:\"limitations\"",
+          "type": "[]string"
+        },
+        "Passed2C2GBudget": {
+          "tag": "json:\"passed_2c2g_budget\"",
+          "type": "bool"
+        },
+        "Passed4C8GBudget": {
+          "tag": "json:\"passed_4c8g_budget\"",
+          "type": "bool"
+        },
+        "SQLiteBytes": {
+          "tag": "json:\"sqlite_bytes\"",
+          "type": "int64"
+        },
+        "TierStocks": {
+          "tag": "json:\"tier_stocks\"",
+          "type": "int"
+        },
+        "TotalAllocMB": {
+          "tag": "json:\"total_alloc_mb\"",
+          "type": "float64"
+        },
+        "UniverseSize": {
+          "tag": "json:\"universe_size\"",
+          "type": "int"
+        }
+      }
+    },
+    "go.model.CoverageReport": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "ActiveFocusCount": {
+          "tag": "json:\"active_focus_count\"",
+          "type": "int"
+        },
+        "Archive": {
+          "tag": "json:\"archive\"",
+          "type": "ArchiveTelemetry"
+        },
+        "GeneratedAt": {
+          "tag": "json:\"generated_at\"",
+          "type": "time.Time"
+        },
+        "L1PollAttempts": {
+          "tag": "json:\"l1_poll_attempts\"",
+          "type": "int"
+        },
+        "L1PollSuccessRate": {
+          "tag": "json:\"l1_poll_success_rate\"",
+          "type": "float64"
+        },
+        "L1PollSuccesses": {
+          "tag": "json:\"l1_poll_successes\"",
+          "type": "int"
+        },
+        "L3PollAttempts": {
+          "tag": "json:\"l3_poll_attempts\"",
+          "type": "int"
+        },
+        "L3PollSuccessRate": {
+          "tag": "json:\"l3_poll_success_rate\"",
+          "type": "float64"
+        },
+        "L3PollSuccesses": {
+          "tag": "json:\"l3_poll_successes\"",
+          "type": "int"
+        },
+        "QuoteCoveragePct": {
+          "tag": "json:\"quote_coverage_pct\"",
+          "type": "float64"
+        },
+        "QuoteExpectedSamples": {
+          "tag": "json:\"quote_expected_samples\"",
+          "type": "int"
+        },
+        "QuoteObservedSamples": {
+          "tag": "json:\"quote_observed_samples\"",
+          "type": "int"
+        },
+        "QuoteTarget": {
+          "tag": "json:\"quote_target\"",
+          "type": "CoverageTarget"
+        },
+        "TickAttempts": {
+          "tag": "json:\"tick_attempts\"",
+          "type": "int"
+        },
+        "TickCompletenessNote": {
+          "tag": "json:\"tick_completeness_note\"",
+          "type": "string"
+        },
+        "TickCompletenessStatus": {
+          "tag": "json:\"tick_completeness_status\"",
+          "type": "string"
+        },
+        "TickErrors": {
+          "tag": "json:\"tick_errors\"",
+          "type": "int"
+        },
+        "TickRowsSaved": {
+          "tag": "json:\"tick_rows_saved\"",
+          "type": "int"
+        },
+        "TickSuccesses": {
+          "tag": "json:\"tick_successes\"",
+          "type": "int"
+        },
+        "TopGaps": {
+          "tag": "json:\"top_gaps\"",
+          "type": "[]StockCoverageGap"
+        },
+        "TotalGapStocks": {
+          "tag": "json:\"total_gap_stocks\"",
+          "type": "int"
+        },
+        "TradeDate": {
+          "tag": "json:\"trade_date\"",
+          "type": "string"
+        }
+      }
+    },
+    "go.model.CoverageTarget": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "Metric": {
+          "tag": "json:\"metric\"",
+          "type": "string"
+        },
+        "Note": {
+          "tag": "json:\"note,omitempty\"",
+          "type": "string"
+        },
+        "Provisional": {
+          "tag": "json:\"provisional\"",
+          "type": "bool"
+        },
+        "TargetPct": {
+          "tag": "json:\"target_pct\"",
+          "type": "float64"
         }
       }
     },
@@ -1513,6 +1775,44 @@
         }
       }
     },
+    "go.model.StockCoverageGap": {
+      "kind": "struct",
+      "file": "server-go/internal/model/capacity.go",
+      "fields": {
+        "Code": {
+          "tag": "json:\"code\"",
+          "type": "string"
+        },
+        "ExpectedQuoteSamples": {
+          "tag": "json:\"expected_quote_samples\"",
+          "type": "int"
+        },
+        "MissingReason": {
+          "tag": "json:\"missing_reason,omitempty\"",
+          "type": "string"
+        },
+        "ObservedQuoteSamples": {
+          "tag": "json:\"observed_quote_samples\"",
+          "type": "int"
+        },
+        "QuoteCoveragePct": {
+          "tag": "json:\"quote_coverage_pct\"",
+          "type": "float64"
+        },
+        "TickAttempts": {
+          "tag": "json:\"tick_attempts\"",
+          "type": "int"
+        },
+        "TickRows": {
+          "tag": "json:\"tick_rows\"",
+          "type": "int"
+        },
+        "TickSuccesses": {
+          "tag": "json:\"tick_successes\"",
+          "type": "int"
+        }
+      }
+    },
     "go.model.StockQuote": {
       "kind": "struct",
       "file": "server-go/internal/model/types.go",
@@ -2054,6 +2354,16 @@
           "nullable": false,
           "primary_key": false
         },
+        "raw_score": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "calibration_method": {
+          "type": "String(32)",
+          "nullable": true,
+          "primary_key": false
+        },
         "model_version": {
           "type": "String(32)",
           "nullable": true,
@@ -2268,6 +2578,11 @@
           "nullable": true,
           "primary_key": false
         },
+        "low_price": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
         "max_return": {
           "type": "Float",
           "nullable": true,
@@ -2275,6 +2590,26 @@
         },
         "close_return": {
           "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_max_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "open_close_return": {
+          "type": "Float",
+          "nullable": true,
+          "primary_key": false
+        },
+        "is_buyable": {
+          "type": "Integer",
+          "nullable": true,
+          "primary_key": false
+        },
+        "buyability_reason": {
+          "type": "String(32)",
           "nullable": true,
           "primary_key": false
         },
@@ -2409,6 +2744,16 @@
           "type": "float",
           "optional": false,
           "required": true
+        },
+        "raw_score": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "calibration_method": {
+          "type": "Optional[str]",
+          "optional": true,
+          "required": false
         }
       }
     },
@@ -2529,6 +2874,16 @@
           "optional": true,
           "required": false
         },
+        "open_price": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "low_price": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
         "max_return": {
           "type": "Optional[float]",
           "optional": true,
@@ -2536,6 +2891,26 @@
         },
         "close_return": {
           "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "open_max_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "open_close_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "is_buyable": {
+          "type": "Optional[int]",
+          "optional": true,
+          "required": false
+        },
+        "buyability_reason": {
+          "type": "Optional[str]",
           "optional": true,
           "required": false
         },
@@ -2574,6 +2949,26 @@
           "type": "float",
           "optional": false,
           "required": true
+        },
+        "buyable_count": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "unbuyable_count": {
+          "type": "int",
+          "optional": false,
+          "required": false
+        },
+        "avg_open_max_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
+        },
+        "avg_open_close_return": {
+          "type": "Optional[float]",
+          "optional": true,
+          "required": false
         },
         "start_date": {
           "type": "date",

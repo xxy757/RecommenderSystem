@@ -346,6 +346,7 @@ func runBenchmark(cfg benchConfig) (model.CapacityBenchmarkReport, error) {
 		if err != nil {
 			return report, fmt.Errorf("create temp dir: %w", err)
 		}
+		defer os.RemoveAll(dir)
 		baseDir = dir
 	}
 	for _, tier := range cfg.Tiers {
