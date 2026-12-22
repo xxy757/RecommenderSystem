@@ -73,7 +73,9 @@ func EvaluateRolling(
 			return
 		}
 		if day > result[code].LastTriggerDate {
-			result[code] = Window(cal, day, reason, rules.Hold)
+			w := Window(cal, day, reason, rules.Hold)
+			w.GainTriggers = result[code].GainTriggers
+			result[code] = w
 		}
 	}
 	for _, sig := range signals {
@@ -120,7 +122,21 @@ func EvaluateRolling(
 			}
 			if (gain-1)*100 >= r.Percent-1e-9 {
 				put(bar.Code, bar.TradeDate, fmt.Sprintf("gain_%dd", r.Days))
-				break
+				// The primary reason can be a touch even when both gains qualify.
+				w := result[bar.Code]
+				hit := model.GainTrigger{GainRule: r, TradeDate: bar.TradeDate}
+				found := false
+				for j, prev := range w.GainTriggers {
+					if prev.GainRule == r {
+						w.GainTriggers[j] = hit
+						found = true
+						break
+					}
+				}
+				if !found {
+					w.GainTriggers = append(w.GainTriggers, hit)
+				}
+				result[bar.Code] = w
 			}
 		}
 	}

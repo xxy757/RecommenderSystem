@@ -32,7 +32,7 @@ const POOL_TABS: Array<{ id: PoolType; label: string }> = [
 ];
 
 export function MarketOverviewPage() {
-  const { api, overview, selectedDate, isReplayMode, settings, jumpToFocusStock, health } = useHub();
+  const { api, tokenLoaded, overview, selectedDate, isReplayMode, settings, jumpToFocusStock, health } = useHub();
 
   const [limitUpPool, setLimitUpPool] = useState<LimitPoolItem[]>([]);
   const [activePoolTab, setActivePoolTab] = useState<PoolType>("limit_up");
@@ -51,6 +51,7 @@ export function MarketOverviewPage() {
 
   // Fetch limit-up pool for Board Ladder
   useEffect(() => {
+    if (!tokenLoaded) return;
     const seq = ++limitUpSeqRef.current;
     const controller = new AbortController();
     setLimitUpPool([]);
@@ -67,10 +68,11 @@ export function MarketOverviewPage() {
     return () => {
       controller.abort();
     };
-  }, [api, reqDate, poolRefreshKey]);
+  }, [api, tokenLoaded, reqDate, poolRefreshKey]);
 
   // Fetch active pool tab
   useEffect(() => {
+    if (!tokenLoaded) return;
     const seq = ++poolSeqRef.current;
     const controller = new AbortController();
     setPoolItems([]);
@@ -92,7 +94,7 @@ export function MarketOverviewPage() {
     return () => {
       controller.abort();
     };
-  }, [api, activePoolTab, reqDate, poolRefreshKey]);
+  }, [api, tokenLoaded, activePoolTab, reqDate, poolRefreshKey]);
 
   // Distribution histogram ECharts option
   const distOption = useMemo<EChartsOption>(() => {

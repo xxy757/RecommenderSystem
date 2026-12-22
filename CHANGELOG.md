@@ -4,6 +4,13 @@
 
 ---
 
+## [v0.4.1] - 2026-12-22
+
+- 修复 WebSocket 广播与断开时的通道竞态，隔离焦点快照，限制采集任务重叠，保留混淆后的崩溃输出。Mac 由 LaunchAgent 管理隧道。
+- 焦点列表和详情展示留池窗口内的累涨标签，支持筛选和查看到期日。阈值按服务端规则展示。
+- [手动同步](deploy/README.md)四张本地结果表的展示列，云端只读显示历史推荐、模型排名、T+1 跟踪和回测。修复首次打开时股票池早于鉴权加载及 KPI 标题截断。
+- [设计](openspec/changes/archive/2026-12-22-publish-hub-results/design.md) · [验收与数据差异](openspec/changes/archive/2026-12-22-publish-hub-results/verification.md)
+
 ## [v0.4.0] - 2026-12-21
 
 **主题**：组合级双基准净值回测与 LLM 终审 vs 纯模型 Top-3 对照实验（[XUE-20](https://linear.app/xxxue/issue/XUE-20)）

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -168,8 +169,8 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     };
   }, [settings.activeProfile]);
 
-  // Keep API client credentials synchronized
-  useEffect(() => {
+  // Child pages fetch data in passive effects after credentials are ready.
+  useLayoutEffect(() => {
     apiRef.current.updateAuth(baseUrl, token);
   }, [baseUrl, token]);
 

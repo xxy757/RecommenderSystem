@@ -22,7 +22,7 @@ echo "==> [1/4] Cross-compiling garble-obfuscated linux/amd64 static binary..."
 (
   cd "$REPO_ROOT/server-go"
   GOTOOLCHAIN="${GARBLE_GOTOOLCHAIN:-local}" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
-    "$GARBLE_BIN" -literals -tiny -seed=random \
+    "$GARBLE_BIN" -literals -seed=random \
     build -trimpath -ldflags="-s -w" -o "$OUT_BIN" ./cmd/server
 )
 chmod 755 "$OUT_BIN"

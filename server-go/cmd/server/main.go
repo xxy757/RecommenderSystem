@@ -96,9 +96,12 @@ func main() {
 	if cfg.HiThinkKey != "" {
 		collector.Universe = provider.HiThink{Key: cfg.HiThinkKey}.FetchUniverse
 	}
-	pyWorker := worker.NewPythonWorker(cfg.PythonBin, cfg.PipelineScript, time.Duration(cfg.WorkerTimeoutMin)*time.Minute)
-	pyWorker.DBPath = cfg.DBPath
-	pyWorker.Gate = cold
+	var pyWorker *worker.PythonWorker
+	if cfg.EnableWorker {
+		pyWorker = worker.NewPythonWorker(cfg.PythonBin, cfg.PipelineScript, time.Duration(cfg.WorkerTimeoutMin)*time.Minute)
+		pyWorker.DBPath = cfg.DBPath
+		pyWorker.Gate = cold
+	}
 	sched := scheduler.New(cfg, cal, hot, cold, collector, pyWorker)
 
 	handler := api.NewHandler(cfg, cal, hot, cold, collector, quoteProv, hubProv, pyWorker, wsHub)

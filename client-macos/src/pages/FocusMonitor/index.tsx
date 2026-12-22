@@ -19,7 +19,17 @@ import { calcMA, fmtPct, fmtPrice, fmtRatioPct, fmtYuan, pctClass } from "../../
 
 echarts.use([CandlestickChart, MarkLineComponent, AxisPointerComponent]);
 
-type FocusFilter = "all" | "limit_up" | "broken" | "watchlist";
+type FocusFilter = "all" | "limit_up" | "broken" | "gain" | "watchlist";
+
+function GainBadges({ stock }: { stock: FocusStockState }) {
+  return stock.gain_triggers?.map((g) => (
+    <span key={g.days} className="badge tech" style={{ padding: "1px 4px", fontSize: 10 }}
+      title={`${g.trade_date} 触发 · ${g.days} 个交易日累计涨幅 ≥ ${g.percent}% · 留池至 ${stock.expires_on ?? "未知"}`}>
+      {g.days}日+{g.percent}%
+    </span>
+  )) ?? null;
+}
+
 type FocusChartTab = "minute" | "kline" | "seal";
 
 const MINUTE_SLOTS: string[] = (() => {
@@ -108,6 +118,8 @@ export function FocusMonitorPage() {
     return focusList.filter((item) => {
       if (filter === "watchlist") {
         if (!wlSet.has(item.code) && !item.tags.includes("watchlist")) return false;
+      } else if (filter === "gain") {
+        if (!item.gain_triggers?.length) return false;
       } else if (filter !== "all") {
         if (!item.tags.includes(filter)) return false;
       }
@@ -983,6 +995,7 @@ export function FocusMonitorPage() {
                 ["all", "全部"],
                 ["limit_up", "涨停"],
                 ["broken", "炸板"],
+                ["gain", "累涨"],
                 ["watchlist", "自选"],
               ] as Array<[FocusFilter, string]>
             ).map(([id, label]) => (
@@ -990,7 +1003,7 @@ export function FocusMonitorPage() {
                 key={id}
                 type="button"
                 className={`seg-btn ${filter === id ? "active" : ""}`}
-                style={{ flex: 1 }}
+                style={{ flex: 1, paddingInline: 2, whiteSpace: "nowrap" }}
                 onClick={() => setFilter(id)}
               >
                 {label}
@@ -1031,8 +1044,9 @@ export function FocusMonitorPage() {
                   onClick={() => setSelectedFocusCode(s.code)}
                 >
                   <div className="focus-row-top">
-                    <span className="focus-row-name">
+                    <span className="focus-row-name" style={{ flexWrap: "wrap" }}>
                       {s.name || s.code}
+                      <GainBadges stock={s} />
                       {isBroken ? (
                         <span className="badge warn" style={{ padding: "1px 5px", fontSize: 10 }}>
                           炸板
@@ -1082,6 +1096,10 @@ export function FocusMonitorPage() {
                   <strong style={{ fontSize: 16 }}>
                     {displayName}
                   </strong>
+                  {merged && <GainBadges stock={merged} />}
+                  {merged?.expires_on && <span className="muted" style={{ fontSize: 11 }}>
+                    留池至 {merged.expires_on}
+                  </span>}
                   <span className="mono muted">
                     {selectedFocusCode}
                     {!isReplayMode && quote?.market ? ` · ${quote.market.toUpperCase()}` : ""}

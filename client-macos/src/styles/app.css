@@ -1026,9 +1026,8 @@ html, body, #root {
 .bt-kpi-label {
   font-size: 10px;
   color: var(--sa-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.25;
 }
 .bt-kpi-value {
   font-size: 12px;

@@ -100,6 +100,10 @@ function makeFocusItem(code, name, price, pct, extra = {}) {
     name,
     industry: "测试行业",
     tags: extra.tags ?? ["limit_up"],
+    ...(name === "LIVE_A" ? {
+      gain_triggers: [{ days: 5, percent: 20, trade_date: EFF_DATE }, { days: 10, percent: 30, trade_date: EFF_DATE }],
+      expires_on: "2027-01-05",
+    } : {}),
     board_height: extra.board_height ?? 2,
     open_count: 1,
     quote: makeQuote(code, name, price, pct, extra.date ?? EFF_DATE),
@@ -1478,6 +1482,12 @@ async function main() {
     );
 
     // ---------------------------------------------------------------------
+    await clickButtonByText("累涨");
+    await waitExpr("gain filter and overlapping hits", `document.querySelectorAll('.focus-row').length === 1 &&
+      ['5日+20%', '10日+30%'].every(x => document.querySelector('.focus-row').innerText.includes(x)) &&
+      document.querySelector('.focus-header-strip')?.innerText.includes('留池至 2027-01-05')`);
+    await clickButtonByText("全部");
+    await waitExpr("reset gain filter", "document.querySelectorAll('.focus-row').length >= 2");
     // Scenario 1: select A -> quickly select B while A response delayed.
     // ---------------------------------------------------------------------
     console.log("---- Scenario 1: live stock A -> B with delayed A response ----");

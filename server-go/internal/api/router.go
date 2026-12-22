@@ -123,7 +123,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, model.SystemHealth{
 		Service:        "StockAdvisor Data Hub (Go)",
-		Version:        "0.2.0",
+		Version:        "0.4.1",
 		Status:         "ok",
 		TradeDate:      s.cal.EffectiveTradeDate(now),
 		Phase:          string(s.cal.Phase(now)),

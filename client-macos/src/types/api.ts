@@ -291,6 +291,10 @@ export interface SealPoint {
 }
 
 export interface FocusStockState {
+  gain_triggers?: { days: number; percent: number; trade_date: string }[];
+  last_trigger_date?: string;
+  trigger_reason?: string;
+  expires_on?: string;
   code: string;
   name: string;
   industry: string;

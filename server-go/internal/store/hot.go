@@ -1033,6 +1033,7 @@ func (h *HotStore) FocusCodes() []string {
 
 func cloneFocusState(fs *model.FocusStockState, includeHistory bool) model.FocusStockState {
 	cp := *fs
+	cp.GainTriggers = append([]model.GainTrigger(nil), fs.GainTriggers...)
 	if len(fs.Tags) > 0 {
 		cp.Tags = append([]string(nil), fs.Tags...)
 	}

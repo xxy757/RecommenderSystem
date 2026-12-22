@@ -257,3 +257,35 @@ func TestGoldenRollingRulesDefaultAndNonDefault(t *testing.T) {
 		t.Fatal("non-default rules should exclude 000001 22% 5d gain")
 	}
 }
+
+func TestGainTriggersWithTouch(t *testing.T) {
+	cal := calendar.New("")
+	const day = "2026-12-22"
+	dates := []string{"2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21", day}
+	var bars []model.RollingBar
+	for i, d := range dates {
+		price := 10.0
+		if i == 10 {
+			price = 13
+		}
+		bars = append(bars, model.RollingBar{TradeDate: d, Code: "000001", ClosePrice: price})
+	}
+	check := func(n int) {
+		t.Helper()
+		windows, err := EvaluateRolling(cal, day, DefaultFocusRules(), []model.RollingSignal{{Code: "000001", TradeDate: day, Reason: "broken"}}, bars, nil)
+		w := windows["000001"]
+		if err != nil || w.TriggerReason != "broken" || len(w.GainTriggers) != n {
+			t.Fatalf("%+v %v", w, err)
+		}
+		for i, g := range w.GainTriggers {
+			if g.TradeDate != day || g.GainRule != DefaultFocusRules().Gains[i] {
+				t.Fatal(g)
+			}
+		}
+	}
+	check(2)
+	bars = bars[1:]
+	check(1)
+	bars = bars[5:]
+	check(0)
+}

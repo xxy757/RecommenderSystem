@@ -252,11 +252,17 @@ type SealPoint struct {
 	IsSealed       bool    `json:"is_sealed"`
 }
 
-// FocusStockState aggregates L3 real-time monitoring data for one focus stock.
+// GainTrigger records the latest qualifying session for a gain rule.
+type GainTrigger struct {
+	GainRule
+	TradeDate string `json:"trade_date"`
+}
+
 type FocusWindow struct {
-	LastTriggerDate string `json:"last_trigger_date,omitempty"`
-	ExpiresOn       string `json:"expires_on,omitempty"`
-	TriggerReason   string `json:"trigger_reason,omitempty"`
+	GainTriggers    []GainTrigger `json:"gain_triggers,omitempty"`
+	LastTriggerDate string        `json:"last_trigger_date,omitempty"`
+	ExpiresOn       string        `json:"expires_on,omitempty"`
+	TriggerReason   string        `json:"trigger_reason,omitempty"`
 }
 
 type FocusStockState struct {

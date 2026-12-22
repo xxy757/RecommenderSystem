@@ -70,13 +70,13 @@ export function RecommenderPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ws, dates, today, preds, trk] = await Promise.all([
+      const [ws, dates, today, trk] = await Promise.all([
         api.getWorkerStatus(),
         api.getRecommendationDates(),
         api.getRecommendationsToday(),
-        api.getPredictionsTop(undefined, 20),
         api.getTrackingPerformance(),
       ]);
+      const preds = await api.getPredictionsTop(today.trade_date || dates?.[0], 20);
       setWorker(ws);
       setRecDates(dates ?? []);
       setActiveRecDate(today.trade_date || dates?.[0] || "");
@@ -320,7 +320,7 @@ export function RecommenderPage() {
     : worker?.last_status === "blocked"
     ? "Python Worker · 输入不足"
     : worker?.last_status === "disabled"
-    ? "Python Worker · 已禁用"
+    ? "只读 · 本地同步"
     : "Python Worker · 空闲 (0 MB)";
 
   const workerStatusLabel =
@@ -356,7 +356,9 @@ export function RecommenderPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span className={`badge ${workerBadgeClass}`}>{workerBadgeText}</span>
           <span className="secondary">
-            {worker?.last_run_date
+            {worker?.last_status === "disabled"
+              ? `推荐由 Mac 生成，最近同步的推荐日为 ${recDates[0] || "暂无"}`
+              : worker?.last_run_date
               ? `最近执行：${worker.last_run_date} · 状态 ${workerStatusLabel}${
                   workerReason ? ` · ${workerReason}` : ""
                 }`
@@ -379,7 +381,7 @@ export function RecommenderPage() {
             onClick={() => void handleRunWorker()}
           >
             <Play size={12} />
-            {worker?.running ? "执行中..." : "手动触发盘后推荐"}
+            {worker?.last_status === "disabled" ? "请在 Mac 运行推荐" : worker?.running ? "执行中..." : "手动触发盘后推荐"}
           </button>
         </div>
       </div>
