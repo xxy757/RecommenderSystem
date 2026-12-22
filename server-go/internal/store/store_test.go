@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stockadvisor/server-go/internal/model"
@@ -119,4 +121,49 @@ func TestColdStoreSQLiteRoundTrip(t *testing.T) {
 	if err != nil || len(wl) != 1 || wl[0] != "000721" {
 		t.Fatalf("GetWatchlist: err=%v wl=%v", err, wl)
 	}
+}
+
+func TestHotStoreFocusDataCopyIsolation(t *testing.T) {
+	hot := NewHotStore("2026-12-22", 16)
+	hot.SetPhase("2026-12-22", "morning")
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			q := model.StockQuote{
+				Code:      "000721",
+				Name:      "西安饮食",
+				Price:     6.86,
+				PreClose:  6.24,
+				PctChange: 9.94,
+				QuoteTime: "20261222093100",
+			}
+			ticks := []model.FocusTick{{
+				TradeDate: "2026-12-22", Code: "000721", TickTime: "09:31:00",
+				Price: 6.86, VolumeLots: int64(i + 1), AmountYuan: float64(i+1) * 686,
+				Side: "B", IsLargeOrder: true,
+			}}
+			st := hot.UpdateFocusStockData("000721", &q, ticks)
+			if _, err := json.Marshal(st); err != nil {
+				t.Errorf("marshal returned state: %v", err)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			if st, ok := hot.FocusDetail("000721"); ok {
+				if _, err := json.Marshal(st); err != nil {
+					t.Errorf("marshal focus detail: %v", err)
+				}
+			}
+			list := hot.FocusList()
+			if _, err := json.Marshal(list); err != nil {
+				t.Errorf("marshal focus list: %v", err)
+			}
+		}
+	}()
+	wg.Wait()
 }

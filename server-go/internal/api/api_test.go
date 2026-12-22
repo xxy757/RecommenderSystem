@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,4 +171,58 @@ func TestWebSocketAuthAndBroadcast(t *testing.T) {
 	if err := json.Unmarshal(msg, &env); err != nil || env.Channel != "focus:000721" {
 		t.Fatalf("unexpected ws envelope: err=%v env=%+v", err, env)
 	}
+}
+
+func TestWSHubConcurrentBroadcastAndDisconnect(t *testing.T) {
+	srv, _, _, wsHub := newTestServer(t, "ws-race-secret")
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	stop := make(chan struct{})
+	var broadcasters sync.WaitGroup
+	payload := &model.FocusStockState{
+		Code:        "000721",
+		Name:        "西安饮食",
+		Tags:        []string{"limit_up"},
+		RecentTicks: make([]model.FocusTick, 200),
+		SealHistory: make([]model.SealPoint, 50),
+	}
+	for i := 0; i < 6; i++ {
+		broadcasters.Add(1)
+		go func() {
+			defer broadcasters.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					wsHub.Broadcast("market_overview", payload)
+					wsHub.Broadcast("focus:000721", payload)
+				}
+			}
+		}()
+	}
+
+	var clients sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		clients.Add(1)
+		go func() {
+			defer clients.Done()
+			for iter := 0; iter < 25; iter++ {
+				conn, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/v1/stream?token=ws-race-secret", nil)
+				if err != nil {
+					continue
+				}
+				_ = conn.WriteJSON(map[string]any{
+					"action":   "subscribe",
+					"channels": []string{"focus:000721", "market_overview"},
+				})
+				time.Sleep(time.Millisecond)
+				_ = conn.Close()
+			}
+		}()
+	}
+
+	clients.Wait()
+	close(stop)
+	broadcasters.Wait()
 }

@@ -138,3 +138,21 @@ func TestSchedulerRunRestoresUniverseBeforeWarmupWithoutUpstreamUniverseFetch(t 
 	cancel()
 	<-done
 }
+
+func TestRunSafeRecoversPanic(t *testing.T) {
+	recovered := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("runSafe leaked panic: %v", r)
+			}
+		}()
+		runSafe("unit_test_panic", func() {
+			recovered = true
+			panic("synthetic scheduler panic")
+		})
+	}()
+	if !recovered {
+		t.Fatal("expected inner callback to execute before panicking")
+	}
+}

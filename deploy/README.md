@@ -15,5 +15,6 @@ Serverside runs ONLY a `garble`-obfuscated static Go collector binary inside a `
 - `./deploy/vault.sh logs 100` — Inspect latest 100 structured JSON log lines from encrypted vault
 - `./deploy/vault.sh unlock` — Unlock LUKS vault after server reboot and start container
 - `./deploy/vault.sh lock` — Gracefully stop container (WAL checkpoint) and lock LUKS vault
-- `./deploy/tunnel-mac.sh` — Forward `127.0.0.1:8080` to remote loopback for Tauri client
+- `./deploy/tunnel-mac.sh` — Forward `127.0.0.1:8080` to remote loopback for Tauri client (foreground)
+- `./deploy/tunnel-launchd.sh install|status|restart|uninstall` — Install/manage macOS LaunchAgent auto-reconnecting SSH tunnel across sleep/wake & reboot
 - `./deploy/sync-to-mac.sh` — Pull consistent SQLite backup + logs to Mac for local `run_pipeline.py --from-hub`

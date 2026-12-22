@@ -289,13 +289,14 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 func (h *HotStore) SetSectors(kind model.SectorKind, sectors []model.SectorInfo) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for i := range sectors {
-		sectors[i].TradeDate = h.tradeDate
+	cp := append([]model.SectorInfo(nil), sectors...)
+	for i := range cp {
+		cp[i].TradeDate = h.tradeDate
 	}
 	if kind == model.SectorIndustry {
-		h.industries = sectors
+		h.industries = cp
 	} else {
-		h.concepts = sectors
+		h.concepts = cp
 	}
 	h.updatedAt = time.Now()
 }
@@ -638,7 +639,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 	}
 
 	fs.UpdatedAt = now
-	cp := *fs
+	cp := cloneFocusState(fs, true)
 	return &cp
 }
 
@@ -1030,16 +1031,36 @@ func (h *HotStore) FocusCodes() []string {
 	return codes
 }
 
+func cloneFocusState(fs *model.FocusStockState, includeHistory bool) model.FocusStockState {
+	cp := *fs
+	if len(fs.Tags) > 0 {
+		cp.Tags = append([]string(nil), fs.Tags...)
+	}
+	if fs.Quote != nil {
+		q := cloneQuote(*fs.Quote)
+		cp.Quote = &q
+	}
+	if includeHistory {
+		if len(fs.SealHistory) > 0 {
+			cp.SealHistory = append([]model.SealPoint(nil), fs.SealHistory...)
+		}
+		if len(fs.RecentTicks) > 0 {
+			cp.RecentTicks = append([]model.FocusTick(nil), fs.RecentTicks...)
+		}
+	} else {
+		cp.RecentTicks = nil
+		cp.SealHistory = nil
+	}
+	return cp
+}
+
 func (h *HotStore) FocusList() []model.FocusStockState {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make([]model.FocusStockState, 0, len(h.focus))
 	for _, fs := range h.focus {
-		cp := *fs
 		// Omit heavy tick arrays from summary list view to keep payload compact.
-		cp.RecentTicks = nil
-		cp.SealHistory = nil
-		out = append(out, cp)
+		out = append(out, cloneFocusState(fs, false))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].BoardHeight != out[j].BoardHeight {
@@ -1057,9 +1078,7 @@ func (h *HotStore) FocusDetail(code string) (*model.FocusStockState, bool) {
 	if !ok {
 		return nil, false
 	}
-	cp := *fs
-	cp.SealHistory = append([]model.SealPoint(nil), fs.SealHistory...)
-	cp.RecentTicks = append([]model.FocusTick(nil), fs.RecentTicks...)
+	cp := cloneFocusState(fs, true)
 	return &cp, true
 }
 

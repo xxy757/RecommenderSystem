@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/stockadvisor/server-go/internal/calendar"
@@ -11,6 +13,19 @@ import (
 	"github.com/stockadvisor/server-go/internal/store"
 	"github.com/stockadvisor/server-go/internal/worker"
 )
+
+func runSafe(name string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("scheduler task panic recovered",
+				"task", name,
+				"panic", r,
+				"stack", string(debug.Stack()),
+			)
+		}
+	}()
+	fn()
+}
 
 // Scheduler is the single trading-calendar-aware orchestration loop for the entire platform.
 // Replaces both legacy scheduler.py and FastAPI's embedded BackgroundScheduler.
@@ -57,21 +72,43 @@ func (s *Scheduler) Run(ctx context.Context) {
 		slog.Warn("restore universe cache failed", "err", err)
 	}
 
+	var (
+		l1Running atomic.Bool
+		l2Running atomic.Bool
+		l3Running atomic.Bool
+	)
+
 	// Run one non-blocking initial warm-up snapshot so desktop clients have fresh data immediately.
-	go func(day string) {
+	go runSafe("startup_warmup", func() {
+		day := effDate
 		warmCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 		defer cancel()
-		_ = s.collector.RefreshL1(warmCtx)
+		if l1Running.CompareAndSwap(false, true) {
+			func() {
+				defer l1Running.Store(false)
+				_ = s.collector.RefreshL1(warmCtx)
+			}()
+		}
 		if day == s.hot.TradeDate() {
-			s.collector.RefreshL2(warmCtx, day)
-			s.collector.RefreshL3Focus(warmCtx, day)
+			if l2Running.CompareAndSwap(false, true) {
+				func() {
+					defer l2Running.Store(false)
+					s.collector.RefreshL2(warmCtx, day)
+				}()
+			}
+			if l3Running.CompareAndSwap(false, true) {
+				func() {
+					defer l3Running.Store(false)
+					s.collector.RefreshL3Focus(warmCtx, day)
+				}()
+			}
 			fetched, skipped, errs := s.collector.BackfillFocusKlines(warmCtx, 320)
 			if fetched > 0 || skipped > 0 || errs > 0 {
 				slog.Info("startup focus kline backfill finished",
 					"trade_date", day, "fetched", fetched, "skipped", skipped, "errors", errs)
 			}
 		}
-	}(effDate)
+	})
 
 	if !s.cfg.EnableScheduler {
 		slog.Info("scheduler disabled by config (initial warm-up only)")
@@ -82,12 +119,13 @@ func (s *Scheduler) Run(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
+	startupAt := time.Now()
 	var (
 		lastArchiveDay string
 		lastWorkerDay  string
-		lastL1         time.Time
-		lastL2         time.Time
-		lastL3         time.Time
+		lastL1         = startupAt
+		lastL2         = startupAt
+		lastL3         = startupAt
 		lastUniverse   time.Time
 	)
 
@@ -119,36 +157,41 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 			if (phase == calendar.PhasePreMarket || s.cal.IsIntradayActive(lt)) && time.Since(lastUniverse) >= 3*time.Minute {
 				lastUniverse = time.Now()
-				go func() {
+				go runSafe("refresh_universe", func() {
 					uCtx, cancel := context.WithTimeout(ctx, 160*time.Second)
 					defer cancel()
 					_ = s.collector.RefreshUniverse(uCtx)
-				}()
+				})
 			}
 			if s.cal.IsIntradayActive(lt) {
-				if time.Since(lastL1) >= l1Every {
+				if time.Since(lastL1) >= l1Every && l1Running.CompareAndSwap(false, true) {
 					lastL1 = time.Now()
-					go func() {
+					go runSafe("refresh_l1", func() {
+						defer l1Running.Store(false)
 						cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 						defer cancel()
 						_ = s.collector.RefreshL1(cCtx)
-					}()
+					})
 				}
-				if time.Since(lastL2) >= l2Every {
+				if time.Since(lastL2) >= l2Every && l2Running.CompareAndSwap(false, true) {
 					lastL2 = time.Now()
-					go func(d string) {
+					day := today
+					go runSafe("refresh_l2", func() {
+						defer l2Running.Store(false)
 						cCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 						defer cancel()
-						s.collector.RefreshL2(cCtx, d)
-					}(today)
+						s.collector.RefreshL2(cCtx, day)
+					})
 				}
-				if time.Since(lastL3) >= l3Every {
+				if time.Since(lastL3) >= l3Every && l3Running.CompareAndSwap(false, true) {
 					lastL3 = time.Now()
-					go func(d string) {
+					day := today
+					go runSafe("refresh_l3_focus", func() {
+						defer l3Running.Store(false)
 						cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 						defer cancel()
-						s.collector.RefreshL3Focus(cCtx, d)
-					}(today)
+						s.collector.RefreshL3Focus(cCtx, day)
+					})
 				}
 			}
 
@@ -156,20 +199,21 @@ func (s *Scheduler) Run(ctx context.Context) {
 			if hhmm >= 1515 && hhmm < 1545 && lastArchiveDay != today {
 				lastArchiveDay = today
 				deadline := time.Date(lt.Year(), lt.Month(), lt.Day(), 15, 45, 0, 0, calendar.ShanghaiLoc)
-				go func(d string) {
+				day := today
+				go runSafe("post_market_archive", func() {
 					aCtx, cancel := context.WithDeadline(ctx, deadline)
 					defer cancel()
-					if err := s.collector.ArchivePostMarket(aCtx, d); err != nil {
+					if err := s.collector.ArchivePostMarket(aCtx, day); err != nil {
 						slog.Error("archive incomplete", "err", err)
 					}
 					if s.cfg.BackupDir != "" {
-						if path, err := s.cold.BackupTo(aCtx, s.cfg.BackupDir, d, s.cfg.BackupKeepDays); err != nil {
-							slog.Error("daily sqlite backup failed", "trade_date", d, "err", err)
+						if path, err := s.cold.BackupTo(aCtx, s.cfg.BackupDir, day, s.cfg.BackupKeepDays); err != nil {
+							slog.Error("daily sqlite backup failed", "trade_date", day, "err", err)
 						} else {
-							slog.Info("daily sqlite backup completed", "trade_date", d, "path", path)
+							slog.Info("daily sqlite backup completed", "trade_date", day, "path", path)
 						}
 					}
-				}(today)
+				})
 			}
 
 			// 15:45 One-shot Python ML/LLM recommendation worker

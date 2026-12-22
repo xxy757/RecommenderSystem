@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -352,5 +353,16 @@ func setupLogger(logFile string, quietStdout bool) (io.Closer, error) {
 		dst = io.MultiWriter(os.Stdout, rot)
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(dst, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	// Capture any unrecoverable Go runtime fatal crash into the same encrypted
+	// log directory (mode 0600) so docker logging driver "none" never swallows traces.
+	crashPath := filepath.Join(filepath.Dir(logFile), "crash.log")
+	if cf, cerr := os.OpenFile(crashPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); cerr == nil {
+		if serr := debug.SetCrashOutput(cf, debug.CrashOptions{}); serr != nil {
+			slog.Warn("set crash output failed", "err", serr)
+		}
+		_ = cf.Close()
+	}
+
 	return rot, nil
 }

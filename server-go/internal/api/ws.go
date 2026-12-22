@@ -101,25 +101,25 @@ func (h *WSHub) Broadcast(channel string, payload any) {
 		h.mu.RUnlock()
 		return
 	}
+	h.mu.RUnlock()
+
 	msg, err := json.Marshal(wsEnvelope{
 		Channel: channel,
 		Time:    time.Now().Format(time.RFC3339),
 		Data:    payload,
 	})
 	if err != nil {
-		h.mu.RUnlock()
 		return
 	}
 
-	targets := make([]*wsClient, 0, len(h.clients))
+	// Hold RLock across the non-blocking channel sends so removeClient (which acquires
+	// Lock before closing c.send) can never close a client's channel mid-send.
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	for c := range h.clients {
-		if c.isSubscribed(channel) {
-			targets = append(targets, c)
+		if !c.isSubscribed(channel) {
+			continue
 		}
-	}
-	h.mu.RUnlock()
-
-	for _, c := range targets {
 		select {
 		case c.send <- msg:
 		default:
