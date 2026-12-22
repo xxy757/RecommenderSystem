@@ -100,11 +100,15 @@ function makeFocusItem(code, name, price, pct, extra = {}) {
     name,
     industry: "测试行业",
     tags: extra.tags ?? ["limit_up"],
+    board_height: extra.board_height ?? 2,
+    ...(name === "LIVE_B" ? {
+      last_limit_up_date: "2026-12-17", last_broken_date: "2026-12-18",
+      tags: ["rolling"], board_height: 0, trigger_reason: "broken", last_trigger_date: "2026-12-18",
+    } : {}),
     ...(name === "LIVE_A" ? {
       gain_triggers: [{ days: 5, percent: 20, trade_date: EFF_DATE }, { days: 10, percent: 30, trade_date: EFF_DATE }],
       expires_on: "2027-01-05",
     } : {}),
-    board_height: extra.board_height ?? 2,
     open_count: 1,
     quote: makeQuote(code, name, price, pct, extra.date ?? EFF_DATE),
     bid1_seal_yuan: extra.seal ?? 50_000_000,
@@ -1482,9 +1486,14 @@ async function main() {
     );
 
     // ---------------------------------------------------------------------
+    await clickButtonByText("炸板");
+    await waitExpr("retained touches shown without a live board height", `document.querySelectorAll('.focus-row').length === 1 &&
+      ['LIVE_B', '涨停 12/17', '炸板 12/18'].every(x => document.querySelector('.focus-row').innerText.includes(x))`);
+    await clickButtonByText("涨停");
+    await waitExpr("both live and retained limit ups", "document.querySelectorAll('.focus-row').length === 2");
     await clickButtonByText("累涨");
     await waitExpr("gain filter and overlapping hits", `document.querySelectorAll('.focus-row').length === 1 &&
-      ['5日+20%', '10日+30%'].every(x => document.querySelector('.focus-row').innerText.includes(x)) &&
+      ['涨停 · 2板', '5日累涨≥20%', '10日累涨≥30%'].every(x => document.querySelector('.focus-row').innerText.includes(x)) &&
       document.querySelector('.focus-header-strip')?.innerText.includes('留池至 2027-01-05')`);
     await clickButtonByText("全部");
     await waitExpr("reset gain filter", "document.querySelectorAll('.focus-row').length >= 2");
@@ -1505,6 +1514,7 @@ async function main() {
     const s1Body = await bodyText();
     assert(s1Body.includes("10:22:33"), "scenario1: B live tick time missing");
     assert(s1Body.includes("22.22"), "scenario1: B live price missing");
+    await waitExpr("B header shows historical triggers", `['涨停 12/17','炸板 12/18'].every(x => document.querySelector('.focus-header-strip').innerText.includes(x))`);
     assert(s1Body.includes("LIVE_B"), "scenario1: B header name missing");
     assert(!s1Body.includes("09:11:11"), "scenario1: late A tick leaked into B DOM");
     assert(!s1Body.includes("11.11"), "scenario1: late A price leaked into B DOM");

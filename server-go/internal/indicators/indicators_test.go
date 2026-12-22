@@ -274,7 +274,7 @@ func TestGainTriggersWithTouch(t *testing.T) {
 		t.Helper()
 		windows, err := EvaluateRolling(cal, day, DefaultFocusRules(), []model.RollingSignal{{Code: "000001", TradeDate: day, Reason: "broken"}}, bars, nil)
 		w := windows["000001"]
-		if err != nil || w.TriggerReason != "broken" || len(w.GainTriggers) != n {
+		if err != nil || w.TriggerReason != "broken" || w.LastBrokenDate != day || len(w.GainTriggers) != n {
 			t.Fatalf("%+v %v", w, err)
 		}
 		for i, g := range w.GainTriggers {
@@ -288,4 +288,33 @@ func TestGainTriggersWithTouch(t *testing.T) {
 	check(1)
 	bars = bars[5:]
 	check(0)
+}
+
+func TestRollingIndependentTouchDates(t *testing.T) {
+	signals := []model.RollingSignal{
+		{Code: "000001", TradeDate: "2026-12-18", Reason: "broken"},
+		{Code: "000001", TradeDate: "2026-12-17", Reason: "limit_up"},
+		{Code: "000001", TradeDate: "2026-12-16", Reason: "broken"},
+		{Code: "000001", TradeDate: "2026-12-23", Reason: "limit_up"},
+	}
+	rules := DefaultFocusRules()
+	rules.Hold = 3
+	eval := func(day string) model.FocusWindow {
+		t.Helper()
+		got, err := EvaluateRolling(calendar.New(""), day, rules, signals, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got["000001"]
+	}
+	if w := eval("2026-12-22"); w.LastLimitUpDate != "2026-12-17" || w.LastBrokenDate != "2026-12-18" || w.TriggerReason != "broken" {
+		t.Fatal(w)
+	}
+	signals = signals[:3]
+	if w := eval("2026-12-23"); w.LastLimitUpDate != "" || w.LastBrokenDate != "2026-12-18" {
+		t.Fatal(w)
+	}
+	if w := eval("2026-12-24"); w.LastTriggerDate != "" {
+		t.Fatal(w)
+	}
 }

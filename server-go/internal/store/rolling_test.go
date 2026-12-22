@@ -53,7 +53,7 @@ func TestRollingTouch(t *testing.T) {
 	}
 	hot = NewHotStore("2026-12-03", 1)
 	hot.RestoreRolling(hot.TradeDate(), map[string]model.FocusWindow{
-		"000001": {LastTriggerDate: "2026-12-01", ExpiresOn: "2026-12-15", TriggerReason: "broken"},
+		"000001": {LastTriggerDate: "2026-12-01", LastBrokenDate: "2026-12-01", ExpiresOn: "2026-12-15", TriggerReason: "broken"},
 	})
 	stock, _ := hot.FocusDetail("000001")
 	if len(hot.FocusCodes()) != 1 || stock.ExpiresOn != "2026-12-15" || stock.TriggerReason != "broken" || len(stock.Tags) != 1 || stock.Tags[0] != "rolling" {
@@ -62,6 +62,10 @@ func TestRollingTouch(t *testing.T) {
 	hot.UpdateQuotes([]model.StockQuote{{Code: "000001", Price: 11, LimitUpPrice: 11, QuoteTime: "20261203093000"}}, 0)
 	if err := s.RecordTouches(ctx, hot, cal, 10); err != nil {
 		t.Fatal(err)
+	}
+	stock, _ = hot.FocusDetail("000001")
+	if stock.LastBrokenDate != "2026-12-01" || stock.LastLimitUpDate != "2026-12-03" {
+		t.Fatal("intraday renewal dropped trigger dates", stock)
 	}
 	hot.SetWatchlist([]string{"000002"})
 	hot.ResetForNewDay("2026-12-17")

@@ -355,6 +355,9 @@ func TestReplayFocusListAndDetailIsolation(t *testing.T) {
 	if _, ok := codes["600000"]; ok {
 		t.Fatalf("focus list leaked live-only HotStore code 600000")
 	}
+	if codes["000001"].LastLimitUpDate != f.histDate || codes["000003"].LastBrokenDate != f.histDate || codes["000004"].TriggerReason != "gain_5d" {
+		t.Fatalf("missing archived trigger dates: %+v", codes)
+	}
 	if codes["000001"].Name != "平安银行" || codes["000001"].BoardHeight != 3 || codes["000001"].Bid1SealYuan != 120_000_000 {
 		t.Fatalf("focus list not enriched from cold pool: %+v", codes["000001"])
 	}

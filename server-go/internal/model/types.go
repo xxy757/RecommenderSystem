@@ -259,10 +259,28 @@ type GainTrigger struct {
 }
 
 type FocusWindow struct {
+	LastLimitUpDate string        `json:"last_limit_up_date,omitempty"`
+	LastBrokenDate  string        `json:"last_broken_date,omitempty"`
 	GainTriggers    []GainTrigger `json:"gain_triggers,omitempty"`
 	LastTriggerDate string        `json:"last_trigger_date,omitempty"`
 	ExpiresOn       string        `json:"expires_on,omitempty"`
 	TriggerReason   string        `json:"trigger_reason,omitempty"`
+}
+
+// MergeTriggers preserves the other reasons when a newer session renews membership.
+func (w *FocusWindow) MergeTriggers(previous FocusWindow) {
+	w.LastLimitUpDate = max(w.LastLimitUpDate, previous.LastLimitUpDate)
+	w.LastBrokenDate = max(w.LastBrokenDate, previous.LastBrokenDate)
+	w.GainTriggers = previous.GainTriggers
+}
+
+func (w *FocusWindow) RecordTouch(day, reason string) {
+	switch reason {
+	case "limit_up":
+		w.LastLimitUpDate = max(w.LastLimitUpDate, day)
+	case "broken":
+		w.LastBrokenDate = max(w.LastBrokenDate, day)
+	}
 }
 
 type FocusStockState struct {

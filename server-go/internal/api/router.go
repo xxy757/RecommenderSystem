@@ -515,6 +515,16 @@ func (s *Server) handleFocusList(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if len(items) > 0 && s.collector != nil {
+			windows, err := s.collector.RollingWindows(r.Context(), reqDate)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			for i := range items {
+				items[i].FocusWindow = windows[items[i].Code]
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"mode":           "replay",
 			"trade_date":     reqDate,

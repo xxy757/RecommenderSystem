@@ -7,6 +7,7 @@
 |S2|B_CHECK|store/rolling.go SaveCloses、Rolling|TestGainDates、TestOnlyClosingPrices 通过，精确阈值、节假日、缺日和未收盘报价|
 |S3|D_FILE → D_OUT|store/books.go AppendBooks、focus_archive.py import_history、import_pools、export|Go 集成测试、test_focus_files 通过，模拟历史文件和池接口，重复导出回读，分钟开收顺序正确|
 |S4|D_GO|config.Load，provider.HiThink、EastMoneyProvider|TestSharedPath、TestUniverseAtomic、TestEastMoneyProviderPoolsSectorsTicksAndBreaker 通过，模拟分页中断、分组熔断、密钥头及代码前导零|
+|S5|B_TAG → D_UI|EvaluateRolling、RecordTouches、handleFocusList、FocusMonitor|多原因留存、过期、缺日、盘中续期、归档隔离和筛选通过，见下文|
 
 ## 真实数据抽查
 - 用 SQLite 数据文件及 WAL 的副本，调用 Rolling 回放 2026-12-08，当时 11 月 24 日至 12 月 7 日的历史涨停数据恢复 759 只。12 月 21 日启动前恢复 91 只。源库日期不连续，仅证明恢复逻辑。
@@ -18,3 +19,9 @@
 - .venv/bin/python -m pytest tests -q 通过 86 项，30 条既有日期适配器弃用警告。
 - Mermaid CLI 使用 Chrome 渲染五张图成功。
 - openspec validate rolling-focus --strict --no-interactive 与 git diff --check 通过。
+
+## 2026-12-23 S5 留池标签
+
+- 截至 12 月 22 日收盘，voice-screen 部署前后 882 只股票代码、主触发原因、最近日期及到期日逐项相同。使用冷库独立按代码和类别取 12 月 8 日至 22 日最后触发日期，757 条与接口一致。历史信号反映曾触发，不作为收盘封板结论。12 月 18 日复盘仅核对原有归档行，未混入后续日期。
+- Mac Chrome 1280×800 实连 Hub。882 行均有标签且无横向溢出。列表和详情可显示多条件，筛选涨停 496、炸板 263、累涨 466 只。炸板包含冷库 261 只及当期标签额外 2 只，三个集合可交叉。5 日及 10 日累涨共 634 条。截图在本机 data/remote-sync/focus-labels/labels-chrome-1280.png。
+- Go indicators、store、engine、api 的 race 测试、go vet、项目 Chrome 模拟回归 8 组、前端与 Tauri 构建、架构检查、OpenSpec 严格校验及 5 张 Mermaid 图渲染通过。新版应用启动后服务端有 1 条 WS 连接。未进行交易时段压力验收。

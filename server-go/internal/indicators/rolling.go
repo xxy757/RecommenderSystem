@@ -72,11 +72,14 @@ func EvaluateRolling(
 		if !ok || i < maxGainDays {
 			return
 		}
-		if day > result[code].LastTriggerDate {
-			w := Window(cal, day, reason, rules.Hold)
-			w.GainTriggers = result[code].GainTriggers
-			result[code] = w
+		w := result[code]
+		if day > w.LastTriggerDate {
+			next := Window(cal, day, reason, rules.Hold)
+			next.MergeTriggers(w)
+			w = next
 		}
+		w.RecordTouch(day, reason)
+		result[code] = w
 	}
 	for _, sig := range signals {
 		put(sig.Code, sig.TradeDate, sig.Reason)

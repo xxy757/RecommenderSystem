@@ -110,17 +110,21 @@ func (c *Collector) StartDay(ctx context.Context, day string) {
 		c.Coverage.Reset(day)
 	}
 	c.hot.ResetForNewDay(day)
-	signals, bars, adjustments, err := c.cold.LoadRollingInputs(ctx, c.cal, day, c.Rules)
-	if err != nil {
-		slog.Error("load rolling inputs failed", "err", err)
-		return
-	}
-	active, err := indicators.EvaluateRolling(c.cal, day, c.Rules, signals, bars, adjustments)
+	active, err := c.RollingWindows(ctx, day)
 	if err != nil {
 		slog.Error("restore focus failed", "err", err)
 		return
 	}
 	c.hot.RestoreRolling(day, active)
+}
+
+// RollingWindows uses only archived inputs at or before day, including for replay.
+func (c *Collector) RollingWindows(ctx context.Context, day string) (map[string]model.FocusWindow, error) {
+	signals, bars, adjustments, err := c.cold.LoadRollingInputs(ctx, c.cal, day, c.Rules)
+	if err != nil {
+		return nil, err
+	}
+	return indicators.EvaluateRolling(c.cal, day, c.Rules, signals, bars, adjustments)
 }
 
 func (c *Collector) sentimentVersion() string {

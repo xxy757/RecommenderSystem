@@ -143,7 +143,7 @@ func (h *HotStore) RestoreRolling(day string, active map[string]model.FocusWindo
 	}
 	for code, w := range h.rolling {
 		if w.LastTriggerDate > active[code].LastTriggerDate {
-			w.GainTriggers = active[code].GainTriggers
+			w.MergeTriggers(active[code])
 			active[code] = w
 		}
 	}
@@ -204,7 +204,8 @@ func (s *ColdStore) RecordTouches(ctx context.Context, h *HotStore, cal *calenda
 	defer h.mu.Unlock()
 	if h.tradeDate == day {
 		for code, w := range pending {
-			w.GainTriggers = h.rolling[code].GainTriggers
+			w.MergeTriggers(h.rolling[code])
+			w.RecordTouch(day, w.TriggerReason)
 			h.rolling[code] = w
 		}
 		h.rebuildFocusLocked()

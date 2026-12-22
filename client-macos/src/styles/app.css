@@ -841,6 +841,17 @@ html, body, #root {
   flex: 1;
   min-height: 0;
 }
+.focus-triggers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.focus-triggers .badge {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
 .focus-row {
   padding: 8px 11px;
   border-bottom: 1px solid var(--sa-border);

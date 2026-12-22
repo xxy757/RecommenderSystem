@@ -21,13 +21,51 @@ echarts.use([CandlestickChart, MarkLineComponent, AxisPointerComponent]);
 
 type FocusFilter = "all" | "limit_up" | "broken" | "gain" | "watchlist";
 
-function GainBadges({ stock }: { stock: FocusStockState }) {
-  return stock.gain_triggers?.map((g) => (
-    <span key={g.days} className="badge tech" style={{ padding: "1px 4px", fontSize: 10 }}
-      title={`${g.trade_date} 触发 · ${g.days} 个交易日累计涨幅 ≥ ${g.percent}% · 留池至 ${stock.expires_on ?? "未知"}`}>
-      {g.days}日+{g.percent}%
+type TriggerKind = "limit_up" | "broken" | "gain";
+
+function triggerLabels(stock: FocusStockState) {
+  const labels: { kind: TriggerKind; text: string; title: string }[] = [];
+  for (const kind of ["limit_up", "broken"] as const) {
+    const name = kind === "limit_up" ? "涨停" : "炸板";
+    const current = stock.tags.includes(kind);
+    const date = (kind === "limit_up" ? stock.last_limit_up_date : stock.last_broken_date)
+      || (stock.trigger_reason === kind ? stock.last_trigger_date : undefined);
+    if (!current && !date) continue;
+    const height = kind === "limit_up" && stock.board_height > 0 ? ` · ${stock.board_height}板` : "";
+    labels.push({
+      kind,
+      text: current ? name + height : `${name} ${date?.slice(5).replace("-", "/")}`,
+      title: current ? `所选交易日${name}` : `${date} 曾触发${name}，仍在跟踪期内`,
+    });
+  }
+  for (const g of stock.gain_triggers ?? []) {
+    labels.push({
+      kind: "gain",
+      text: `${g.days}日累涨≥${g.percent}%`,
+      title: `${g.trade_date} 触发 · ${g.days} 个交易日累计涨幅 ≥ ${g.percent}%`,
+    });
+  }
+  const legacyGain = stock.trigger_reason?.match(/^gain_(\d+)d$/);
+  if (legacyGain && !stock.gain_triggers?.length) {
+    labels.push({ kind: "gain", text: `${legacyGain[1]}日累涨`, title: stock.last_trigger_date ?? "" });
+  }
+  return labels;
+}
+
+const triggerColors = { limit_up: "up", broken: "warn", gain: "tech" };
+
+function TriggerBadges({ stock }: { stock: FocusStockState }) {
+  const labels = triggerLabels(stock);
+  if (!labels.length) return stock.tags.includes("watchlist") ? <span className="badge">自选</span> : null;
+  return (
+    <span className="focus-triggers">
+      {labels.map(({ kind, text, title }) => (
+        <span key={text} data-trigger={kind} className={`badge ${triggerColors[kind]}`} title={title}>
+          {text}
+        </span>
+      ))}
     </span>
-  )) ?? null;
+  );
 }
 
 type FocusChartTab = "minute" | "kline" | "seal";
@@ -118,10 +156,8 @@ export function FocusMonitorPage() {
     return focusList.filter((item) => {
       if (filter === "watchlist") {
         if (!wlSet.has(item.code) && !item.tags.includes("watchlist")) return false;
-      } else if (filter === "gain") {
-        if (!item.gain_triggers?.length) return false;
-      } else if (filter !== "all") {
-        if (!item.tags.includes(filter)) return false;
+      } else if (filter !== "all" && !triggerLabels(item).some((label) => label.kind === filter)) {
+        return false;
       }
       if (q) {
         return item.code.includes(q) || (item.name || "").toLowerCase().includes(q);
@@ -1036,7 +1072,6 @@ export function FocusMonitorPage() {
           ) : (
             filteredList.map((s) => {
               const isSel = s.code === selectedFocusCode;
-              const isBroken = s.tags.includes("broken") && !s.tags.includes("limit_up");
               return (
                 <div
                   key={s.code}
@@ -1044,22 +1079,7 @@ export function FocusMonitorPage() {
                   onClick={() => setSelectedFocusCode(s.code)}
                 >
                   <div className="focus-row-top">
-                    <span className="focus-row-name" style={{ flexWrap: "wrap" }}>
-                      {s.name || s.code}
-                      <GainBadges stock={s} />
-                      {isBroken ? (
-                        <span className="badge warn" style={{ padding: "1px 5px", fontSize: 10 }}>
-                          炸板
-                        </span>
-                      ) : s.board_height > 0 ? (
-                        <span
-                          className={`badge ${s.board_height >= 4 ? "gold" : ""}`}
-                          style={{ padding: "1px 5px", fontSize: 10 }}
-                        >
-                          {s.board_height}板
-                        </span>
-                      ) : null}
-                    </span>
+                    <span className="focus-row-name">{s.name || s.code}</span>
                     <span
                       className={`mono ${pctClass(s.quote?.pct_change)}`}
                       style={{ fontWeight: 600 }}
@@ -1067,6 +1087,7 @@ export function FocusMonitorPage() {
                       {fmtPct(s.quote?.pct_change)}
                     </span>
                   </div>
+                  <TriggerBadges stock={s} />
                   <div className="focus-row-bot mono" style={{ fontSize: 10.5 }}>
                     <span className="secondary">
                       {s.bid1_seal_yuan > 0
@@ -1096,7 +1117,7 @@ export function FocusMonitorPage() {
                   <strong style={{ fontSize: 16 }}>
                     {displayName}
                   </strong>
-                  {merged && <GainBadges stock={merged} />}
+                  {merged && <TriggerBadges stock={merged} />}
                   {merged?.expires_on && <span className="muted" style={{ fontSize: 11 }}>
                     留池至 {merged.expires_on}
                   </span>}
@@ -1104,9 +1125,6 @@ export function FocusMonitorPage() {
                     {selectedFocusCode}
                     {!isReplayMode && quote?.market ? ` · ${quote.market.toUpperCase()}` : ""}
                   </span>
-                  {merged?.board_height ? (
-                    <span className="badge gold">{merged.board_height}连板</span>
-                  ) : null}
                   {merged?.industry && <span className="badge">{merged.industry}</span>}
                   {isReplayMode && <span className="badge gold mono">复盘 {selectedDate}</span>}
                   <button
