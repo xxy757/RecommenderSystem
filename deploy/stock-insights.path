@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the encrypted StockAdvisor job inbox
+
+[Path]
+PathExistsGlob=/mnt/svc-vault/db/insights/inbox/*.job
+
+[Install]
+WantedBy=multi-user.target

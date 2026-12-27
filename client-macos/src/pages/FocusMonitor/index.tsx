@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import * as echarts from "echarts/core";
 import { CandlestickChart } from "echarts/charts";
-import { AxisPointerComponent, MarkLineComponent } from "echarts/components";
+import { AxisPointerComponent, MarkAreaComponent, MarkLineComponent } from "echarts/components";
 import { RefreshCw, Star } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
+import { ThreePaneSplit } from "../../components/SplitPane";
+import { StockBoard, useDragons } from "../../components/InsightDesk";
 import { useHub } from "../../context/HubContext";
 import { ApiError } from "../../services/api";
 import type {
@@ -17,7 +19,7 @@ import type {
 } from "../../types/api";
 import { calcMA, fmtPct, fmtPrice, fmtRatioPct, fmtYuan, pctClass } from "../../utils/format";
 
-echarts.use([CandlestickChart, MarkLineComponent, AxisPointerComponent]);
+echarts.use([CandlestickChart, MarkLineComponent, MarkAreaComponent, AxisPointerComponent]);
 
 type FocusFilter = "all" | "limit_up" | "broken" | "gain" | "watchlist";
 
@@ -68,9 +70,9 @@ function TriggerBadges({ stock }: { stock: FocusStockState }) {
   );
 }
 
-type FocusChartTab = "minute" | "kline" | "seal";
+type FocusChartTab = "minute" | "kline" | "seal" | "dragon";
 
-const MINUTE_SLOTS: string[] = (() => {
+function buildMinuteSlots(startHour: number, startMinute: number): string[] {
   const slots: string[] = [];
   const pushRange = (startMin: number, endMin: number) => {
     for (let m = startMin; m <= endMin; m++) {
@@ -79,12 +81,27 @@ const MINUTE_SLOTS: string[] = (() => {
       slots.push(`${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
     }
   };
-  pushRange(9 * 60 + 30, 11 * 60 + 30);
+  pushRange(startHour * 60 + startMinute, 11 * 60 + 30);
   pushRange(13 * 60 + 1, 15 * 60);
   return slots;
-})();
-const MINUTE_SLOT_INDEX = new Map<string, number>(MINUTE_SLOTS.map((t, i) => [t, i]));
-const MINUTE_TICK_LABELS = new Set(["09:30", "10:30", "11:30", "14:00", "15:00"]);
+}
+
+const MINUTE_SLOTS_REGULAR = buildMinuteSlots(9, 30);
+const MINUTE_SLOTS_FULL = buildMinuteSlots(9, 15);
+const MINUTE_REGULAR_INDEX = new Map<string, number>(MINUTE_SLOTS_REGULAR.map((t, i) => [t, i]));
+const MINUTE_FULL_INDEX = new Map<string, number>(MINUTE_SLOTS_FULL.map((t, i) => [t, i]));
+const MINUTE_TICK_LABELS_REGULAR = new Set(["09:30", "10:30", "11:30", "14:00", "15:00"]);
+const MINUTE_TICK_LABELS_FULL = new Set(["09:15", "10:30", "11:30", "14:00", "15:00"]);
+
+function minutePhaseLabel(time: string, phase?: string): { text: string; isAuction: boolean } {
+  if (phase === "open_auction" || (time >= "09:15" && time <= "09:29")) {
+    return { text: "早盘集合竞价", isAuction: true };
+  }
+  if (phase === "close_auction" || (time >= "14:57" && time <= "15:00")) {
+    return { text: "尾盘集合竞价", isAuction: true };
+  }
+  return { text: "连续竞价", isAuction: false };
+}
 const MA_COLORS = { ma5: "#f59e0b", ma10: "#38bdf8", ma20: "#c084fc", ma60: "#22c55e" };
 const KLINE_UP = "#ef4444";
 const KLINE_DOWN = "#10b981";
@@ -111,7 +128,9 @@ export function FocusMonitorPage() {
     api,
     ws,
     focusList,
+    health,
     watchlist,
+    chartTab, setChartTab,
     selectedFocusCode,
     setSelectedFocusCode,
     selectedDate,
@@ -122,6 +141,8 @@ export function FocusMonitorPage() {
     showToast,
   } = useHub();
 
+  const dragons = useDragons();
+  const ranked = useMemo(() => new Set(dragons.views[0]?.items.map(x=>x.code)), [dragons.views]);
   const [filter, setFilter] = useState<FocusFilter>("all");
   const [searchCode, setSearchCode] = useState("");
   const [largeOnly, setLargeOnly] = useState(false);
@@ -130,7 +151,8 @@ export function FocusMonitorPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [flashDir, setFlashDir] = useState<"up" | "down" | null>(null);
-  const [chartTab, setChartTab] = useState<FocusChartTab>("minute");
+
+  const [includeAuction, setIncludeAuction] = useState<boolean>(true);
   const [minuteData, setMinuteData] = useState<IntradayMinuteResp | null>(null);
   const [klineData, setKlineData] = useState<DailyKlineResp | null>(null);
   const [loadingChart, setLoadingChart] = useState(false);
@@ -205,7 +227,7 @@ export function FocusMonitorPage() {
           setDetail(null);
         } else if (!reqReplay && !isReplayModeRef.current) {
           setArchiveDetail(null);
-          setDetail(res);
+          setDetail(prev => prev?.code === code && Date.parse(prev.updated_at) >= Date.parse(res.updated_at) ? prev : res);
           prevSealRef.current = res.bid1_seal_yuan;
         } else {
           // Never let a live-shaped response populate replay detail.
@@ -232,7 +254,7 @@ export function FocusMonitorPage() {
   );
 
   const loadChart = useCallback(
-    async (code: string, tab: Exclude<FocusChartTab, "seal">) => {
+    async (code: string, tab: "minute" | "kline", background = false) => {
       if (!code) return;
       chartAbortRef.current?.abort();
       const controller = new AbortController();
@@ -240,7 +262,7 @@ export function FocusMonitorPage() {
       const seq = ++chartSeqRef.current;
       const reqDate = selectedDate || "";
       const reqReplay = isReplayMode || Boolean(selectedDate);
-      setLoadingChart(true);
+      if (!background) setLoadingChart(true);
 
       const stillCurrent = () => {
         if (seq !== chartSeqRef.current) return false;
@@ -278,6 +300,7 @@ export function FocusMonitorPage() {
         if (seq !== chartSeqRef.current) return;
         if (err instanceof ApiError && err.status === 499) return;
         if (!stillCurrent()) return;
+        if (background) return;
         if (tab === "minute") setMinuteData(null);
         else setKlineData(null);
       } finally {
@@ -313,12 +336,22 @@ export function FocusMonitorPage() {
     setMinuteData(null);
     setKlineData(null);
     setLoadingChart(false);
-    if (!selectedFocusCode || chartTab === "seal") return;
+    if (!selectedFocusCode || chartTab === "seal" || chartTab === "dragon") return;
     void loadChart(selectedFocusCode, chartTab);
     return () => {
       chartAbortRef.current?.abort();
     };
   }, [selectedFocusCode, selectedDate, isReplayMode, chartTab, loadChart]);
+
+  // Reconcile finished candles while live book frames move the last point.
+  useEffect(() => {
+    if (!selectedFocusCode || isReplayMode || selectedDate || chartTab !== "minute") return;
+    const refresh = () => void loadChart(selectedFocusCode, "minute", true);
+    const reconnect = ws.onReconnected(refresh);
+    const timer = health?.phase === "morning" || health?.phase === "afternoon"
+      ? window.setInterval(refresh, 20000) : undefined;
+    return () => { reconnect(); window.clearInterval(timer); };
+  }, [selectedFocusCode, selectedDate, isReplayMode, chartTab, loadChart, health?.phase, ws]);
 
   // Dynamic WebSocket subscription for the selected L3 focus stock (live mode only).
   const noLiveSubscription = Boolean(selectedDate) || isReplayMode;
@@ -330,13 +363,14 @@ export function FocusMonitorPage() {
       if (env.channel !== channel || !env.data) return;
       const incoming = env.data as FocusStockState;
       if (isReplayModeRef.current || incoming.code !== activeCodeRef.current) return;
+      if (incoming.code !== selectedFocusCode || activeDateRef.current) return;
       const delta = incoming.bid1_seal_yuan - prevSealRef.current;
       if (Math.abs(delta) > 1000) {
         setFlashDir(delta > 0 ? "up" : "down");
         setTimeout(() => setFlashDir(null), 200);
       }
       prevSealRef.current = incoming.bid1_seal_yuan;
-      setDetail(incoming);
+      setDetail(prev => prev?.code === incoming.code && Date.parse(prev.updated_at) > Date.parse(incoming.updated_at) ? prev : incoming);
     });
     return () => {
       off();
@@ -347,16 +381,22 @@ export function FocusMonitorPage() {
   // Keyboard navigation: ↑ / ↓ fast stock switch, Space toggle large orders only
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      const active = document.activeElement;
+      if (active?.closest("input, textarea, select, [contenteditable], [role=separator]") ||
+          document.querySelector('[role="menu"], [role="dialog"]')) return;
+      if (e.code === "Space" && active?.closest('button, [role="button"], a')) return;
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && filteredList.length > 0) {
         e.preventDefault();
-        const idx = filteredList.findIndex((s) => s.code === selectedFocusCode);
-        const nextIdx =
-          e.key === "ArrowDown"
-            ? (idx + 1) % filteredList.length
-            : (idx - 1 + filteredList.length) % filteredList.length;
+        const code = active?.closest<HTMLElement>(".focus-row")?.dataset.stockCode ?? selectedFocusCode;
+        const idx = filteredList.findIndex((s) => s.code === code);
+        const nextIdx = e.key === "ArrowDown"
+          ? (idx + 1) % filteredList.length
+          : idx <= 0 ? filteredList.length - 1 : idx - 1;
         setSelectedFocusCode(filteredList[nextIdx].code);
+        const next = document.querySelectorAll<HTMLElement>(".focus-list-scroll .focus-row")[nextIdx];
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: "nearest" });
       } else if (e.code === "Space") {
         e.preventDefault();
         setLargeOnly((v) => !v);
@@ -483,47 +523,63 @@ export function FocusMonitorPage() {
     const qdt = parseQuoteDateTime(quote.quote_time);
     if (!qdt || !activeMinuteRaw || qdt.date !== activeMinuteRaw.trade_date) return base;
     const qTime = normalizeMinuteTime(qdt.hhmm);
-    const qIdx = MINUTE_SLOT_INDEX.get(qTime);
+    const qIdx = MINUTE_FULL_INDEX.get(qTime);
     if (qIdx === undefined) return base;
     const sorted = [...base].sort((a, b) =>
       normalizeMinuteTime(a.time).localeCompare(normalizeMinuteTime(b.time))
     );
     const last = sorted[sorted.length - 1];
-    const lastIdx = MINUTE_SLOT_INDEX.get(normalizeMinuteTime(last.time));
+    const lastIdx = MINUTE_FULL_INDEX.get(normalizeMinuteTime(last.time));
     if (lastIdx === undefined) return sorted;
-    const nextPrice = quote.price > 0 ? quote.price : last.price;
+    const isVirtualOpen = qTime >= "09:15" && qTime <= "09:24";
+    const nextPrice =
+      isVirtualOpen && quote.bids?.[0]?.price > 0
+        ? quote.bids[0].price
+        : quote.price > 0
+          ? quote.price
+          : last.price;
     const rawVwap =
-      quote.volume_lots > 0 && quote.amount_yuan > 0
+      !isVirtualOpen && quote.volume_lots > 0 && quote.amount_yuan > 0
         ? quote.amount_yuan / (quote.volume_lots * 100)
         : 0;
     const vwap =
       rawVwap > 0 && rawVwap >= nextPrice * 0.4 && rawVwap <= nextPrice * 2.5
         ? Number(rawVwap.toFixed(3))
         : null;
-    if (qIdx <= lastIdx) {
+    if (qIdx < lastIdx) return sorted;
+    if (qIdx === lastIdx) {
+      const priorLots = sorted.slice(0, -1).reduce((sum, pt) => sum + pt.volume_lots, 0);
       const updated: MinutePoint = {
         ...last,
+        volume_lots: isVirtualOpen ? 0 : Math.max(last.volume_lots, quote.volume_lots - priorLots),
         price: nextPrice,
-        avg_price: vwap !== null ? vwap : last.avg_price,
+        avg_price: isVirtualOpen ? 0 : vwap !== null ? vwap : last.avg_price,
       };
       return [...sorted.slice(0, -1), updated];
     }
     if (qIdx > lastIdx && qTime <= "15:00") {
       const baseVol = sorted.reduce((s, p) => s + p.volume_lots, 0);
       const baseAmt = sorted.reduce((s, p) => s + p.amount_yuan, 0);
-      const volDelta = Math.max(0, quote.volume_lots - baseVol);
-      const amtDelta = Math.max(0, quote.amount_yuan - baseAmt);
+      const volDelta = isVirtualOpen ? 0 : Math.max(0, quote.volume_lots - baseVol);
+      const amtDelta = isVirtualOpen ? 0 : Math.max(0, quote.amount_yuan - baseAmt);
       const tail: MinutePoint = {
         time: qTime,
         price: nextPrice,
-        avg_price: vwap !== null ? vwap : last.avg_price,
+        avg_price: isVirtualOpen ? 0 : vwap !== null ? vwap : last.avg_price,
         volume_lots: volDelta,
         amount_yuan: amtDelta > 0 ? amtDelta : volDelta * nextPrice * 100,
+        phase:
+          qTime <= "09:29" ? "open_auction" : qTime >= "14:57" ? "close_auction" : "continuous",
       };
       return [...sorted, tail];
     }
     return sorted;
   }, [activeMinuteRaw, quote, isReplayMode, selectedDate]);
+
+  const hasOpenAuctionPoints = useMemo(
+    () => activeMinutePoints.some((p) => normalizeMinuteTime(p.time) < "09:30"),
+    [activeMinutePoints]
+  );
 
   const activeKline = useMemo(() => {
     if (!klineData) return null;
@@ -554,13 +610,19 @@ export function FocusMonitorPage() {
   const minuteOption = useMemo<EChartsOption>(() => {
     const c = getThemeColors();
     const pts = activeMinutePoints;
+    const showAuction = includeAuction;
+    const slots = showAuction ? MINUTE_SLOTS_FULL : MINUTE_SLOTS_REGULAR;
+    const slotIndex = showAuction ? MINUTE_FULL_INDEX : MINUTE_REGULAR_INDEX;
+    const tickLabels = showAuction ? MINUTE_TICK_LABELS_FULL : MINUTE_TICK_LABELS_REGULAR;
     const preClose =
       activeMinuteRaw && activeMinuteRaw.pre_close > 0 ? activeMinuteRaw.pre_close : 0;
     const priceColor = settings.theme === "light" ? c.tech : "#38bdf8";
-    const priceData: (number | null)[] = new Array(MINUTE_SLOTS.length).fill(null);
-    const avgData: (number | null)[] = new Array(MINUTE_SLOTS.length).fill(null);
+    const auctionBg =
+      settings.theme === "light" ? "rgba(154, 116, 50, 0.09)" : "rgba(201, 169, 110, 0.10)";
+    const priceData: (number | null)[] = new Array(slots.length).fill(null);
+    const avgData: (number | null)[] = new Array(slots.length).fill(null);
     const volData: Array<{ value: number; itemStyle: { color: string } } | null> = new Array(
-      MINUTE_SLOTS.length
+      slots.length
     ).fill(null);
     const pointByIndex = new Map<number, MinutePoint>();
     const sortedPts = [...pts].sort((a, b) =>
@@ -569,14 +631,16 @@ export function FocusMonitorPage() {
     let prevPrice = preClose > 0 ? preClose : 0;
     let maxAbsPct = 2;
     for (const p of sortedPts) {
-      const idx = MINUTE_SLOT_INDEX.get(normalizeMinuteTime(p.time));
+      const nt = normalizeMinuteTime(p.time);
+      const idx = slotIndex.get(nt);
       if (idx === undefined) continue;
       priceData[idx] = p.price;
       avgData[idx] = p.avg_price > 0 ? p.avg_price : null;
       const isUp = prevPrice > 0 ? p.price >= prevPrice : true;
+      const isAuctionSlot = nt <= "09:29" || nt >= "14:57";
       volData[idx] = {
         value: p.volume_lots,
-        itemStyle: { color: isUp ? c.up : c.down },
+        itemStyle: { color: isAuctionSlot ? c.gold : isUp ? c.up : c.down },
       };
       pointByIndex.set(idx, p);
       if (p.price > 0) prevPrice = p.price;
@@ -591,6 +655,57 @@ export function FocusMonitorPage() {
     const priceMax =
       preClose > 0 ? Number((preClose * (1 + pctBound / 100)).toFixed(2)) : undefined;
     const axisText = { color: c.textMuted, fontSize: 10, fontFamily: CHART_MONO_FONT };
+
+    const markLineData: Array<Record<string, unknown>> = [];
+    if (preClose > 0) {
+      markLineData.push({
+        yAxis: preClose,
+        lineStyle: { color: c.textMuted, type: "dashed", width: 1 },
+      });
+    }
+    if (showAuction) {
+      markLineData.push(
+        {
+          xAxis: "09:30",
+          lineStyle: { color: c.gold, type: "dotted", width: 1, opacity: 0.55 },
+        },
+        {
+          xAxis: "14:57",
+          lineStyle: { color: c.gold, type: "dotted", width: 1, opacity: 0.55 },
+        }
+      );
+    }
+
+    const priceMarkArea = showAuction
+      ? {
+          silent: true,
+          itemStyle: { color: auctionBg },
+          label: {
+            show: true,
+            position: "insideTop",
+            distance: 4,
+            color: c.gold,
+            fontSize: 9.5,
+            fontFamily: CHART_MONO_FONT,
+          },
+          data: [
+            [{ name: "早竞", xAxis: "09:15" }, { xAxis: "09:29" }],
+            [{ name: "尾", xAxis: "14:57" }, { xAxis: "15:00" }],
+          ],
+        }
+      : undefined;
+
+    const volMarkArea = showAuction
+      ? {
+          silent: true,
+          itemStyle: { color: auctionBg },
+          label: { show: false },
+          data: [
+            [{ xAxis: "09:15" }, { xAxis: "09:29" }],
+            [{ xAxis: "14:57" }, { xAxis: "15:00" }],
+          ],
+        }
+      : undefined;
 
     return {
       animationDuration: 180,
@@ -614,29 +729,37 @@ export function FocusMonitorPage() {
               : pct < 0
               ? c.down
               : c.textSecondary;
+          const phase = minutePhaseLabel(normalizeMinuteTime(p.time), p.phase);
           return (
             `<div style="font-family:${CHART_MONO_FONT};font-size:11.5px;line-height:1.65">` +
-            `<div style="color:${c.textMuted};margin-bottom:2px">${p.time}</div>` +
+            `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px">` +
+            `<span style="color:${c.textMuted}">${p.time}</span>` +
+            `<span style="font-size:10px;color:${phase.isAuction ? c.gold : c.textMuted}">${phase.text}</span>` +
+            `</div>` +
             `<div>价格 <b style="color:${pctColor}">${p.price.toFixed(2)}</b>${
               pct === null ? "" : ` <span style="color:${pctColor}">${fmtPct(pct)}</span>`
             }</div>` +
             `<div>均价 <span style="color:#f59e0b">${
               p.avg_price > 0 ? p.avg_price.toFixed(2) : "—"
             }</span></div>` +
-            `<div>成交量 <b>${p.volume_lots.toLocaleString()}手</b></div>` +
+            `<div>成交量 <b>${p.volume_lots.toLocaleString()}手</b>${
+              p.amount_yuan > 0
+                ? ` <span style="color:${c.textSecondary}">(${fmtYuan(p.amount_yuan)})</span>`
+                : ""
+            }</div>` +
             `</div>`
           );
         },
       },
       grid: [
-        { left: 52, right: 52, top: 14, height: "62%" },
+        { left: 52, right: 52, top: 16, height: "61%" },
         { left: 52, right: 52, top: "74%", height: "20%" },
       ],
       xAxis: [
         {
           type: "category",
           gridIndex: 0,
-          data: MINUTE_SLOTS,
+          data: slots,
           boundaryGap: false,
           axisLine: { lineStyle: { color: c.border } },
           axisTick: { show: false },
@@ -646,7 +769,7 @@ export function FocusMonitorPage() {
         {
           type: "category",
           gridIndex: 1,
-          data: MINUTE_SLOTS,
+          data: slots,
           boundaryGap: false,
           axisLine: { lineStyle: { color: c.border } },
           axisTick: { show: false },
@@ -655,7 +778,7 @@ export function FocusMonitorPage() {
             fontSize: 10,
             fontFamily: CHART_MONO_FONT,
             interval: 0,
-            formatter: (value: string) => (MINUTE_TICK_LABELS.has(value) ? value : ""),
+            formatter: (value: string) => (tickLabels.has(value) ? value : ""),
           },
           splitLine: { show: false },
         },
@@ -709,14 +832,14 @@ export function FocusMonitorPage() {
           lineStyle: { color: priceColor, width: 1.8 },
           itemStyle: { color: priceColor },
           areaStyle: { color: priceColor, opacity: 0.12 },
+          markArea: priceMarkArea as any,
           markLine:
-            preClose > 0
+            markLineData.length > 0
               ? {
                   silent: true,
                   symbol: "none",
-                  lineStyle: { color: c.textMuted, type: "dashed", width: 1 },
                   label: { show: false },
-                  data: [{ yAxis: preClose }],
+                  data: markLineData as any,
                 }
               : undefined,
         },
@@ -739,10 +862,11 @@ export function FocusMonitorPage() {
           yAxisIndex: 2,
           data: volData,
           barWidth: "65%",
+          markArea: volMarkArea as any,
         },
       ],
     };
-  }, [activeMinutePoints, activeMinuteRaw, settings.theme]);
+  }, [activeMinutePoints, activeMinuteRaw, includeAuction, settings.theme]);
 
   const klineOption = useMemo<EChartsOption>(() => {
     const c = getThemeColors();
@@ -1016,16 +1140,27 @@ export function FocusMonitorPage() {
   };
 
   return (
-    <div className="focus-layout">
-      {/* Left: Focus Pool Queue */}
+    <ThreePaneSplit
+      className="focus-layout"
+      testIdPrefix="focus"
+      defaultLeft={256}
+      defaultRight={278}
+      minLeft={200}
+      maxLeft={420}
+      minCenter={360}
+      minRight={220}
+      maxRight={440}
+      left={
       <div className="panel">
         <div className="panel-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 7 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
             <h2 className="panel-title">L3 焦点池 ({filteredList.length})</h2>
-            <span className="muted mono" style={{ fontSize: 10.5 }}>↑ / ↓ 切股</span>
+            <span className="muted mono" style={{ fontSize: 10.5, whiteSpace: "nowrap", flexShrink: 0 }}>
+              {isReplayMode ? `复盘 ${selectedDate}` : `${health?.trade_date ?? ""}`}
+            </span>
           </div>
 
-          <div className="seg-group" style={{ width: "100%" }}>
+          <div className="seg-group focus-filter-group" style={{ width: "100%" }}>
             {(
               [
                 ["all", "全部"],
@@ -1072,11 +1207,25 @@ export function FocusMonitorPage() {
           ) : (
             filteredList.map((s) => {
               const isSel = s.code === selectedFocusCode;
+              const openKline = () => {
+                setSelectedFocusCode(s.code);
+                setChartTab("kline");
+              };
               return (
                 <div
                   key={s.code}
                   className={`focus-row ${isSel ? "active" : ""}`}
+                  data-stock-code={s.code} data-stock-name={s.name}
+                  tabIndex={0}
+                  aria-current={isSel}
+                  title="单击查看详情，双击或回车查看日 K"
                   onClick={() => setSelectedFocusCode(s.code)}
+                  onDoubleClick={openKline}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget || e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    openKline();
+                  }}
                 >
                   <div className="focus-row-top">
                     <span className="focus-row-name">{s.name || s.code}</span>
@@ -1088,6 +1237,22 @@ export function FocusMonitorPage() {
                     </span>
                   </div>
                   <TriggerBadges stock={s} />
+                  {ranked.has(s.code) && (
+                    <button
+                      type="button"
+                      className="badge gold"
+                      style={{ alignSelf: "flex-start", cursor: "pointer" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedFocusCode(s.code);
+                        setChartTab("dragon");
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      title="点开个股龙虎榜"
+                    >
+                      榜 {dragons.views[0].day.slice(5)}
+                    </button>
+                  )}
                   <div className="focus-row-bot mono" style={{ fontSize: 10.5 }}>
                     <span className="secondary">
                       {s.bid1_seal_yuan > 0
@@ -1106,22 +1271,22 @@ export function FocusMonitorPage() {
           )}
         </div>
       </div>
-
-      {/* Middle: Telemetry Header + Seal Evolution Curve */}
+      }
+      center={
       <div className="panel">
         {selectedFocusCode ? (
           <>
-            <div className="focus-header-strip">
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <strong style={{ fontSize: 16 }}>
+            <div className="focus-header-strip" data-stock-code={selectedFocusCode} data-stock-name={displayName}>
+              <div className="focus-header-main">
+                <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 16, whiteSpace: "nowrap" }}>
                     {displayName}
                   </strong>
                   {merged && <TriggerBadges stock={merged} />}
                   {merged?.expires_on && <span className="muted" style={{ fontSize: 11 }}>
                     留池至 {merged.expires_on}
                   </span>}
-                  <span className="mono muted">
+                  <span className="mono muted" style={{ whiteSpace: "nowrap" }}>
                     {selectedFocusCode}
                     {!isReplayMode && quote?.market ? ` · ${quote.market.toUpperCase()}` : ""}
                   </span>
@@ -1144,7 +1309,7 @@ export function FocusMonitorPage() {
                     title={
                       isReplayMode
                         ? "历史复盘模式禁用强制刷新"
-                        : "按需立即强刷五档与当日完整分笔"
+                        : "立即刷新五档与最近分笔"
                     }
                   >
                     <RefreshCw size={11} />
@@ -1152,24 +1317,35 @@ export function FocusMonitorPage() {
                   </button>
                 </div>
 
-                <div className="secondary" style={{ marginTop: 5, fontSize: 11 }}>
-                  流通市值{" "}
-                  <span className="mono">{fmtYuan(quote?.float_market_cap_yuan)}</span> · 换手{" "}
-                  <span className="mono">
-                    {quote?.turnover_rate ? `${quote.turnover_rate.toFixed(2)}%` : "—"}
-                  </span>{" "}
-                  · 封流比{" "}
-                  <span className="mono gold">
-                    {merged?.seal_float_ratio ? fmtRatioPct(merged.seal_float_ratio, 2) : "—"}
-                  </span>{" "}
-                  · 开板{" "}
-                  <span className={`mono ${(merged?.open_count ?? 0) > 0 ? "warn" : ""}`}>
-                    {merged?.open_count ?? 0}次
+                <div className="secondary focus-meta-line">
+                  <span>
+                    流通市值 <span className="mono">{fmtYuan(quote?.float_market_cap_yuan)}</span>
+                  </span>
+                  <span className="muted">·</span>
+                  <span>
+                    换手{" "}
+                    <span className="mono">
+                      {quote?.turnover_rate ? `${quote.turnover_rate.toFixed(2)}%` : "—"}
+                    </span>
+                  </span>
+                  <span className="muted">·</span>
+                  <span>
+                    封流比{" "}
+                    <span className="mono gold">
+                      {merged?.seal_float_ratio ? fmtRatioPct(merged.seal_float_ratio, 2) : "—"}
+                    </span>
+                  </span>
+                  <span className="muted">·</span>
+                  <span>
+                    开板{" "}
+                    <span className={`mono ${(merged?.open_count ?? 0) > 0 ? "warn" : ""}`}>
+                      {merged?.open_count ?? 0}次
+                    </span>
                   </span>
                 </div>
               </div>
 
-              <div style={{ textAlign: "right" }}>
+              <div className="focus-header-price">
                 <div className={`focus-price-big mono ${pctClass(headerPct)}`}>
                   {headerPrice}
                 </div>
@@ -1197,6 +1373,7 @@ export function FocusMonitorPage() {
                     ["minute", "分时"],
                     ["kline", "日K"],
                     ["seal", "封单轨迹"],
+                    ["dragon", "龙虎榜"],
                   ] as Array<[FocusChartTab, string]>
                 ).map(([id, label]) => (
                   <button
@@ -1222,6 +1399,28 @@ export function FocusMonitorPage() {
                   justifyContent: "flex-end",
                 }}
               >
+                {chartTab === "minute" && (
+                  <button
+                    type="button"
+                    data-testid="minute-auction-toggle"
+                    className={`seg-btn ${includeAuction ? "active" : ""}`}
+                    style={{
+                      height: 22,
+                      padding: "0 8px",
+                      fontSize: 10.5,
+                      border: "1px solid var(--sa-border-strong)",
+                      borderRadius: "var(--sa-radius-ctrl)",
+                    }}
+                    onClick={() => setIncludeAuction((v) => !v)}
+                    title="显示/隐藏早盘集合竞价 (09:15–09:29) 与尾盘集合竞价 (14:57–15:00)"
+                  >
+                    {includeAuction
+                      ? hasOpenAuctionPoints
+                        ? "含竞价 09:15–15:00"
+                        : "含竞价"
+                      : "仅连续 09:30–15:00"}
+                  </button>
+                )}
                 {chartTab === "kline" && (
                   <>
                     <span className="mono" style={{ fontSize: 10, color: MA_COLORS.ma5 }}>
@@ -1259,7 +1458,9 @@ export function FocusMonitorPage() {
               style={{ paddingTop: 6 }}
               data-testid="focus-chart-body"
             >
-              {chartTab === "seal" ? (
+              {chartTab === "dragon" ? (
+                <StockBoard code={selectedFocusCode} data={dragons} />
+              ) : chartTab === "seal" ? (
                 sealHistory.length > 0 ? (
                   <EChart
                     option={sealOption}
@@ -1375,23 +1576,23 @@ export function FocusMonitorPage() {
 
             <div className="focus-metrics-bar">
               <div className="focus-metric-cell">
-                <div className="m-label">大单主动买</div>
+                <div className="m-label" title="大单主动买">大单主动买</div>
                 <div className="m-val mono up">{fmtYuan(largeSummary.buy, true)}</div>
               </div>
               <div className="focus-metric-cell">
-                <div className="m-label">大单主动卖</div>
+                <div className="m-label" title="大单主动卖">大单主动卖</div>
                 <div className="m-val mono down">
                   {largeSummary.sell > 0 ? `-${fmtYuan(largeSummary.sell)}` : "—"}
                 </div>
               </div>
               <div className="focus-metric-cell">
-                <div className="m-label">大单净额</div>
+                <div className="m-label" title="大单净额">大单净额</div>
                 <div className={`m-val mono ${pctClass(largeSummary.net)}`}>
                   {fmtYuan(largeSummary.net, true)}
                 </div>
               </div>
               <div className="focus-metric-cell">
-                <div className="m-label">大单笔数 (≥50万)</div>
+                <div className="m-label" title="大单笔数 (≥50万)">大单笔数 (≥50万)</div>
                 <div className="m-val mono gold">{largeSummary.count} 笔</div>
               </div>
             </div>
@@ -1402,11 +1603,16 @@ export function FocusMonitorPage() {
           </div>
         )}
       </div>
-
-      {/* Right: 5-Level Order Book + Tick Stream */}
+      }
+      right={
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title">{isReplayMode ? "历史复盘五档盘口" : "实时五档盘口"}</h2>
+          {!isReplayMode && quote?.quote_time?.length === 14 && (
+            <span className="mono muted" style={{fontSize: 11}} title="上游盘口时间">
+              {quote.quote_time.slice(8,10)}:{quote.quote_time.slice(10,12)}:{quote.quote_time.slice(12)}
+            </span>
+          )}
           <span className={`badge ${isReplayMode ? "warn" : isSealed ? "up" : "warn"}`}>
             {isReplayMode ? "无五档" : quote ? (isSealed ? "涨停封死" : "盘口撮合") : "待拉取"}
           </span>
@@ -1478,14 +1684,20 @@ export function FocusMonitorPage() {
         )}
 
         <div className="panel-head">
-          <h2 className="panel-title">分笔成交 ({visibleTicks.length})</h2>
+          <h2 className="panel-title" style={{whiteSpace:"nowrap"}}>分笔成交 ({visibleTicks.length})</h2>
+          {!isReplayMode && activeDetail?.ticks_fetched_at && (
+            <span className="mono muted" style={{fontSize: 10}} title="最近成功获取分笔的时间，成交时刻见各行">
+              {activeDetail.ticks_fetched_at.slice(11, 19)}
+            </span>
+          )}
           <button
             type="button"
             className={`seg-btn ${largeOnly ? "active" : ""}`}
-            style={{ border: "1px solid var(--sa-border)" }}
+            style={{ border: "1px solid var(--sa-border)", whiteSpace: "nowrap", flexShrink: 0 }}
+            title="按空格键切换大单筛选"
             onClick={() => setLargeOnly((v) => !v)}
           >
-            仅看大单 (Space)
+            仅看大单
           </button>
         </div>
 
@@ -1503,7 +1715,7 @@ export function FocusMonitorPage() {
               </span>
             </div>
           ) : (
-            visibleTicks.slice(0, 200).map((tk, idx) => (
+            visibleTicks.slice(0, isReplayMode ? 200 : 600).map((tk, idx) => (
               <div
                 key={`${tk.tick_time}-${idx}`}
                 className={`tick-row ${tk.is_large_order ? "is-large" : ""}`}
@@ -1525,6 +1737,7 @@ export function FocusMonitorPage() {
           )}
         </div>
       </div>
-    </div>
+      }
+    />
   );
 }

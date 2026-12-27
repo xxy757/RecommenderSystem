@@ -815,6 +815,10 @@
           "tag": "json:\"tags\"",
           "type": "[]string"
         },
+        "TicksFetchedAt": {
+          "tag": "json:\"ticks_fetched_at,omitempty\"",
+          "type": "string"
+        },
         "UpdatedAt": {
           "tag": "json:\"updated_at\"",
           "type": "time.Time"
@@ -4476,6 +4480,10 @@
         },
         "seal_history": {
           "type": "SealPoint[]",
+          "optional": true
+        },
+        "ticks_fetched_at": {
+          "type": "string",
           "optional": true
         },
         "recent_ticks": {

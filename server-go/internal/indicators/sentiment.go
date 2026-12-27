@@ -15,14 +15,8 @@ const (
 	STScopeExclude          = "exclude_st"
 )
 
-// IsSTStock reports whether a stock name belongs to the ST / *ST / SST / S*ST risk-warning family.
-func IsSTStock(name string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(name))
-	return strings.HasPrefix(upper, "ST") ||
-		strings.HasPrefix(upper, "*ST") ||
-		strings.HasPrefix(upper, "SST") ||
-		strings.HasPrefix(upper, "S*ST")
-}
+// IsSTStock uses the same eligibility rule as focus and price limits.
+func IsSTStock(name string) bool { return model.IsSTStock(name) }
 
 // ClassifyStage maps a composite sentiment score to the fixed cycle stage vocabulary.
 // A nil score is unavailable, while a real zero score is freezing.

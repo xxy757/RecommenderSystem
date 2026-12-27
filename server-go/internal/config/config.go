@@ -10,6 +10,7 @@ import (
 
 // Config holds all runtime settings for the Go StockAdvisor Data Hub server.
 type Config struct {
+	InsightsDir                    string
 	ListenAddr                     string
 	APIToken                       string
 	AllowedOrigins                 []string
@@ -91,6 +92,7 @@ func Load() Config {
 	}
 
 	return Config{
+		InsightsDir:            os.Getenv("HUB_INSIGHTS_DIR"),
 		ListenAddr:             getEnv("HUB_LISTEN_ADDR", "127.0.0.1:8080"),
 		APIToken:               os.Getenv("HUB_API_TOKEN"),
 		AllowedOrigins:         origins,
@@ -99,9 +101,9 @@ func Load() Config {
 		PythonBin:              firstNonEmpty(os.Getenv("HUB_PYTHON_BIN"), defaultPythonBin()),
 		PipelineScript:         firstNonEmpty(os.Getenv("HUB_PIPELINE_SCRIPT"), defaultPipelineScript()),
 		EnableScheduler:        getEnvBool("HUB_ENABLE_SCHEDULER", true),
-		L1IntervalSec:          getEnvInt("HUB_L1_INTERVAL_SEC", 60),
+		L1IntervalSec:          getEnvInt("HUB_L1_INTERVAL_SEC", 6),
 		L2IntervalSec:          getEnvInt("HUB_L2_INTERVAL_SEC", 30),
-		L3IntervalSec:          getEnvInt("HUB_L3_INTERVAL_SEC", 5),
+		L3IntervalSec:          getEnvInt("HUB_L3_INTERVAL_SEC", 2),
 		LargeOrderThreshold:    getEnvFloat("HUB_LARGE_ORDER_YUAN", 500000),
 		FocusHold:              getEnvInt("HUB_FOCUS_DAYS", 10),
 		ShortDays:              getEnvInt("HUB_SHORT_DAYS", 5),

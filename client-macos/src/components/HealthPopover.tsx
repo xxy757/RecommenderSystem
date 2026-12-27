@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { RefreshCw, X } from "lucide-react";
 import { useHub } from "../context/HubContext";
 import { formatUptime, phaseLabel, providerStatusLabel } from "../utils/format";
 
@@ -12,6 +12,18 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
   const { health, healthLatencyMs, api, refreshHealthAndCore, showToast, connError } = useHub();
   const [refreshing, setRefreshing] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+      document.getElementById("health-toggle")?.focus();
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleManualRefresh = async () => {
@@ -19,7 +31,7 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
     try {
       await api.triggerCollectorRefresh();
       await refreshHealthAndCore();
-      showToast("已触发服务端 L1/L2/L3 同步刷新");
+      showToast("已触发服务器行情采集");
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? `刷新失败：${err.message}` : "刷新失败");
@@ -29,12 +41,19 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
   };
 
   return (
-    <div className="popover" role="dialog" aria-label="数据源健康详情" onClick={(e) => e.stopPropagation()}>
+    <div id="health-details" className="popover" role="dialog" aria-label="数据源健康详情" onClick={(e) => e.stopPropagation()}>
       <div className="panel-head">
-        <h3 className="panel-title">Go 数据中台健康状态</h3>
+        <h3 className="panel-title">行情服务</h3>
         <span className={`badge mono ${health ? "down" : "warn"}`}>
-          {health ? `200 OK · ${healthLatencyMs ?? "—"}ms` : "离线"}
+          {health ? `已连接 · ${healthLatencyMs ?? "—"} ms` : "离线"}
         </span>
+        <button type="button" className="top-btn icon-only" aria-label="关闭行情服务详情"
+          autoFocus onClick={() => {
+            onClose();
+            document.getElementById("health-toggle")?.focus();
+          }}>
+          <X size={15} />
+        </button>
       </div>
 
       {health ? (
@@ -52,9 +71,9 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
             </span>
           </div>
           <div className="health-row">
-            <span className="secondary">Go RSS / 协程 / WS</span>
+            <span className="secondary">内存 / 协程 / 连接数</span>
             <span className="mono">
-              {health.mem_alloc_mb.toFixed(1)} MB · {health.goroutines}g · {health.ws_clients}ws
+              {health.mem_alloc_mb.toFixed(1)} MB · {health.goroutines} · {health.ws_clients}
             </span>
           </div>
           <div className="health-row">
@@ -89,8 +108,8 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
         </div>
       ) : (
         <div className="empty-state" style={{ padding: "18px 12px" }}>
-          <span className="warn">{connError || "无法连接到 Go 服务端"}</span>
-          <span>请检查「设置」页的服务端地址或启动本地 server-go</span>
+          <span className="warn">{connError || "无法连接行情服务"}</span>
+          <span>请在「设置」中检查服务地址和连接状态</span>
         </div>
       )}
 
@@ -104,7 +123,7 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
         }}
       >
         <span className="muted mono" style={{ fontSize: 10.5 }}>
-          2C2G 内存预算 &lt; 80 MB
+          手动采集将刷新服务器行情
         </span>
         <button
           className="btn"
@@ -114,7 +133,7 @@ export function HealthPopover({ open, onClose }: HealthPopoverProps) {
           style={{ height: 24, fontSize: 11 }}
         >
           <RefreshCw size={11} />
-          {refreshing ? "刷新中..." : "立即采集刷新"}
+          {refreshing ? "刷新中..." : "立即采集"}
         </button>
       </div>
     </div>

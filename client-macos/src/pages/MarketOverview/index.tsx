@@ -1,8 +1,11 @@
+import { rowAction, sortHeader } from "../../components/rowAction";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { Info } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
+import { TwoPaneSplit } from "../../components/SplitPane";
 import { useHub } from "../../context/HubContext";
+import { DEFAULT_PANEL_LAYOUTS } from "../../services/layout";
 import type { LimitPoolItem, PoolType } from "../../types/api";
 import {
   fmtPct,
@@ -176,6 +179,7 @@ export function MarketOverviewPage() {
       setSortDir(-1);
     }
   };
+  const header = sortHeader(sortKey, sortDir, toggleSort);
 
   const totalStocks = overview?.total_stocks ?? 0;
   const sentimentScore = overview?.sentiment_score;
@@ -249,10 +253,7 @@ export function MarketOverviewPage() {
             {hasSentimentScore ? sentimentScore.toFixed(1) : "—"}
           </div>
           <div className="kpi-meta">
-            <span>
-              四因子合成 (0–100)
-              {overview?.formula_version ? ` · ${overview.formula_version}` : ""}
-            </span>
+            <span title={overview?.formula_version}>四因子 · 0–100</span>
             <span className="mono">{overview?.trade_date || health?.trade_date || "—"}</span>
           </div>
           {overview && !hasSentimentScore && (
@@ -264,7 +265,7 @@ export function MarketOverviewPage() {
               <span>
                 {overview.sentiment_missing_reasons && overview.sentiment_missing_reasons.length > 0
                   ? `缺失分项：${overview.sentiment_missing_reasons.join("、")}`
-                  : "关键情绪分项缺失，后端返回暂无数据（未伪造 60 分）"}
+                  : "缺少关键分项，暂无数据"}
               </span>
             </div>
           )}
@@ -328,7 +329,15 @@ export function MarketOverviewPage() {
       </div>
 
       {/* Middle Split: Distribution Histogram + Board Height Ladder */}
-      <div className="market-mid">
+      <TwoPaneSplit
+        storageKey="marketMid"
+        defaultRatio={DEFAULT_PANEL_LAYOUTS.marketMid}
+        minLeft={290}
+        minRight={280}
+        className="market-mid"
+        handleLabel="调整涨跌分布图与连板梯队宽度"
+        testIdPrefix="market-mid"
+        left={
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">全市场涨跌分布直方图</h2>
@@ -353,7 +362,8 @@ export function MarketOverviewPage() {
             )}
           </div>
         </div>
-
+        }
+        right={
         <div className="panel">
           <div className="panel-head">
             <h2 className="panel-title">连板梯队全景</h2>
@@ -377,6 +387,7 @@ export function MarketOverviewPage() {
                         key={s.code}
                         type="button"
                         className="stock-chip"
+                        data-stock-code={s.code} data-stock-name={s.name}
                         onClick={() => jumpToFocusStock(s.code)}
                         title={`${s.name} (${s.code}) · ${s.industry || "—"}`}
                       >
@@ -396,7 +407,8 @@ export function MarketOverviewPage() {
             )}
           </div>
         </div>
-      </div>
+        }
+      />
 
       {/* Bottom 4-Tab Authoritative Pools Table */}
       <div className="panel" style={{ flex: 1, minHeight: 220 }}>
@@ -431,19 +443,22 @@ export function MarketOverviewPage() {
               <thead>
                 <tr>
                   <th>股票</th>
-                  <th className="num sortable" onClick={() => toggleSort("price")}>现价</th>
-                  <th className="num sortable" onClick={() => toggleSort("pct_change")}>涨跌幅</th>
-                  <th className="num sortable" onClick={() => toggleSort("board_height")}>连板</th>
-                  <th className="num sortable" onClick={() => toggleSort("seal_amount_yuan")}>封单金额</th>
+                  <th {...header("price", "现价")} />
+                  <th {...header("pct_change", "涨跌幅")} />
+                  <th {...header("board_height", "连板")} />
+                  <th {...header("seal_amount_yuan", "封单金额")} />
                   <th className="num">首次封板</th>
-                  <th className="num sortable" onClick={() => toggleSort("open_count")}>炸板次</th>
-                  <th className="num sortable" onClick={() => toggleSort("turnover_rate")}>换手率</th>
+                  <th {...header("open_count", "炸板次")} />
+                  <th {...header("turnover_rate", "换手率")} />
                   <th>所属行业</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedPool.map((r) => (
-                  <tr key={`${r.pool_type}-${r.code}`} onClick={() => jumpToFocusStock(r.code)}>
+                  <tr key={`${r.pool_type}-${r.code}`}
+                    data-stock-code={r.code} data-stock-name={r.name}
+                    {...rowAction(() => jumpToFocusStock(r.code))}
+                  >
                     <td>
                       <strong>{r.name}</strong>{" "}
                       <span className="mono muted">{r.code}</span>

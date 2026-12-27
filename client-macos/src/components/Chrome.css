@@ -1,0 +1,163 @@
+/* The title area is shared with the native macOS window controls. */
+#root .app-shell {
+  --title-height: 52px;
+  grid-template-rows: var(--title-height) minmax(0, 1fr);
+}
+
+.topbar .topbar-left {
+  flex: 1;
+  gap: 12px;
+}
+
+.topbar .brand {
+  gap: 7px;
+  border: 0;
+  padding: 0;
+}
+
+.topbar .brand-mark {
+  width: 25px;
+  height: 25px;
+  border-radius: 6px;
+  background: var(--sa-gold);
+  color: var(--sa-bg-frame);
+}
+
+.topbar .brand-text {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.topbar .view-history {
+  display: flex;
+  flex: none;
+}
+
+.topbar .ticker-strip {
+  flex: 1;
+  gap: 0;
+  height: 100%;
+}
+
+/* Leave static text inside the draggable surface. */
+.topbar .ticker-item,
+.topbar .brand > * {
+  pointer-events: none;
+}
+
+.topbar .ticker-item {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto auto;
+  column-gap: 8px;
+  row-gap: 1px;
+  padding: 0 14px;
+  border-left: 1px solid var(--sa-border);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.topbar .ticker-item .t-name {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+
+.topbar .ticker-item .t-val {
+  font-weight: 650;
+  font-size: 13px;
+}
+
+.topbar .topbar-right {
+  flex: none;
+  white-space: nowrap;
+  gap: 7px;
+}
+
+.topbar .date-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.topbar .top-btn,
+.topbar .cmdk-trigger,
+.topbar .top-date-input {
+  height: 30px;
+  font-size: 12px;
+}
+
+.topbar .cmdk-trigger {
+  color: var(--sa-text-secondary);
+  min-width: 150px;
+}
+
+.topbar .cmdk-trigger .kbd { margin-left: auto; }
+
+.topbar .top-btn.icon-only,
+#health-details .top-btn.icon-only {
+  background: transparent;
+  border-color: transparent;
+}
+
+.topbar .top-btn:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.topbar .top-btn:not(:disabled):hover,
+.topbar .cmdk-trigger:hover,
+#health-details .top-btn.icon-only:hover {
+  background: var(--sa-bg-hover);
+  color: var(--sa-text-primary);
+}
+
+.topbar .top-btn.icon-only.active {
+  color: var(--sa-gold-bright);
+  background: var(--sa-gold-dim);
+}
+
+.nav-rail .nav-item {
+  width: 50px;
+  height: 52px;
+  gap: 6px;
+  border-radius: 7px;
+  color: var(--sa-text-secondary);
+}
+
+.nav-rail .nav-item:hover { color: var(--sa-text-primary); }
+.nav-rail .nav-item.active { color: var(--sa-gold-bright); border-color: transparent; }
+.nav-rail .nav-item span { font-size: 12px; }
+.nav-rail .nav-item.active span { font-weight: 650; }
+.nav-rail .nav-item.active::before { left: -8px; width: 3px; }
+
+#health-details {
+  top: calc(var(--title-height) + 5px);
+  width: 360px;
+  max-height: calc(100vh - var(--title-height) - 20px);
+  overflow-y: auto;
+}
+
+#health-details .panel-title { margin-right: auto; }
+#health-details .health-row { font-size: 12px; padding-block: 9px; }
+
+@media (max-width: 1439px) {
+  .topbar .ticker-item { padding-inline: 9px; column-gap: 5px; }
+  .topbar .topbar-left { gap: 8px; }
+  .topbar .cmdk-trigger { min-width: 0; }
+}
+
+@media (max-width: 1359px) {
+  .topbar .brand-text { display: none; }
+  .topbar .topbar-right { gap: 5px; }
+}
+
+@media (max-width: 1219px) {
+  .topbar .ticker-item:nth-child(4),
+  .topbar .cmdk-trigger span:first-of-type { display: none; }
+}
+
+@media (max-width: 1069px) {
+  .topbar .ticker-item:nth-child(n+2) { display: none; }
+}

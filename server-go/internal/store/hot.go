@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type HotStore struct {
 	indices           []model.IndexQuote
 	quotes            map[string]model.StockQuote
 	universeCodes     []string
+	universeST        map[string]bool
+	poolST            map[string]bool
 	moneyFlow         map[string][2]*float64 // [main, super_large]; nil means unknown
 	quoteQuality      *model.QuoteQuality
 	poolMeta          map[model.PoolType]model.PoolQuality
@@ -39,6 +42,7 @@ type HotStore struct {
 	alertSeen         map[string]struct{}
 	watchlist         map[string]struct{}
 	focus             map[string]*model.FocusStockState
+	auctionMinutes    map[string]map[string]model.MinutePoint
 	rolling           map[string]model.FocusWindow
 	computedOverview  model.MarketOverview
 	hasOverview       bool
@@ -60,8 +64,9 @@ func NewHotStore(tradeDate string, initialCapacity int) *HotStore {
 		poolKnown: make(map[model.PoolType]bool),
 		alertSeen: make(map[string]struct{}, maxHotAlerts),
 		watchlist: make(map[string]struct{}),
-		focus:     make(map[string]*model.FocusStockState, initialCapacity),
-		rolling:   make(map[string]model.FocusWindow),
+		focus:          make(map[string]*model.FocusStockState, initialCapacity),
+		auctionMinutes: make(map[string]map[string]model.MinutePoint, initialCapacity),
+		rolling:        make(map[string]model.FocusWindow),
 	}
 }
 
@@ -86,12 +91,9 @@ func (h *HotStore) ResetForNewDay(tradeDate string) {
 	h.alertSeen = make(map[string]struct{}, maxHotAlerts)
 	h.pools = make(map[model.PoolType][]model.LimitPoolItem)
 	h.focus = make(map[string]*model.FocusStockState)
-	for code := range h.watchlist {
-		h.focus[code] = &model.FocusStockState{
-			Code: code,
-			Tags: []string{"watchlist"},
-		}
-	}
+	h.auctionMinutes = make(map[string]map[string]model.MinutePoint)
+	h.poolST = nil
+	h.rebuildFocusLocked()
 }
 
 func (h *HotStore) SetPhase(tradeDate, phase string) {
@@ -129,7 +131,11 @@ func (h *HotStore) SetUniverse(stocks []model.UniverseStock) {
 	defer h.mu.Unlock()
 	codes := make([]string, 0, len(stocks))
 	h.moneyFlow = make(map[string][2]*float64, len(stocks))
+	h.universeST = make(map[string]bool)
 	for _, s := range stocks {
+		if model.IsSTStock(s.Name) {
+			h.universeST[s.Code] = true
+		}
 		codes = append(codes, s.Code)
 		var mainPtr, superPtr *float64
 		if s.MainNetInflowKnown {
@@ -147,6 +153,7 @@ func (h *HotStore) SetUniverse(stocks []model.UniverseStock) {
 		}
 	}
 	h.universeCodes = codes
+	h.rebuildFocusLocked()
 }
 
 func (h *HotStore) UniverseCodes() []string {
@@ -171,13 +178,16 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 	defer h.mu.Unlock()
 
 	now := time.Now().In(calendar.ShanghaiLoc)
-	nowStr := now.Format("15:04:05")
+
 	if deltaAlertYuan <= 0 {
 		deltaAlertYuan = 5_000_000
 	}
 
 	var generated []model.AlertEvent
 	for _, q := range quotes {
+		if staleQuote(h.quotes[q.Code], q) {
+			continue
+		}
 		if prev, existed := h.quotes[q.Code]; existed {
 			if q.Name == "" && prev.Name != "" {
 				q.Name = prev.Name
@@ -206,63 +216,8 @@ func (h *HotStore) UpdateQuotes(quotes []model.StockQuote, deltaAlertYuan float6
 			q.MoneyFlowStatus = "unknown"
 		}
 
-		if prev, existed := h.quotes[q.Code]; existed && prev.Price > 0 && q.Price > 0 {
-			wasLU := model.IsAtLimitUp(prev)
-			isLU := model.IsAtLimitUp(q)
-			deltaAmt := q.AmountYuan - prev.AmountYuan
-
-			if !wasLU && isLU {
-				generated = append(generated, model.AlertEvent{
-					ID:         fmt.Sprintf("delta-lu-%s-%s", nowStr, q.Code),
-					TradeDate:  h.tradeDate,
-					EventTime:  nowStr,
-					Code:       q.Code,
-					Name:       q.Name,
-					EventType:  "delta_limit_up",
-					EventName:  "实时封涨停",
-					Detail:     fmt.Sprintf("现价 %.2f (%.2f%%)", q.Price, q.PctChange),
-					AmountYuan: q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100,
-					PctChange:  q.PctChange,
-					Source:     "delta",
-					CreatedAt:  now,
-				})
-			} else if wasLU && !isLU {
-				generated = append(generated, model.AlertEvent{
-					ID:         fmt.Sprintf("delta-zb-%s-%s", nowStr, q.Code),
-					TradeDate:  h.tradeDate,
-					EventTime:  nowStr,
-					Code:       q.Code,
-					Name:       q.Name,
-					EventType:  "delta_broken",
-					EventName:  "实时炸板",
-					Detail:     fmt.Sprintf("现价 %.2f (%.2f%%)", q.Price, q.PctChange),
-					AmountYuan: deltaAmt,
-					PctChange:  q.PctChange,
-					Source:     "delta",
-					CreatedAt:  now,
-				})
-			} else if deltaAmt >= deltaAlertYuan {
-				dir := "大额放量"
-				if q.OuterVolLots-prev.OuterVolLots > q.InnerVolLots-prev.InnerVolLots {
-					dir = "瞬时大买扫货"
-				} else if q.InnerVolLots-prev.InnerVolLots > q.OuterVolLots-prev.OuterVolLots {
-					dir = "瞬时大卖砸盘"
-				}
-				generated = append(generated, model.AlertEvent{
-					ID:         fmt.Sprintf("delta-vol-%s-%s", nowStr, q.Code),
-					TradeDate:  h.tradeDate,
-					EventTime:  nowStr,
-					Code:       q.Code,
-					Name:       q.Name,
-					EventType:  "delta_large_order",
-					EventName:  dir,
-					Detail:     fmt.Sprintf("增量 %.0f万 @ %.2f (%.2f%%)", deltaAmt/10000, q.Price, q.PctChange),
-					AmountYuan: model.Round2(deltaAmt),
-					PctChange:  q.PctChange,
-					Source:     "delta",
-					CreatedAt:  now,
-				})
-			}
+		if ev := h.quoteAlertLocked(q, deltaAlertYuan, now); ev != nil {
+			generated = append(generated, *ev)
 		}
 
 		h.quotes[q.Code] = q
@@ -318,6 +273,14 @@ func (h *HotStore) SetPoolResult(poolType model.PoolType, items []model.LimitPoo
 		h.poolKnown[poolType] = true
 	}
 	if poolType == model.PoolLimitUp || poolType == model.PoolBroken {
+		h.poolST = make(map[string]bool)
+		for _, kind := range []model.PoolType{model.PoolLimitUp, model.PoolBroken} {
+			for _, item := range h.pools[kind] {
+				if model.IsSTStock(item.Name) {
+					h.poolST[item.Code] = true
+				}
+			}
+		}
 		h.rebuildFocusLocked()
 	}
 	h.updatedAt = time.Now()
@@ -541,11 +504,257 @@ func sealPointTime(quoteTime string, now time.Time) string {
 	return now.Format("15:04:05")
 }
 
+// Quotes can arrive out of order across the market and focus pollers.
+func staleQuote(prev, q model.StockQuote) bool {
+	if len(prev.QuoteTime) < 8 || len(q.QuoteTime) < 8 {
+		return false
+	}
+	return q.QuoteTime < prev.QuoteTime || (q.QuoteTime[:8] == prev.QuoteTime[:8] && q.VolumeLots < prev.VolumeLots)
+}
+
+func (h *HotStore) quoteAlertLocked(q model.StockQuote, deltaAlertYuan float64, now time.Time) *model.AlertEvent {
+	nowStr := now.Format("15:04:05")
+	if prev, existed := h.quotes[q.Code]; existed && prev.Price > 0 && q.Price > 0 {
+		wasLU := model.IsAtLimitUp(prev)
+		isLU := model.IsAtLimitUp(q)
+		deltaAmt := q.AmountYuan - prev.AmountYuan
+
+		if !wasLU && isLU {
+			return &model.AlertEvent{
+				ID:         fmt.Sprintf("delta-lu-%s-%s", nowStr, q.Code),
+				TradeDate:  h.tradeDate,
+				EventTime:  nowStr,
+				Code:       q.Code,
+				Name:       q.Name,
+				EventType:  "delta_limit_up",
+				EventName:  "实时封涨停",
+				Detail:     fmt.Sprintf("现价 %.2f (%.2f%%)", q.Price, q.PctChange),
+				AmountYuan: q.Bids[0].Price * float64(q.Bids[0].VolumeLots) * 100,
+				PctChange:  q.PctChange,
+				Source:     "delta",
+				CreatedAt:  now,
+			}
+		} else if wasLU && !isLU {
+			return &model.AlertEvent{
+				ID:         fmt.Sprintf("delta-zb-%s-%s", nowStr, q.Code),
+				TradeDate:  h.tradeDate,
+				EventTime:  nowStr,
+				Code:       q.Code,
+				Name:       q.Name,
+				EventType:  "delta_broken",
+				EventName:  "实时炸板",
+				Detail:     fmt.Sprintf("现价 %.2f (%.2f%%)", q.Price, q.PctChange),
+				AmountYuan: deltaAmt,
+				PctChange:  q.PctChange,
+				Source:     "delta",
+				CreatedAt:  now,
+			}
+		} else if deltaAmt >= deltaAlertYuan {
+			dir := "大额放量"
+			if q.OuterVolLots-prev.OuterVolLots > q.InnerVolLots-prev.InnerVolLots {
+				dir = "瞬时大买扫货"
+			} else if q.InnerVolLots-prev.InnerVolLots > q.OuterVolLots-prev.OuterVolLots {
+				dir = "瞬时大卖砸盘"
+			}
+			return &model.AlertEvent{
+				ID:         fmt.Sprintf("delta-vol-%s-%s", nowStr, q.Code),
+				TradeDate:  h.tradeDate,
+				EventTime:  nowStr,
+				Code:       q.Code,
+				Name:       q.Name,
+				EventType:  "delta_large_order",
+				EventName:  dir,
+				Detail:     fmt.Sprintf("增量 %.0f万 @ %.2f (%.2f%%)", deltaAmt/10000, q.Price, q.PctChange),
+				AmountYuan: model.Round2(deltaAmt),
+				PctChange:  q.PctChange,
+				Source:     "delta",
+				CreatedAt:  now,
+			}
+		}
+	}
+
+	return nil
+}
+
+// AuctionMinuteUpdate represents one changed call-auction minute point ready to persist.
+type AuctionMinuteUpdate struct {
+	Code  string
+	Point model.MinutePoint
+}
+
+// RecordAuctionMinutes captures morning (09:15-09:29) and closing (14:57-15:00) call-auction
+// minute trajectories from live L3/L1 quote snapshots so auction curves remain available even
+// if an upstream chart endpoint is degraded.
+func (h *HotStore) RecordAuctionMinutes(day string, quotes []model.StockQuote) []AuctionMinuteUpdate {
+	if len(quotes) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.tradeDate != day {
+		return nil
+	}
+	if h.auctionMinutes == nil {
+		h.auctionMinutes = make(map[string]map[string]model.MinutePoint)
+	}
+	var updates []AuctionMinuteUpdate
+	for _, q := range quotes {
+		if q.Code == "" || !QuoteOn(q, day) {
+			continue
+		}
+		hhmm := quoteHHMM(q.QuoteTime)
+		if hhmm == "" {
+			continue
+		}
+		phase := model.MinutePhase(hhmm)
+		if phase != "open_auction" && phase != "close_auction" {
+			continue
+		}
+		price := q.Price
+		var avgPrice float64
+		var volLots int64
+		var amtYuan float64
+		if phase == "open_auction" {
+			if hhmm <= "09:24" {
+				// Before 09:25 actual match, Bid1 carries the live indicative call-auction price.
+				if q.Bids[0].Price > 0 {
+					price = q.Bids[0].Price
+				}
+				avgPrice = 0
+				volLots = 0
+				amtYuan = 0
+			} else {
+				if q.Open > 0 {
+					price = q.Open
+				} else if price <= 0 && q.Bids[0].Price > 0 {
+					price = q.Bids[0].Price
+				}
+				if hhmm == "09:25" || hhmm == "09:26" {
+					// Attribute opening match volume once (only if no earlier slot already recorded it).
+					hasPrevVol := false
+					if slots := h.auctionMinutes[q.Code]; slots != nil {
+						for t, sp := range slots {
+							if t < hhmm && sp.VolumeLots > 0 {
+								hasPrevVol = true
+								break
+							}
+						}
+					}
+					if !hasPrevVol && q.VolumeLots > 0 {
+						volLots = q.VolumeLots
+						amtYuan = model.Round2(q.AmountYuan)
+					}
+				}
+				if q.VolumeLots > 0 && q.AmountYuan > 0 {
+					avgPrice = model.Round2(q.AmountYuan / (float64(q.VolumeLots) * 100.0))
+				} else if price > 0 {
+					avgPrice = price
+				}
+			}
+		} else {
+			// Closing call auction 14:57-15:00
+			if hhmm < "15:00" && q.Bids[0].Price > 0 && q.Bids[0].Price == q.Asks[0].Price {
+				price = q.Bids[0].Price
+			}
+			if q.VolumeLots > 0 && q.AmountYuan > 0 {
+				avgPrice = model.Round2(q.AmountYuan / (float64(q.VolumeLots) * 100.0))
+			} else if price > 0 {
+				avgPrice = price
+			}
+		}
+		if price <= 0 {
+			continue
+		}
+		pt := model.MinutePoint{
+			Time:       hhmm,
+			Price:      model.Round2(price),
+			AvgPrice:   avgPrice,
+			VolumeLots: volLots,
+			AmountYuan: amtYuan,
+			Phase:      phase,
+		}
+		slots := h.auctionMinutes[q.Code]
+		if slots == nil {
+			slots = make(map[string]model.MinutePoint, 20)
+			h.auctionMinutes[q.Code] = slots
+		}
+		if prev, ok := slots[hhmm]; ok && prev == pt {
+			continue
+		}
+		slots[hhmm] = pt
+		updates = append(updates, AuctionMinuteUpdate{Code: q.Code, Point: pt})
+	}
+	return updates
+}
+
+// AuctionMinutePoints returns all self-captured call-auction minute points for code, sorted by HH:MM.
+func (h *HotStore) AuctionMinutePoints(code string) []model.MinutePoint {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	slots := h.auctionMinutes[code]
+	if len(slots) == 0 {
+		return nil
+	}
+	out := make([]model.MinutePoint, 0, len(slots))
+	for _, pt := range slots {
+		out = append(out, pt)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out
+}
+
+func quoteHHMM(quoteTime string) string {
+	raw := strings.TrimSpace(quoteTime)
+	if len(raw) >= 12 {
+		allDigits := true
+		for i := 0; i < 12; i++ {
+			if raw[i] < '0' || raw[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return raw[8:10] + ":" + raw[10:12]
+		}
+	}
+	if len(raw) >= 16 && (raw[10] == ' ' || raw[10] == 'T') && raw[13] == ':' {
+		return raw[11:16]
+	}
+	return ""
+}
+
+// ApplyFocusBook checks the previous quote and updates the book under one lock.
+func (h *HotStore) ApplyFocusBook(day string, q model.StockQuote, threshold float64) (bool, bool, *model.AlertEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	prev := h.quotes[q.Code]
+	if h.tradeDate != day || h.focus[q.Code] == nil || q.Price <= 0 || staleQuote(prev, q) {
+		return false, false, nil
+	}
+	ev := h.quoteAlertLocked(q, threshold, time.Now().In(calendar.ShanghaiLoc))
+	active := ev != nil || (prev.Price > 0 && math.Abs(q.Price/prev.Price-1) >= 0.005) || (q.LimitUpPrice > 0 && q.Price >= q.LimitUpPrice*0.99 && q.Price < q.LimitUpPrice)
+	h.updateFocusLocked(q.Code, &q, nil, false)
+	if h.focus[q.Code] == nil {
+		return false, false, nil
+	}
+	if ev != nil {
+		h.appendAlertsLocked([]model.AlertEvent{*ev})
+	}
+	return true, active, ev
+}
+
 // UpdateFocusStockData updates L3 5-level seal trajectory + tick-by-tick large orders for one focus stock.
 func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks []model.FocusTick) *model.FocusStockState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	return h.updateFocusLocked(code, q, ticks, true)
+}
+
+func (h *HotStore) updateFocusLocked(code string, q *model.StockQuote, ticks []model.FocusTick, detail bool) *model.FocusStockState {
+	if q != nil && staleQuote(h.quotes[code], *q) {
+		q = nil
+	}
 	now := time.Now().In(calendar.ShanghaiLoc)
 	fs, ok := h.focus[code]
 	if !ok {
@@ -614,6 +823,7 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 	}
 
 	if len(ticks) > 0 {
+		fs.TicksFetchedAt = now.Format(time.RFC3339Nano)
 		var largeBuy, largeSell float64
 		var largeCnt int
 		for _, tk := range ticks {
@@ -638,9 +848,20 @@ func (h *HotStore) UpdateFocusStockData(code string, q *model.StockQuote, ticks 
 		}
 	}
 
+	// A direct lookup can return a quote without enrolling it in L3.
+	if h.excludedFromFocusLocked(code) {
+		delete(h.focus, code)
+	}
 	fs.UpdatedAt = now
+	if !detail {
+		return nil
+	}
 	cp := cloneFocusState(fs, true)
 	return &cp
+}
+
+func (h *HotStore) excludedFromFocusLocked(code string) bool {
+	return h.universeST[code] || h.poolST[code] || model.IsSTStock(h.quotes[code].Name)
 }
 
 // rebuildFocusLocked refreshes the dynamic L3 focus pool (limit-up + broken + watchlist + rolling).
@@ -700,6 +921,9 @@ func (h *HotStore) rebuildFocusLocked() {
 	}
 	next := make(map[string]*model.FocusStockState, len(tagMap))
 	for code, group := range tagMap {
+		if h.excludedFromFocusLocked(code) {
+			continue
+		}
 		tags := make([]string, 0, len(group))
 		for tag := range group {
 			tags = append(tags, tag)
@@ -1072,6 +1296,13 @@ func (h *HotStore) FocusList() []model.FocusStockState {
 	return out
 }
 
+func (h *HotStore) IsFocus(code string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ok := h.focus[code]
+	return ok
+}
+
 func (h *HotStore) FocusDetail(code string) (*model.FocusStockState, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -1126,4 +1357,22 @@ func (h *HotStore) Stats() (quotesCnt, focusCnt int) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.quotes), len(h.focus)
+}
+
+// ApplyLiveTicks only clones the full detail for an actual subscriber.
+func (h *HotStore) ApplyLiveTicks(day, code string, ticks []model.FocusTick, detail bool) (*model.FocusStockState, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fs := h.focus[code]
+	if day != h.tradeDate || fs == nil || len(ticks) == 0 {
+		return nil, false
+	}
+	if old := fs.RecentTicks; len(old) > 0 && old[len(old)-1].TickTime > ticks[len(ticks)-1].TickTime {
+		return nil, false
+	}
+	if slices.Equal(fs.RecentTicks, ticks) {
+		fs.TicksFetchedAt = time.Now().In(calendar.ShanghaiLoc).Format(time.RFC3339Nano)
+		return nil, false
+	}
+	return h.updateFocusLocked(code, nil, ticks, detail), true
 }

@@ -97,3 +97,37 @@ func TestFocusCapture(t *testing.T) {
 		t.Fatal(member)
 	}
 }
+
+type stMarket struct{ sampleMarket }
+
+func (m stMarket) FetchQuotes(ctx context.Context, codes []string) ([]model.StockQuote, error) {
+	qs, err := m.sampleMarket.FetchQuotes(ctx, codes)
+	for i := range qs {
+		if qs[i].Code == "000001" {
+			qs[i].Name = "*ST甲"
+		}
+	}
+	return qs, err
+}
+func TestFocusExcludeSTOnFirstBook(t *testing.T) {
+	m := stMarket{sampleMarket{day: "2026-12-01"}}
+	ctx := context.Background()
+	s, err := store.OpenSQLite(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := store.NewHotStore(m.day, 0)
+	h.SetWatchlist([]string{"000001", "000002"})
+	c := NewCollector(m, m, h, s, calendar.New(""), nil, 0)
+	c.RefreshL3Focus(ctx, m.day)
+	for code, want := range map[string]int{"000001": 0, "000002": 1} {
+		ticks, err := s.GetFocusTicks(ctx, m.day, code, false)
+		if err != nil || len(ticks) != want {
+			t.Fatal(code, ticks, err)
+		}
+	}
+	if _, err := c.FetchFocusOnDemand(ctx, "000001", m.day); err != nil || h.IsFocus("000001") {
+		t.Fatal("ST re-entered", err)
+	}
+}

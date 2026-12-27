@@ -75,6 +75,9 @@ func (s *ColdStore) migrate() error {
 	stmts := []string{
 		historySchema,
 		universeSchema,
+		`CREATE TABLE IF NOT EXISTS hub_st_daily (
+			trade_date TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(trade_date,code)
+		)`,
 	}
 	stmts = append(stmts, indicatorSchema...)
 	stmts = append(stmts, klineSchema...)
@@ -209,6 +212,14 @@ func (s *ColdStore) migrate() error {
 			stock_code TEXT PRIMARY KEY,
 			note TEXT DEFAULT '',
 			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS hub_followed_seats (
+			seat_id TEXT PRIMARY KEY,
+			seat_kind TEXT NOT NULL DEFAULT 'dept',
+			seat_name TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS hub_snapshots (
 			dataset TEXT NOT NULL,
@@ -753,6 +764,65 @@ func (s *ColdStore) AddWatchlist(ctx context.Context, code, note string) error {
 
 func (s *ColdStore) RemoveWatchlist(ctx context.Context, code string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM hub_watchlist WHERE stock_code = ?`, strings.TrimSpace(code))
+	return err
+}
+
+// Followed seats CRUD (persisted server-side for seat tracking and post-close priority sync).
+func (s *ColdStore) GetFollowedSeats(ctx context.Context) ([]model.FollowedSeat, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT seat_id, seat_kind, seat_name, note, created_at, updated_at
+		FROM hub_followed_seats
+		ORDER BY created_at DESC, seat_id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []model.FollowedSeat
+	for rows.Next() {
+		var it model.FollowedSeat
+		if err := rows.Scan(&it.SeatID, &it.SeatKind, &it.SeatName, &it.Note, &it.CreatedAt, &it.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
+}
+
+func (s *ColdStore) UpsertFollowedSeat(ctx context.Context, seat model.FollowedSeat) (model.FollowedSeat, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	seat.SeatID = strings.TrimSpace(seat.SeatID)
+	seat.SeatKind = strings.TrimSpace(seat.SeatKind)
+	seat.SeatName = strings.TrimSpace(seat.SeatName)
+	seat.Note = strings.TrimSpace(seat.Note)
+	if seat.CreatedAt == "" {
+		seat.CreatedAt = now
+	}
+	seat.UpdatedAt = now
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO hub_followed_seats (seat_id, seat_kind, seat_name, note, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(seat_id) DO UPDATE SET
+			seat_kind = excluded.seat_kind,
+			seat_name = CASE WHEN excluded.seat_name != '' THEN excluded.seat_name ELSE hub_followed_seats.seat_name END,
+			note = excluded.note,
+			updated_at = excluded.updated_at
+	`, seat.SeatID, seat.SeatKind, seat.SeatName, seat.Note, seat.CreatedAt, seat.UpdatedAt)
+	if err != nil {
+		return seat, err
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT seat_id, seat_kind, seat_name, note, created_at, updated_at
+		FROM hub_followed_seats WHERE seat_id = ?
+	`, seat.SeatID)
+	if err := row.Scan(&seat.SeatID, &seat.SeatKind, &seat.SeatName, &seat.Note, &seat.CreatedAt, &seat.UpdatedAt); err != nil {
+		return seat, err
+	}
+	return seat, nil
+}
+
+func (s *ColdStore) DeleteFollowedSeat(ctx context.Context, seatID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM hub_followed_seats WHERE seat_id = ?`, strings.TrimSpace(seatID))
 	return err
 }
 

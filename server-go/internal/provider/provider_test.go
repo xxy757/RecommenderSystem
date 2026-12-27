@@ -60,7 +60,7 @@ func TestEastMoneyProviderPoolsSectorsTicksAndBreaker(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":{"total":1,"diff":[{"f2":811.69,"f3":6.32,"f4":48.27,"f8":2.66,"f12":"BK1074","f14":"托育服务","f62":49728058.0,"f66":38812114.0,"f69":5.69,"f104":6,"f105":0,"f128":"鸿合科技","f140":"002955","f136":10.01}]}}`))
 	})
 	mux.HandleFunc("/api/qt/stock/details/get", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":{"code":"000721","details":["14:56:48,6.86,5,1,1","15:00:00,6.86,899,59,1","15:00:03,6.85,1000,10,2"]}}`))
+		_, _ = w.Write([]byte(`{"data":{"code":"000721","details":["14:56:48,6.86,5,1,1","15:00:00,6.86,899,59,1","15:00:03,6.85,1000,10,2","15:00:04,6.85,1,1,4","15:00:05,6.85,1,1,99"]}}`))
 	})
 	mux.HandleFunc("/getAllStockChanges", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"allstock":[{"tm":150000,"c":"002164","m":0,"n":"宁波东力","t":4,"i":"25.080000,516800,25.08000,0.100000"}]}}`))
@@ -88,10 +88,11 @@ func TestEastMoneyProviderPoolsSectorsTicksAndBreaker(t *testing.T) {
 	}
 
 	ticks, err := em.FetchStockTicks(ctx, "000721", "2026-12-08", 50, 500000)
-	if err != nil || len(ticks) != 3 {
+	if err != nil || len(ticks) != 5 {
 		t.Fatalf("unexpected ticks: err=%v ticks=%+v", err, ticks)
 	}
-	if ticks[0].IsLargeOrder || !ticks[1].IsLargeOrder || ticks[1].Side != "B" || ticks[2].Side != "S" {
+	if ticks[0].IsLargeOrder || !ticks[1].IsLargeOrder || ticks[1].Side != "S" || ticks[2].Side != "B" ||
+		ticks[3].Side != "N" || ticks[4].Side != "N" {
 		t.Errorf("large order / side tagging wrong: %+v", ticks)
 	}
 
@@ -244,5 +245,21 @@ func TestEastMoneyIntradayAlertsThreeAndFourFieldFormatting(t *testing.T) {
 		if strings.Contains(a.Detail, ",") {
 			t.Fatalf("detail still contains raw csv for %s: %q", a.EventName, a.Detail)
 		}
+	}
+}
+
+func TestChartOutageDoesNotBlockTencentBooks(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotImplemented) }))
+	defer srv.Close()
+	q := NewTencentProvider(srv.URL)
+	q.SetIFZQBaseURL(srv.URL)
+	for range 4 {
+		_, _, _ = q.FetchDailyKline(context.Background(), "000001", 320, "qfq")
+	}
+	if q.chartBreaker.Allow() != ErrCircuitOpen {
+		t.Fatal("expected chart breaker")
+	}
+	if _, err := q.FetchQuotes(context.Background(), []string{"000001"}); err == ErrCircuitOpen {
+		t.Fatal("chart errors blocked snapshots")
 	}
 }

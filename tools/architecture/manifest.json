@@ -142,6 +142,9 @@
         "focus_archive",
         "history_build",
         "history_source",
+        "server_history",
+        "server_archive",
+        "server_insights",
         "history_verify",
         "history_view"
       ],
@@ -977,6 +980,7 @@
         ],
         "history_source": [
           "requests",
+          "subprocess",
           "urllib3"
         ],
         "focus_archive": [
@@ -1102,9 +1106,50 @@
         "github.com/stockadvisor/server-go/internal/store"
       ]
     },
+    "legacy_market": {
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:bootstrap"
+      ],
+      "go": []
+    },
+    "source_files": {
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:archive",
+        "server_archive:Archive.get",
+        "server_history:bootstrap"
+      ],
+      "go": []
+    },
+    "sessions": {
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
+      ],
+      "go": []
+    },
+    "actions": {
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
+      ],
+      "go": []
+    },
+    "bars": {
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
+      ],
+      "go": []
+    },
     "dragons": {
       "python": [
         "history_build"
+      ],
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
       ],
       "go": []
     },
@@ -1112,11 +1157,19 @@
       "python": [
         "history_build"
       ],
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
+      ],
       "go": []
     },
     "pools": {
       "python": [
         "history_build"
+      ],
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
       ],
       "go": []
     },
@@ -1129,6 +1182,10 @@
     "observations": {
       "python": [
         "history_build"
+      ],
+      "ticket": "XUE-27",
+      "python_symbols": [
+        "server_history:append_days"
       ],
       "go": []
     },
@@ -1249,6 +1306,34 @@
     },
     {
       "analyzer": "python",
+      "symbol": "server_insights:main",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "stage source files only inside the server vault for DuckDB ingestion"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "server_insights:publish.atomic",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "stage source files only inside the server vault for DuckDB ingestion"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "server_history:append_days",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "stage source files only inside the server vault for DuckDB ingestion"
+    },
+    {
+      "analyzer": "python",
+      "symbol": "server_history:read_day",
+      "domain": "history_raw",
+      "ticket": "XUE-27",
+      "exit": "stage source files only inside the server vault for DuckDB ingestion"
+    },
+    {
+      "analyzer": "python",
       "symbol": "history_source:Source.__init__",
       "domain": "history_raw",
       "ticket": "XUE-27",
@@ -1302,6 +1387,13 @@
       "domain": "history_view",
       "ticket": "XUE-23",
       "exit": "read-only history view renders static index only"
+    },
+    {
+      "analyzer": "go",
+      "symbol": "github.com/stockadvisor/server-go/internal/store:RequestInsights",
+      "domain": "go_hub_files",
+      "ticket": "XUE-25",
+      "exit": "hub file writes go through snapshot publish directory"
     },
     {
       "analyzer": "go",

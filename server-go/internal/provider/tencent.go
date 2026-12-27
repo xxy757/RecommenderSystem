@@ -38,10 +38,11 @@ var _ ChartDataProvider = (*TencentProvider)(nil)
 
 // TencentProvider fetches real-time L1 + 5-level quotes via Tencent's high-throughput batch endpoint.
 type TencentProvider struct {
-	baseURL     string
-	ifzqBaseURL string
-	client      *http.Client
-	breaker     *CircuitBreaker
+	baseURL      string
+	ifzqBaseURL  string
+	client       *http.Client
+	breaker      *CircuitBreaker
+	chartBreaker *CircuitBreaker
 }
 
 // NewTencentProvider constructs a Tencent batch quote provider.
@@ -60,7 +61,8 @@ func NewTencentProvider(baseURL string) *TencentProvider {
 				IdleConnTimeout:     60 * time.Second,
 			},
 		},
-		breaker: NewCircuitBreaker("tencent_quote", 4, 30*time.Second),
+		breaker:      NewCircuitBreaker("tencent_quote", 4, 30*time.Second),
+		chartBreaker: NewCircuitBreaker("tencent_chart", 4, 30*time.Second),
 	}
 }
 
@@ -295,6 +297,14 @@ func parseTencentBody(body string) []model.StockQuote {
 			q.LimitDownPrice = 0
 		}
 
+		// Tencent returns STAR board (688/689) total/outer/inner volumes in shares (股),
+		// while orderbook bid/ask levels remain in lots (手). Normalize volume fields to lots.
+		if isShareVolume(code, q.Price, q.VolumeLots, q.AmountYuan) {
+			q.VolumeLots = sharesToLots(q.VolumeLots)
+			q.OuterVolLots = sharesToLots(q.OuterVolLots)
+			q.InnerVolLots = sharesToLots(q.InnerVolLots)
+		}
+
 		// Bids 1..5: indices (9,10), (11,12), (13,14), (15,16), (17,18)
 		for i := 0; i < 5; i++ {
 			q.Bids[i] = model.OrderLevel{
@@ -350,13 +360,35 @@ func parseInt64(s string) int64 {
 	return v
 }
 
+// isShareVolume reports whether a Tencent volume field is denominated in shares (股)
+// instead of lots (手=100 shares). Confirmed on STAR board (688/689) where amt/(vol*price) ≈ 1.
+func isShareVolume(code string, price float64, vol int64, amountYuan float64) bool {
+	if vol > 0 && price > 0 && amountYuan > 0 {
+		ratio := amountYuan / (float64(vol) * price)
+		if ratio > 0 && ratio < 10.0 {
+			return true
+		}
+		if ratio >= 10.0 {
+			return false
+		}
+	}
+	return strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689")
+}
+
+func sharesToLots(shares int64) int64 {
+	if shares <= 0 {
+		return 0
+	}
+	return (shares + 50) / 100
+}
+
 // FetchMinute fetches the current trading day's intraday minute chart from Tencent IFZQ.
 func (p *TencentProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
 	code = strings.TrimSpace(code)
 	if !isValidNumericCode(code) {
 		return nil, 0, "", "", fmt.Errorf("tencent minute: invalid stock code %q", code)
 	}
-	if err := p.breaker.Allow(); err != nil {
+	if err := p.chartBreaker.Allow(); err != nil {
 		return nil, 0, "", "", err
 	}
 	start := time.Now()
@@ -364,15 +396,15 @@ func (p *TencentProvider) FetchMinute(ctx context.Context, code string) ([]model
 	endpoint := fmt.Sprintf("%s/appstock/app/minute/query?code=%s", p.ifzqBaseURL, sym)
 	raw, err := p.fetchIFZQRaw(ctx, endpoint)
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		p.chartBreaker.RecordFailure(err, time.Since(start))
 		return nil, 0, "", "", err
 	}
 	points, preClose, tradeDate, err := parseTencentMinuteJSON(raw, sym, code)
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		p.chartBreaker.RecordFailure(err, time.Since(start))
 		return nil, 0, "", "", err
 	}
-	p.breaker.RecordSuccess(time.Since(start))
+	p.chartBreaker.RecordSuccess(time.Since(start))
 	return points, preClose, tradeDate, "tencent", nil
 }
 
@@ -392,7 +424,7 @@ func (p *TencentProvider) FetchDailyKline(ctx context.Context, code string, days
 	if adjust == "" {
 		adjust = "qfq"
 	}
-	if err := p.breaker.Allow(); err != nil {
+	if err := p.chartBreaker.Allow(); err != nil {
 		return nil, "", err
 	}
 	start := time.Now()
@@ -400,18 +432,18 @@ func (p *TencentProvider) FetchDailyKline(ctx context.Context, code string, days
 	endpoint := fmt.Sprintf("%s/appstock/app/fqkline/get?param=%s,day,,,%d,%s", p.ifzqBaseURL, sym, days, adjust)
 	raw, err := p.fetchIFZQRaw(ctx, endpoint)
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		p.chartBreaker.RecordFailure(err, time.Since(start))
 		return nil, "", err
 	}
 	bars, err := parseTencentKlineJSON(raw, sym, code)
 	if err != nil {
-		p.breaker.RecordFailure(err, time.Since(start))
+		p.chartBreaker.RecordFailure(err, time.Since(start))
 		return nil, "", err
 	}
 	if len(bars) > days {
 		bars = bars[len(bars)-days:]
 	}
-	p.breaker.RecordSuccess(time.Since(start))
+	p.chartBreaker.RecordSuccess(time.Since(start))
 	return bars, "tencent", nil
 }
 
@@ -480,7 +512,21 @@ func parseTencentMinuteJSON(raw, sym, code string) ([]model.MinutePoint, float64
 	}
 	tradeDate := formatTencentDate(entry.Data.Date)
 	points := make([]model.MinutePoint, 0, len(entry.Data.Data))
-	var prevCumVol int64
+	shareUnit := strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689")
+	for _, line := range entry.Data.Data {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		p := parseFloat(fields[1])
+		v := parseInt64(fields[2])
+		a := parseFloat(fields[3])
+		if p > 0 && v > 0 && a > 0 {
+			shareUnit = isShareVolume(code, p, v, a)
+			break
+		}
+	}
+	var prevCumLots int64
 	var prevCumAmount float64
 	for _, line := range entry.Data.Data {
 		fields := strings.Fields(line)
@@ -492,13 +538,20 @@ func parseTencentMinuteJSON(raw, sym, code string) ([]model.MinutePoint, float64
 			continue
 		}
 		timeLabel := rawTime[:2] + ":" + rawTime[2:4]
+		if timeLabel < "09:15" || timeLabel > "15:00" {
+			continue
+		}
 		price := parseFloat(fields[1])
 		cumVol := parseInt64(fields[2])
 		cumAmount := 0.0
 		if len(fields) >= 4 {
 			cumAmount = parseFloat(fields[3])
 		}
-		volDelta := cumVol - prevCumVol
+		cumLots := cumVol
+		if shareUnit {
+			cumLots = sharesToLots(cumVol)
+		}
+		volDelta := cumLots - prevCumLots
 		if volDelta < 0 {
 			volDelta = 0
 		}
@@ -506,11 +559,15 @@ func parseTencentMinuteJSON(raw, sym, code string) ([]model.MinutePoint, float64
 		if amtDelta < 0 {
 			amtDelta = 0
 		}
-		prevCumVol = cumVol
+		prevCumLots = cumLots
 		prevCumAmount = cumAmount
 		avgPrice := price
 		if cumVol > 0 && cumAmount > 0 {
-			avgPrice = Round2(cumAmount / (float64(cumVol) * 100.0))
+			denom := float64(cumVol) * 100.0
+			if shareUnit {
+				denom = float64(cumVol)
+			}
+			avgPrice = Round2(cumAmount / denom)
 		}
 		points = append(points, model.MinutePoint{
 			Time:       timeLabel,
@@ -518,6 +575,7 @@ func parseTencentMinuteJSON(raw, sym, code string) ([]model.MinutePoint, float64
 			AvgPrice:   avgPrice,
 			VolumeLots: volDelta,
 			AmountYuan: Round2(amtDelta),
+			Phase:      model.MinutePhase(timeLabel),
 		})
 	}
 	if len(points) == 0 {

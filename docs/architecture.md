@@ -40,13 +40,16 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    SRC[同花顺 / 腾讯 / 东财] --> GO["voice-screen · Docker svc-hub<br/>(FROM scratch · garble 混淆 · 无 shell)"]
+    SRC[同花顺 / 腾讯 / 通达信 / 东财] -->|股票清单、盘口、分笔与异动| GO["voice-screen · Docker svc-hub<br/>(FROM scratch · garble 混淆 · 无 shell)"]
+    TH[同花顺历史接口] -->|行情、三池与天梯| H[服务器历史采集命令]
+    H -->|基础表和返回原文| HD[(加密卷 db/history/market.duckdb)]
     GO --> VAULT[("LUKS2 加密卷 /mnt/svc-vault<br/>db/state.db · backups/ · logs/hub.log · config/runtime.cfg")]
     GO -.->|"仅 127.0.0.1:18080"| TUN["SSH 加密隧道<br/>./deploy/tunnel-mac.sh"]
     TUN --> MAC_UI["Mac Tauri 客户端<br/>http://127.0.0.1:8080"]
     VAULT -->|"./deploy/sync-to-mac.sh"| MAC_PY["Mac 本地 Python 流水线<br/>run_pipeline.py --from-hub<br/>特征 / 训练 / 预测 / DeepSeek / T+1 跟踪"]
 ```
 
+- **[焦点实时刷新](../openspec/changes/refresh-focus-live/design.md)** 盘中全市场 6 秒、焦点盘口 2 秒、沪深分笔每秒最多 22 只。列表走 `focus_updates`，选中详情走 `focus:代码`。同花顺提供股票清单，历史库单独采集。
 - **单调度收口（XUE-15）**：Go `internal/scheduler` 为唯一调度入口；FastAPI 内置调度默认关闭（`ENABLE_EMBEDDED_SCHEDULER=false`），旧 `scheduler.py` 已废弃。
 - **冷启动秒级恢复**：`hub_stock_universe` 持久化全市场股票代码表，容器重启约 36ms 恢复 5,587 只股票扫描，严格保留资金流 `NULL` 与真实 `0` 的区别。
 - **盘后热备与日志**：15:15 盘后归档后自动执行 SQLite `VACUUM INTO` 一致性热备至加密卷 `backups/`（默认保留 14 天）；完整结构化 JSON 日志轮转写入加密卷 `logs/hub.log`（`docker logs` 静默）。

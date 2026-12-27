@@ -41,3 +41,9 @@ client-macos/src-tauri/target/
 # OS
 .DS_Store
 Thumbs.db
+
+# Private market captures and local verification artifacts
+docs/research/*/*.json
+docs/research/*/*.jsonl
+docs/research/*/preview.html
+openspec/changes/*/evidence/

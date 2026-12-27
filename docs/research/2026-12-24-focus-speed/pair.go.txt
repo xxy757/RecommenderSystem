@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	m "github.com/stockadvisor/server-go/internal/model"
+	p "github.com/stockadvisor/server-go/internal/provider"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+func main() {
+	var all, eligible []string
+	if json.NewDecoder(os.Stdin).Decode(&all) != nil {
+		panic("input")
+	}
+	for _, s := range all {
+		if strings.HasPrefix(s, "60") || strings.HasPrefix(s, "00") || strings.HasPrefix(s, "30") || strings.HasPrefix(s, "68") {
+			eligible = append(eligible, s)
+		}
+	}
+	codes := []string{"000001", "600519", "002005"}
+	for i := 0; i < 57; i++ {
+		s := eligible[len(eligible)*i/57]
+		if !slices.Contains(codes, s) {
+			codes = append(codes, s)
+		}
+	}
+	td := p.NewTDXProvider(nil, 2*time.Second)
+	tx := p.NewTencentProvider("")
+	out := json.NewEncoder(os.Stdout)
+	prev := map[string][]m.FocusTick{}
+	for i := 0; i < 49; i++ {
+		t := time.Now()
+		ctx, c := context.WithTimeout(context.Background(), 2*time.Second)
+		var a, b []m.StockQuote
+		var ea, eb error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); a, ea = tx.FetchQuotes(ctx, codes) }()
+		go func() { defer wg.Done(); b, eb = td.FetchQuotes(ctx, codes) }()
+		wg.Wait()
+		if ea != nil || eb != nil || len(a) == 0 || len(b) == 0 {
+			panic("request failed")
+		}
+		for k, v := range [][]m.StockQuote{a, b} {
+			for _, q := range v {
+				if q.Price <= 0 {
+					continue
+				}
+				out.Encode([]any{i, t.UnixMilli(), k, q.Code, q.QuoteTime, q.Price, q.VolumeLots})
+			}
+		}
+		if i%2 == 0 {
+			for _, s := range codes[:3] {
+				v, err := td.FetchStockTicks(ctx, s, t.Format("2006-01-02"), 30, 500000)
+				if err != nil || len(v) == 0 {
+					panic("tick request failed")
+				}
+				out.Encode([]any{i, t.UnixMilli(), 2, s, v[len(v)-1].TickTime, v[len(v)-1].Price, !slices.Equal(prev[s], v)})
+				prev[s] = v
+			}
+		}
+		c()
+		time.Sleep(time.Until(t.Add(500 * time.Millisecond)))
+	}
+}

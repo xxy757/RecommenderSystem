@@ -21,7 +21,11 @@ import history_build
 SH = timezone(timedelta(hours=8))
 
 
-def api(path, **params):
+def api(path, *, target=None, **params):
+    if not Path("/mnt/svc-vault").is_mount() or (
+        target is not None and not target.resolve().is_relative_to("/mnt/svc-vault/db")
+    ):
+        raise ValueError("Online imports require the server vault. Use history_source.py --end YYYY-MM-DD.")
     key = os.environ.get("HITHINK_API_KEY")
     if not key:
         raise ValueError("HITHINK_API_KEY is required for online import")
@@ -276,7 +280,7 @@ def main():
         config={"threads": 2, "memory_limit": "384MB"}
     ) as engine:
         if args.bootstrap:
-            link = api("dump/market-dumps/daily-k/download-url")["presigned_url"]
+            link = api("dump/market-dumps/daily-k/download-url", target=args.db)["presigned_url"]
             with tempfile.TemporaryDirectory() as work:
                 file = Path(work) / "daily.parquet"
                 with urlopen(link, timeout=180) as src, file.open("wb") as dest:

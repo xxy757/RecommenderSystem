@@ -27,6 +27,20 @@ var klineSchema = []string{
 		PRIMARY KEY (code, trade_date, adjust)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_hub_kline_daily_code_adjust_date ON hub_kline_daily(code, adjust, trade_date)`,
+	`CREATE TABLE IF NOT EXISTS hub_intraday_minutes (
+		trade_date TEXT NOT NULL,
+		stock_code TEXT NOT NULL,
+		minute_time TEXT NOT NULL,
+		price REAL NOT NULL,
+		avg_price REAL NOT NULL,
+		volume_lots INTEGER NOT NULL,
+		amount_yuan REAL NOT NULL,
+		phase TEXT NOT NULL DEFAULT 'continuous',
+		source TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (trade_date, stock_code, minute_time)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_hub_intraday_minutes_date_code ON hub_intraday_minutes(trade_date, stock_code)`,
 }
 
 // KlineCoverageStat summarizes persisted daily K-line coverage for one stock.
@@ -187,4 +201,122 @@ func (s *ColdStore) CountDailyKlinesByCodes(ctx context.Context, codes []string,
 		rows.Close()
 	}
 	return out, nil
+}
+
+// UpsertIntradayMinutes stores intraday minute bars (including 09:15-09:29 and 14:57-15:00 call auctions).
+// Live-quote snapshots never overwrite richer exchange/eastmoney bars for the same minute slot.
+func (s *ColdStore) UpsertIntradayMinutes(ctx context.Context, tradeDate, code, source string, points []model.MinutePoint) error {
+	tradeDate = strings.TrimSpace(tradeDate)
+	code = strings.TrimSpace(code)
+	if tradeDate == "" || code == "" || len(points) == 0 {
+		return nil
+	}
+	source = strings.TrimSpace(source)
+	if source == "" {
+		source = "unknown"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO hub_intraday_minutes
+			(trade_date, stock_code, minute_time, price, avg_price, volume_lots, amount_yuan, phase, source, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(trade_date, stock_code, minute_time) DO UPDATE SET
+			price = CASE WHEN excluded.source != 'live_quote' OR hub_intraday_minutes.source = 'live_quote' THEN excluded.price ELSE hub_intraday_minutes.price END,
+			avg_price = CASE WHEN excluded.source != 'live_quote' OR hub_intraday_minutes.source = 'live_quote' THEN excluded.avg_price ELSE hub_intraday_minutes.avg_price END,
+			volume_lots = CASE WHEN excluded.source != 'live_quote' OR hub_intraday_minutes.source = 'live_quote' THEN excluded.volume_lots ELSE hub_intraday_minutes.volume_lots END,
+			amount_yuan = CASE WHEN excluded.source != 'live_quote' OR hub_intraday_minutes.source = 'live_quote' THEN excluded.amount_yuan ELSE hub_intraday_minutes.amount_yuan END,
+			phase = excluded.phase,
+			source = CASE WHEN excluded.source != 'live_quote' OR hub_intraday_minutes.source = 'live_quote' THEN excluded.source ELSE hub_intraday_minutes.source END,
+			updated_at = excluded.updated_at
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, pt := range points {
+		t := strings.TrimSpace(pt.Time)
+		if len(t) != 5 || t < "09:15" || t > "15:00" || pt.Price <= 0 {
+			continue
+		}
+		phase := pt.Phase
+		if phase == "" {
+			phase = model.MinutePhase(t)
+		}
+		if _, err := stmt.ExecContext(ctx, tradeDate, code, t, pt.Price, pt.AvgPrice, pt.VolumeLots, pt.AmountYuan, phase, source, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// GetIntradayMinutes returns archived ascending minute bars for (tradeDate, code).
+func (s *ColdStore) GetIntradayMinutes(ctx context.Context, tradeDate, code string) ([]model.MinutePoint, string, error) {
+	tradeDate = strings.TrimSpace(tradeDate)
+	code = strings.TrimSpace(code)
+	if tradeDate == "" || code == "" {
+		return nil, "", nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT minute_time, price, avg_price, volume_lots, amount_yuan, phase, source
+		FROM hub_intraday_minutes
+		WHERE trade_date = ? AND stock_code = ?
+		ORDER BY minute_time ASC
+	`, tradeDate, code)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+
+	points := make([]model.MinutePoint, 0, 256)
+	source := ""
+	for rows.Next() {
+		var pt model.MinutePoint
+		var src string
+		if err := rows.Scan(&pt.Time, &pt.Price, &pt.AvgPrice, &pt.VolumeLots, &pt.AmountYuan, &pt.Phase, &src); err != nil {
+			return nil, "", err
+		}
+		if pt.Phase == "" {
+			pt.Phase = model.MinutePhase(pt.Time)
+		}
+		if src != "" && (source == "" || source == "live_quote") {
+			source = src
+		}
+		points = append(points, pt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	return points, source, nil
+}
+
+// GetPrevCloseForDate looks up the previous trading day's close from cold daily bars/klines for replay charts.
+func (s *ColdStore) GetPrevCloseForDate(ctx context.Context, code, tradeDate string) float64 {
+	code = strings.TrimSpace(code)
+	tradeDate = strings.TrimSpace(tradeDate)
+	if code == "" || tradeDate == "" {
+		return 0
+	}
+	var closePrice float64
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT close FROM hub_daily_bars
+		WHERE stock_code = ? AND trade_date < ? AND close > 0
+		ORDER BY trade_date DESC LIMIT 1
+	`, code, tradeDate).Scan(&closePrice); err == nil && closePrice > 0 {
+		return closePrice
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT close FROM hub_kline_daily
+		WHERE code = ? AND adjust = 'qfq' AND trade_date < ? AND close > 0
+		ORDER BY trade_date DESC LIMIT 1
+	`, code, tradeDate).Scan(&closePrice); err == nil && closePrice > 0 {
+		return closePrice
+	}
+	return 0
 }

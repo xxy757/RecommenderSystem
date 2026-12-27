@@ -1,0 +1,54 @@
+from collections import defaultdict,Counter
+from datetime import datetime,timedelta
+import json,duckdb,statistics
+c=duckdb.connect('market.duckdb',read_only=True,config={'threads':1,'memory_limit':'850MB'})
+cur=c.execute("select path,payload from source_files where path like 'extra/2026-12-26/%'")
+by=Counter()
+rows=Counter()
+syms=defaultdict(set)
+seats=set()
+dept=set()
+hot={}
+au={}
+types=defaultdict(list)
+idx=set()
+matched=Counter()
+def walk(d):
+ if isinstance(d,dict):
+  if d.get('department_id'): seats.add(d['department_id'])
+  for x in d.values():walk(x)
+ if isinstance(d,list):
+  for x in d:walk(x)
+while True:
+ r=cur.fetchone()
+ if r is None:break
+ obj=json.loads(r[1])
+ p=obj['endpoint'];d=obj['data'];args=obj['params']
+ by[p]+=1
+ items=d.get('item',d.get('items',[])) or []
+ rows[p]+=len(items)
+ syms[p].update(x['thscode'] for x in items if isinstance(x,dict) and x.get('thscode'))
+ if p.endswith('list-by-stock'):
+  for x in items:
+   for y in x.get('index_list',[]):matched[y['type']]+=1
+ if p=='meta/tickers/list' and args['asset_type']=='a-share-index':idx.update(x['thscode'] for x in items)
+ if p.endswith('stock-institution'): walk(d)
+ if p.endswith('department-history'):dept.add(args['department_id'])
+ if p.endswith('auction/snapshot'):au.update({x['thscode']:x for x in items})
+ if p.endswith('auction-stock-opportunities'):
+  for x in items:
+   t=datetime.utcfromtimestamp(x['warn_timestamp']/1000)+timedelta(hours=8)
+   types[x['warn_name']].append(t.strftime('%H:%M:%S'))
+   if d['trade_date']=='2026-12-25':hot.setdefault(x['thscode'],[]).append(x['warn_name'])
+for p in sorted(by):print(p,by[p],rows[p],len(syms[p]))
+print('miss indices',len(idx),sorted(idx-syms['a-share-index/prices/snapshot'])[:15])
+print('seats',len(seats),len(dept),'mapping',matched)
+print('time',[(k,len(v),min(v),max(v))for k,v in types.items()])
+print('st',c.execute("select detail->>'is_st',count(*) from pools where trade_date='2026-12-25' and kind='limit-up' group by 1").fetchall())
+print('dragon securities',c.execute("select count(distinct value->>'thscode') from dragons,json_each(detail,'$.stock_items')").fetchone())
+bars=dict(c.execute("select thscode,100*(close_price/open_price-1) from bars where trade_date='2026-12-25' and open_price>0 and volume>0").fetchall())
+for signal in ['竞价抢筹','竞价砸盘','全部']:
+ for label,fn in [('全部',lambda r:True),('高开',lambda r:(r.get('auction_pct') or 0)>0),('平低开',lambda r:(r.get('auction_pct') is not None and r['auction_pct']<=0)),('金额领先',lambda r:(r.get('auction_amount') or 0)>=1e7)]:
+  keys=[k for k,x in au.items() if (signal=='全部' or signal in hot.get(k,[])) and k in bars and fn(x)]
+  if keys:print(signal,label,len(keys),round(100*sum(bars[k]>0 for k in keys)/len(keys),2),round(statistics.median([bars[k]for k in keys]),3))
+print('example',[(k,au[k]['name'],hot[k],au[k]['auction_pct'],au[k]['auction_amount'],round(bars[k],3))for k in au if k in bars and k in hot and ('竞价抢筹' in hot[k] or '竞价砸盘' in hot[k]) and len(hot[k])>1][:4])

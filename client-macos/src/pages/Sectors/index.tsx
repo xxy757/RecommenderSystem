@@ -1,7 +1,11 @@
+import { rowAction, sortHeader } from "../../components/rowAction";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Star } from "lucide-react";
+import { SectorsDesk } from "../../components/InsightDesk";
+import { TwoPaneSplit } from "../../components/SplitPane";
 import { useHub } from "../../context/HubContext";
 import { ApiError } from "../../services/api";
+import { DEFAULT_PANEL_LAYOUTS } from "../../services/layout";
 import type { DailyBar, SectorInfo, SectorKind, StockQuote } from "../../types/api";
 import { fmtPct, fmtPrice, fmtYuan, pctClass } from "../../utils/format";
 
@@ -17,6 +21,10 @@ export function SectorsPage() {
     api,
     selectedDate,
     isReplayMode,
+    sectorTab,
+    setSectorTab,
+    health,
+    wsStatus,
     liveConceptSectors,
     liveIndustrySectors,
     watchlist,
@@ -233,6 +241,7 @@ export function SectorsPage() {
       setSortDir(-1);
     }
   };
+  const header = sortHeader(sortKey, sortDir, toggleSort);
 
   const maxFlow = useMemo(
     () => Math.max(...sectors.map((s) => Math.abs(s.main_net_inflow)), 1),
@@ -250,13 +259,52 @@ export function SectorsPage() {
   const wlSet = useMemo(() => new Set(watchlist), [watchlist]);
 
   return (
-    <div className="sectors-layout">
-      {/* Left: Sector Capital Flow Table */}
-      <div className="panel">
-        <div className="panel-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <h2 className="panel-title">板块主力资金流排行</h2>
-            <div className="seg-group">
+    <div className="workbench-shell" data-testid="sectors-workbench">
+      <div className="workbench-bar">
+        <div className="seg-group" role="tablist" aria-label="板块视角">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectorTab === "linkage"}
+            className={`seg-btn ${sectorTab === "linkage" ? "active" : ""}`}
+            onClick={() => setSectorTab("linkage")}
+          >
+            板块联动
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectorTab === "flow"}
+            className={`seg-btn ${sectorTab === "flow" ? "active" : ""}`}
+            onClick={() => setSectorTab("flow")}
+          >
+            主力资金流
+          </button>
+        </div>
+        <span className="muted mono" style={{ fontSize: 11 }}>
+          {sectorTab === "linkage"
+            ? `同花顺 617 板块 · ${selectedDate || health?.trade_date || ""} · ${selectedDate ? "历史复盘" : wsStatus === "connected" ? "自动更新" : "离线"}`
+            : `东方财富板块资金与 5 日轮动 · ${selectedDate || health?.trade_date || ""}`}
+        </span>
+      </div>
+
+      {sectorTab === "linkage" ? (
+        <SectorsDesk />
+      ) : (
+        <TwoPaneSplit
+          storageKey="sectors"
+          defaultRatio={DEFAULT_PANEL_LAYOUTS.sectors}
+          minLeft={340}
+          minRight={300}
+          className="sectors-layout"
+          handleLabel="调整板块排行与成分股栏宽度"
+          testIdPrefix="sectors"
+          left={
+          <div className="panel">
+            <div className="panel-head panel-head-wrap">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                <h2 className="panel-title">板块主力资金流排行</h2>
+                <div className="seg-group">
               <button
                 type="button"
                 className={`seg-btn ${kind === "concept" ? "active" : ""}`}
@@ -279,7 +327,7 @@ export function SectorsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="筛选板块或龙头..."
-            style={{ width: 150, height: 25 }}
+            style={{ flex: "0 1 150px", minWidth: 112, height: 25 }}
           />
         </div>
 
@@ -294,10 +342,10 @@ export function SectorsPage() {
               <thead>
                 <tr>
                   <th>板块名称</th>
-                  <th className="num sortable" onClick={() => toggleSort("pct_change")}>涨幅</th>
-                  <th className="num sortable" onClick={() => toggleSort("main_net_inflow")}>主力净流入</th>
-                  <th className="num sortable" onClick={() => toggleSort("super_large_inflow")}>超大单</th>
-                  <th className="num sortable" onClick={() => toggleSort("limit_up_count")}>涨停</th>
+                  <th {...header("pct_change", "涨幅")} />
+                  <th {...header("main_net_inflow", "主力净流入")} />
+                  <th {...header("super_large_inflow", "超大单")} />
+                  <th {...header("limit_up_count", "涨停")} />
                   <th>领涨前排</th>
                 </tr>
               </thead>
@@ -309,7 +357,7 @@ export function SectorsPage() {
                     <tr
                       key={s.code}
                       className={s.code === selectedCode ? "selected" : ""}
-                      onClick={() => setSelectedCode(s.code)}
+                      {...rowAction(() => setSelectedCode(s.code), s.code === selectedCode)}
                     >
                       <td>
                         <strong>{s.name}</strong>
@@ -359,8 +407,8 @@ export function SectorsPage() {
           )}
         </div>
       </div>
-
-      {/* Right: 5-Day Rotation Matrix + Live Constituents */}
+      }
+      right={
       <div className="sectors-right">
         <div className="panel">
           <div className="panel-head">
@@ -369,7 +417,7 @@ export function SectorsPage() {
               {rotationDays.length >= 2 ? `${rotationDays.length} 个归档交易日` : "需累积归档"}
             </span>
           </div>
-          <div className="panel-body">
+          <div className="panel-body" style={{ overflowX: "auto" }}>
             {rotationDays.length >= 2 && top5Names.length > 0 ? (
               <table className="heatmap-table">
                 <thead>
@@ -469,7 +517,10 @@ export function SectorsPage() {
                     </thead>
                     <tbody>
                       {activeConstituentBars.map((b) => (
-                        <tr key={b.code} onClick={() => jumpToFocusStock(b.code)}>
+                        <tr key={b.code}
+                          data-stock-code={b.code}
+                          {...rowAction(() => jumpToFocusStock(b.code))}
+                        >
                           <td>
                             <strong>{b.code}</strong>
                           </td>
@@ -505,7 +556,10 @@ export function SectorsPage() {
                   {activeConstituents.map((q) => {
                     const starred = wlSet.has(q.code);
                     return (
-                      <tr key={q.code} onClick={() => jumpToFocusStock(q.code)}>
+                      <tr key={q.code}
+                        data-stock-code={q.code} data-stock-name={q.name}
+                        {...rowAction(() => jumpToFocusStock(q.code))}
+                      >
                         <td>
                           <strong>{q.name || q.code}</strong>{" "}
                           <span className="mono muted">{q.code}</span>
@@ -542,6 +596,9 @@ export function SectorsPage() {
           </div>
         </div>
       </div>
+      }
+    />
+      )}
     </div>
   );
 }

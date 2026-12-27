@@ -24,6 +24,11 @@ type Broadcaster interface {
 	Broadcast(channel string, payload any)
 }
 
+// MinuteSource fetches intraday minute bars (typically EastMoney trends2 with iscr=1 call auctions).
+type MinuteSource interface {
+	FetchMinute(ctx context.Context, code string) (points []model.MinutePoint, preClose float64, tradeDate string, source string, err error)
+}
+
 // Collector orchestrates the 3-tier market monitoring pipeline and post-market archival.
 type Collector struct {
 	quotes              provider.QuoteProvider
@@ -43,6 +48,12 @@ type Collector struct {
 	universeMu       sync.Mutex
 	focusCursorMu    sync.Mutex
 	focusCursor      int
+	live             liveState
+	FastTicks        TickSource
+	PriorityTicks    TickSource
+	SlowTicks        TickSource
+	AuctionMinutes   MinuteSource
+	Selected         func() []string
 
 	chartMu     sync.Mutex
 	minuteCache map[string]minuteCacheEntry
@@ -104,6 +115,8 @@ func (c *Collector) emit(channel string, payload any) {
 		c.bus.Broadcast(channel, payload)
 	}
 }
+
+func (c *Collector) NotifyInsights(version string) { c.emit("insights_changed", version) }
 
 func (c *Collector) StartDay(ctx context.Context, day string) {
 	if c.Coverage != nil && c.Coverage.TradeDate() != day {
@@ -347,6 +360,11 @@ func (c *Collector) RefreshL1(ctx context.Context) error {
 	ov, _ := c.refreshComputedOverview()
 	c.emit("market_overview", ov)
 	if len(deltaAlerts) > 0 {
+		for _, ev := range deltaAlerts {
+			if c.hot.IsFocus(ev.Code) {
+				c.markActive(ev.Code)
+			}
+		}
 		c.emit("alerts", deltaAlerts)
 	}
 	return nil
@@ -576,12 +594,34 @@ func (c *Collector) RefreshL2(ctx context.Context, tradeDate string) {
 	c.emit("sentiment", pt)
 }
 
-// RefreshL3Focus updates high-frequency 5-level quotes for the entire L3 focus pool
-// and round-robins intraday tick fetches in small slices to stay friendly to upstream rate limits.
+// RefreshL3Focus preserves the bounded one-shot refresh used by manual jobs.
 func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
+	if !c.refreshBooks(ctx, tradeDate, true) {
+		return
+	}
 	codes := c.hot.FocusCodes()
 	if len(codes) == 0 {
 		return
+	}
+	c.focusCursorMu.Lock()
+	if c.focusCursor >= len(codes) {
+		c.focusCursor = 0
+	}
+	end := min(c.focusCursor+6, len(codes))
+	batch := codes[c.focusCursor:end]
+	c.focusCursor = end % len(codes)
+	c.focusCursorMu.Unlock()
+	c.collectTicks(ctx, tradeDate, c.hub, batch)
+}
+
+func (c *Collector) RefreshFocusBooks(ctx context.Context, tradeDate string) {
+	c.refreshBooks(ctx, tradeDate, false)
+}
+
+func (c *Collector) refreshBooks(ctx context.Context, tradeDate string, manual bool) bool {
+	codes := c.hot.FocusCodes()
+	if len(codes) == 0 {
+		return false
 	}
 	started := time.Now()
 
@@ -592,12 +632,13 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 			c.Coverage.RecordL3QuotePoll(codes, nil, err, time.Since(started))
 		}
 		slog.Warn("refresh L3 quotes failed", "err", err)
-		return
+		return false
 	}
 	if tradeDate != c.hot.TradeDate() {
-		return
+		return false
 	}
 	quotes = slices.DeleteFunc(quotes, func(q model.StockQuote) bool { return !store.QuoteOn(q, tradeDate) })
+	auctionUpdates := c.hot.RecordAuctionMinutes(tradeDate, quotes)
 	if c.Coverage != nil {
 		observed := make([]string, 0, len(quotes))
 		for _, q := range quotes {
@@ -607,49 +648,46 @@ func (c *Collector) RefreshL3Focus(ctx context.Context, tradeDate string) {
 		}
 		c.Coverage.RecordL3QuotePoll(codes, observed, nil, time.Since(started))
 	}
-	if err := c.cold.AppendBooks(tradeDate, quotes); err != nil {
-		slog.Error("save focus books", "err", err)
-	}
-
+	var alerts []model.AlertEvent
+	accepted := quotes[:0]
 	for _, q := range quotes {
-		qCopy := q
-		c.hot.UpdateFocusStockData(q.Code, &qCopy, nil)
-	}
-
-	c.touches(ctx)
-	// 2. Round-robin intraday tick-by-tick large-order monitoring for 6 focus stocks per cycle.
-	const ticksPerCycle = 6
-	c.focusCursorMu.Lock()
-	start := c.focusCursor
-	if start >= len(codes) {
-		start = 0
-	}
-	end := start + ticksPerCycle
-	if end > len(codes) {
-		end = len(codes)
-	}
-	slice := codes[start:end]
-	c.focusCursor = end % len(codes)
-	c.focusCursorMu.Unlock()
-
-	for _, code := range slice {
-		ticks, err := c.hub.FetchStockTicks(ctx, code, tradeDate, 300, c.largeOrderThreshold)
-		if c.Coverage != nil {
-			c.Coverage.RecordL3TickFetch(code, len(ticks), err)
-		}
-		if err != nil {
-			slog.Debug("fetch focus ticks skipped", "code", code, "err", err)
+		ok, active, ev := c.hot.ApplyFocusBook(tradeDate, q, c.largeOrderThreshold*6)
+		if !ok {
 			continue
 		}
-		if tradeDate != c.hot.TradeDate() {
-			return
+		accepted = append(accepted, q)
+		if active {
+			c.markActive(q.Code)
 		}
-		if err := c.cold.SaveFocusTicks(ctx, ticks); err != nil {
-			slog.Warn("persist ticks", "err", err)
+		if ev != nil {
+			alerts = append(alerts, *ev)
 		}
-		state := c.hot.UpdateFocusStockData(code, nil, ticks)
-		c.emit("focus:"+code, state)
 	}
+	if tradeDate != c.hot.TradeDate() {
+		return false
+	}
+	if len(alerts) > 0 {
+		c.emit("alerts", alerts)
+	}
+	c.pushFocusUpdates(tradeDate)
+	if manual || c.live.archiveDue(c.now()) {
+		if err := c.cold.AppendBooks(tradeDate, accepted); err != nil {
+			slog.Error("save focus books", "err", err)
+		}
+		if len(auctionUpdates) > 0 && c.cold != nil {
+			byCode := make(map[string][]model.MinutePoint, len(auctionUpdates))
+			for _, u := range auctionUpdates {
+				byCode[u.Code] = append(byCode[u.Code], u.Point)
+			}
+			for code, pts := range byCode {
+				if err := c.cold.UpsertIntradayMinutes(ctx, tradeDate, code, "live_quote", pts); err != nil {
+					slog.Warn("save auction minutes", "code", code, "err", err)
+				}
+			}
+		}
+	}
+	c.touches(ctx)
+	return true
 }
 
 // FetchFocusOnDemand immediately loads fresh 5-level quote + full intraday ticks for any stock clicked by the user.
@@ -862,6 +900,14 @@ func (c *Collector) ArchivePostMarket(ctx context.Context, tradeDate string) (er
 		}
 	}
 
+	// Archive intraday minute curves (including morning & closing call auction) for focus stocks.
+	if ctx.Err() == nil {
+		if mf, me := c.ArchiveFocusMinutes(ctx, tradeDate, focusCodes); mf > 0 || me > 0 {
+			slog.Info("focus minute archive finished",
+				"trade_date", tradeDate, "archived", mf, "errors", me)
+		}
+	}
+
 	slog.Info("post-market archive finished",
 		"trade_date", tradeDate,
 		"focus_stocks", len(focusCodes),
@@ -961,8 +1007,90 @@ func (c *Collector) putKlineCache(key string, resp model.DailyKlineResp) {
 	c.klineCache[key] = klineCacheEntry{resp: resp, fetchedAt: time.Now()}
 }
 
-// GetIntradayMinute returns the current trading day's minute chart.
-// Historical replay or readonly requests never call upstream providers.
+// mergeMinutePoints overlays missing call-auction slots (09:15-09:29, 14:57-15:00) from secondary
+// sources onto primary points, clamps to 09:15..15:00, ensures Phase is populated, and sorts ascending.
+func mergeMinutePoints(primary []model.MinutePoint, overlays ...[]model.MinutePoint) []model.MinutePoint {
+	byTime := make(map[string]model.MinutePoint, len(primary)+20)
+	add := func(pt model.MinutePoint, allowOverwrite bool) {
+		t := strings.TrimSpace(pt.Time)
+		if len(t) != 5 || t < "09:15" || t > "15:00" || pt.Price <= 0 {
+			return
+		}
+		pt.Time = t
+		if pt.Phase == "" {
+			pt.Phase = model.MinutePhase(t)
+		}
+		if _, exists := byTime[t]; !exists || allowOverwrite {
+			byTime[t] = pt
+		}
+	}
+	for _, pt := range primary {
+		add(pt, true)
+	}
+	for _, ov := range overlays {
+		for _, pt := range ov {
+			add(pt, false)
+		}
+	}
+	if len(byTime) == 0 {
+		return nil
+	}
+	out := make([]model.MinutePoint, 0, len(byTime))
+	for _, pt := range byTime {
+		out = append(out, pt)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out
+}
+
+func (c *Collector) fetchLiveMinuteUpstream(ctx context.Context, code, liveDate string) ([]model.MinutePoint, float64, string, string, error) {
+	if c.AuctionMinutes != nil {
+		points, preClose, tradeDate, source, err := c.AuctionMinutes.FetchMinute(ctx, code)
+		if err == nil && len(points) > 0 && (liveDate == "" || tradeDate == "" || tradeDate == liveDate) {
+			return points, preClose, tradeDate, source, nil
+		}
+		if err != nil {
+			slog.Debug("auction minute source failed, falling back to chart provider", "code", code, "err", err)
+		}
+	}
+	cp, ok := c.chartProvider()
+	if !ok {
+		return nil, 0, "", "", errors.New("chart_provider_unavailable")
+	}
+	return cp.FetchMinute(ctx, code)
+}
+
+// ArchiveFocusMinutes persists full intraday minute bars (including call auctions) for focus stocks.
+func (c *Collector) ArchiveFocusMinutes(ctx context.Context, tradeDate string, codes []string) (archived, errs int) {
+	if c.cold == nil || len(codes) == 0 {
+		return 0, 0
+	}
+	for _, code := range codes {
+		if ctx.Err() != nil {
+			break
+		}
+		points, _, fetchedDate, source, err := c.fetchLiveMinuteUpstream(ctx, code, tradeDate)
+		if err != nil || len(points) == 0 || (fetchedDate != "" && fetchedDate != tradeDate) {
+			errs++
+			continue
+		}
+		var hotOverlay []model.MinutePoint
+		if c.hot != nil {
+			hotOverlay = c.hot.AuctionMinutePoints(code)
+		}
+		merged := mergeMinutePoints(points, hotOverlay)
+		if err := c.cold.UpsertIntradayMinutes(ctx, tradeDate, code, source, merged); err != nil {
+			errs++
+			continue
+		}
+		archived++
+	}
+	return archived, errs
+}
+
+// GetIntradayMinute returns the current trading day's minute chart (with morning & closing call
+// auction slots) or archived cold minutes for historical replay.
+// Historical replay or readonly requests never call upstream providers or write to SQLite.
 func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate string, readonly bool) (model.IntradayMinuteResp, error) {
 	code = strings.TrimSpace(code)
 	liveDate := ""
@@ -980,7 +1108,7 @@ func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate strin
 		respDate = liveDate
 	}
 	preClose := 0.0
-	if c.hot != nil {
+	if !historical && c.hot != nil {
 		if q, ok := c.hot.Quote(code); ok {
 			preClose = q.PreClose
 		}
@@ -996,6 +1124,20 @@ func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate strin
 		Points:    []model.MinutePoint{},
 	}
 	if historical {
+		if c.cold != nil {
+			if pts, src, err := c.cold.GetIntradayMinutes(ctx, respDate, code); err == nil && len(pts) > 0 {
+				if pc := c.cold.GetPrevCloseForDate(ctx, code, respDate); pc > 0 {
+					base.PreClose = pc
+				}
+				base.Source = src
+				if base.Source == "" {
+					base.Source = "hub_intraday_minutes"
+				}
+				base.Available = true
+				base.Points = pts
+				return base, nil
+			}
+		}
 		base.MissingReason = "historical_minute_unavailable"
 		return base, nil
 	}
@@ -1008,18 +1150,37 @@ func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate strin
 		base.MissingReason = "readonly_cache_miss"
 		return base, nil
 	}
-	cp, ok := c.chartProvider()
-	if !ok {
-		base.MissingReason = "chart_provider_unavailable"
-		return base, nil
+
+	var hotOverlay, coldOverlay []model.MinutePoint
+	if c.hot != nil {
+		hotOverlay = c.hot.AuctionMinutePoints(code)
 	}
-	points, fetchedPreClose, fetchedDate, source, err := cp.FetchMinute(ctx, code)
+	if c.cold != nil && respDate != "" {
+		if pts, _, err := c.cold.GetIntradayMinutes(ctx, respDate, code); err == nil {
+			coldOverlay = pts
+		}
+	}
+
+	points, fetchedPreClose, fetchedDate, source, err := c.fetchLiveMinuteUpstream(ctx, code, liveDate)
 	if err != nil {
 		slog.Debug("fetch minute failed", "code", code, "err", err)
-		base.MissingReason = "minute_fetch_failed"
+		mergedFallback := mergeMinutePoints(nil, hotOverlay, coldOverlay)
+		if len(mergedFallback) == 0 {
+			if err.Error() == "chart_provider_unavailable" {
+				base.MissingReason = "chart_provider_unavailable"
+			} else {
+				base.MissingReason = "minute_fetch_failed"
+			}
+			return base, nil
+		}
+		base.Source = "live_quote"
+		base.Available = true
+		base.Points = mergedFallback
+		c.putMinuteCache(cacheKey, base)
 		return base, nil
 	}
-	if len(points) == 0 {
+	merged := mergeMinutePoints(points, hotOverlay, coldOverlay)
+	if len(merged) == 0 {
 		base.MissingReason = "minute_unavailable"
 		return base, nil
 	}
@@ -1031,7 +1192,7 @@ func (c *Collector) GetIntradayMinute(ctx context.Context, code, tradeDate strin
 	}
 	base.Source = source
 	base.Available = true
-	base.Points = points
+	base.Points = merged
 	base.MissingReason = ""
 	c.putMinuteCache(cacheKey, base)
 	return base, nil

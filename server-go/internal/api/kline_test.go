@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -398,5 +399,100 @@ func TestBackfillFocusKlinesEngine(t *testing.T) {
 	}
 	if dailyBarsCount != 0 {
 		t.Fatalf("hub_daily_bars polluted: %d rows", dailyBarsCount)
+	}
+}
+
+type stubAuctionMinuteSource struct {
+	pts      []model.MinutePoint
+	preClose float64
+	date     string
+	err      error
+	calls    int
+}
+
+func (s *stubAuctionMinuteSource) FetchMinute(_ context.Context, _ string) ([]model.MinutePoint, float64, string, string, error) {
+	s.calls++
+	if s.err != nil {
+		return nil, 0, "", "", s.err
+	}
+	return s.pts, s.preClose, s.date, "eastmoney", nil
+}
+
+func TestMinuteAuctionCaptureFallbackMergeAndReplayArchive(t *testing.T) {
+	provider := &chartStubQuoteProvider{
+		minutePoints: []model.MinutePoint{
+			{Time: "09:30", Price: 10.50, AvgPrice: 10.50, VolumeLots: 100, AmountYuan: 105000, Phase: "continuous"},
+			{Time: "15:00", Price: 10.80, AvgPrice: 10.65, VolumeLots: 50, AmountYuan: 54000, Phase: "close_auction"},
+		},
+		minutePreClose: 10.00,
+		minuteDate:     "2026-12-25",
+	}
+	f := newChartFixture(t, "2026-12-25", "morning", provider)
+
+	// 1) Self-captured live auction points (09:15 virtual bid1, 09:25 open match, 14:58 close auction).
+	ups := f.hot.RecordAuctionMinutes("2026-12-25", []model.StockQuote{
+		{
+			Code: "000001", Price: 0, PreClose: 10.00, QuoteTime: "20261225091530",
+			Bids: [5]model.OrderLevel{{Price: 10.30, VolumeLots: 500}},
+		},
+		{
+			Code: "000001", Price: 10.45, Open: 10.45, PreClose: 10.00, VolumeLots: 80, AmountYuan: 83600, QuoteTime: "20261225092502",
+		},
+		{
+			Code: "000001", Price: 10.60, PreClose: 10.00, VolumeLots: 200, AmountYuan: 210000, QuoteTime: "20261225101500", // continuous -> ignored
+		},
+		{
+			Code: "000001", Price: 10.75, PreClose: 10.00, VolumeLots: 300, AmountYuan: 318000, QuoteTime: "20261225145810",
+		},
+	})
+	if len(ups) != 3 {
+		t.Fatalf("expected 3 auction minute updates (ignoring 10:15), got %d: %+v", len(ups), ups)
+	}
+
+	// 2) EastMoney AuctionMinutes fails -> falls back to Tencent and merges self-captured 09:15/09:25/14:58.
+	emFail := &stubAuctionMinuteSource{err: errors.New("upstream eof")}
+	f.collector.AuctionMinutes = emFail
+	var liveResp model.IntradayMinuteResp
+	if status := f.getJSON(t, "/api/v1/market/minute/000001", &liveResp); status != http.StatusOK {
+		t.Fatalf("live minute fallback status=%d", status)
+	}
+	if !liveResp.Available || liveResp.Source != "tencent" || len(liveResp.Points) != 5 {
+		t.Fatalf("expected 5 merged minute points via tencent fallback, got %+v", liveResp)
+	}
+	wantTimes := []string{"09:15", "09:25", "09:30", "14:58", "15:00"}
+	for i, wt := range wantTimes {
+		if liveResp.Points[i].Time != wt {
+			t.Fatalf("merged point[%d].Time = %q, want %q", i, liveResp.Points[i].Time, wt)
+		}
+	}
+	if liveResp.Points[0].Price != 10.30 || liveResp.Points[0].AvgPrice != 0 || liveResp.Points[0].Phase != "open_auction" {
+		t.Fatalf("09:15 bid1 indicative price mismatch: %+v", liveResp.Points[0])
+	}
+
+	// 3) Archive full minute curve for historical date 2026-12-20 and verify zero-side-effect replay read.
+	if err := f.cold.UpsertDailyKlines(context.Background(), "000001", "qfq", "tencent", []model.KlineBar{
+		{TradeDate: "2026-12-19", Open: 9.8, High: 10.1, Low: 9.7, Close: 10.0, VolumeLots: 1000, AmountYuan: 1000000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cold.UpsertIntradayMinutes(context.Background(), "2026-12-20", "000001", "eastmoney", []model.MinutePoint{
+		{Time: "09:15", Price: 10.2, AvgPrice: 0, VolumeLots: 0, AmountYuan: 0, Phase: "open_auction"},
+		{Time: "09:30", Price: 10.4, AvgPrice: 10.4, VolumeLots: 120, AmountYuan: 124800, Phase: "continuous"},
+		{Time: "15:00", Price: 10.9, AvgPrice: 10.6, VolumeLots: 90, AmountYuan: 98100, Phase: "close_auction"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforeEmCalls := emFail.calls
+	beforeMinCalls, _, _, _ := provider.counts()
+	var histResp model.IntradayMinuteResp
+	if status := f.getJSON(t, "/api/v1/market/minute/000001?date=2026-12-20&readonly=true", &histResp); status != http.StatusOK {
+		t.Fatalf("replay archived minute status=%d", status)
+	}
+	if !histResp.Available || histResp.Mode != "replay" || histResp.PreClose != 10.0 || len(histResp.Points) != 3 {
+		t.Fatalf("replay archived minute mismatch: %+v", histResp)
+	}
+	afterMinCalls, _, _, _ := provider.counts()
+	if emFail.calls != beforeEmCalls || afterMinCalls != beforeMinCalls {
+		t.Fatalf("replay read called upstream: em=%d->%d tencent=%d->%d", beforeEmCalls, emFail.calls, beforeMinCalls, afterMinCalls)
 	}
 }

@@ -5,6 +5,8 @@ import type {
   FocusArchiveResp,
   FocusListResp,
   FocusStockState,
+  FollowedSeat,
+  FollowedSeatsResp,
   IntradayMinuteResp,
   MarketOverview,
   PoolResp,
@@ -101,6 +103,13 @@ export class HubApiClient {
       clearTimeout(timeoutId);
       externalSignal?.removeEventListener("abort", onExternalAbort);
     }
+  }
+
+  getInsight<T>(kind: string, date: string, signal: AbortSignal) {
+    const suffix = date ? "?date=" + encodeURIComponent(date) : "";
+    return this.request<{trade_date:string; views:T[];dates:string[]}>(
+      "/api/v1/insights/" + kind + suffix, { signal }
+    );
   }
 
   getHealth(): Promise<SystemHealth> {
@@ -285,6 +294,27 @@ export class HubApiClient {
 
   removeWatchlist(code: string): Promise<{ status: string; code: string }> {
     return this.request(`/api/v1/watchlist/${encodeURIComponent(code)}`, { method: "DELETE" });
+  }
+
+  getFollowedSeats(): Promise<FollowedSeatsResp> {
+    return this.request<FollowedSeatsResp>("/api/v1/seats/followed");
+  }
+
+  upsertFollowedSeat(
+    seatId: string,
+    body: { seat_kind: "dept" | "hot_money"; seat_name: string; note: string }
+  ): Promise<{ status: string; item: FollowedSeat }> {
+    return this.request(`/api/v1/seats/followed/${encodeURIComponent(seatId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  removeFollowedSeat(seatId: string): Promise<{ status: string; seat_id: string }> {
+    return this.request(`/api/v1/seats/followed/${encodeURIComponent(seatId)}`, {
+      method: "DELETE",
+    });
   }
 
   getRecommendationsToday(): Promise<RecommendationsTodayResp> {

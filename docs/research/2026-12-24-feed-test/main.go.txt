@@ -1,0 +1,56 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	p "github.com/stockadvisor/server-go/internal/provider"
+	"sync"
+	"time"
+)
+
+func main() {
+	var w sync.WaitGroup
+	for _, src := range []string{"tdx", "eastmoney", "tencent"} {
+		w.Add(1)
+		go func() {
+			defer w.Done()
+			t := p.NewTDXProvider(nil, time.Second*4)
+			e := p.NewEastMoneyProvider("", "", time.Millisecond*200)
+			q := p.NewTencentProvider("")
+			for i := 0; i < 3; i++ {
+				for _, s := range []string{"600519", "002005", "000001"} {
+					now := time.Now()
+					ctx, c := context.WithTimeout(context.Background(), 6*time.Second)
+					if src == "tencent" {
+						v, err := q.FetchQuotes(ctx, []string{s})
+						if len(v) > 0 {
+							fmt.Printf("%s %s %s %s %.2f %v\n", now.Format(time.RFC3339), src, s, v[0].QuoteTime, v[0].Price, time.Since(now))
+						} else {
+							fmt.Println(src, s, err)
+						}
+					} else {
+						f := t.FetchStockTicks
+						if src == "eastmoney" {
+							f = e.FetchStockTicks
+						}
+						v, err := f(ctx, s, now.Format("2006-01-02"), 20, 500000)
+						m := 0
+						for _, x := range v {
+							if x.TradeCount > 1 {
+								m++
+							}
+						}
+						last := "-"
+						if len(v) > 0 {
+							last = fmt.Sprint(v[len(v)-1])
+						}
+						fmt.Printf("%s %s %s n=%d multi=%d last=%s elapsed=%v err=%v\n", now.Format(time.RFC3339), src, s, len(v), m, last, time.Since(now), err)
+					}
+					c()
+				}
+				time.Sleep(3 * time.Second)
+			}
+		}()
+	}
+	w.Wait()
+}

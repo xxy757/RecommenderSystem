@@ -1,4 +1,7 @@
-import { useMemo, useState } from "react";
+import { rowAction } from "./rowAction";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { AuctionRail } from "./InsightDesk";
 import { useHub } from "../context/HubContext";
 import { fmtPct, formatAlertDetail, pctClass } from "../utils/format";
 
@@ -21,8 +24,34 @@ function effectiveAlertPct(detail: string, pctChange: number): number {
 }
 
 export function AlertsRail() {
-  const { alerts, focusList, watchlist, jumpToFocusStock } = useHub();
+  const {
+    alerts,
+    focusList,
+    watchlist,
+    jumpToFocusStock,
+    activeView,
+    setActiveView,
+    selectedDate,
+    health,
+  } = useHub();
   const [filter, setFilter] = useState<"all" | "focus">("all");
+  const isMorningAuction =
+    !selectedDate &&
+    health?.phase === "morning" &&
+    /^0?9:(1[5-9]|2[0-9])/.test(
+      new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Shanghai" })
+    );
+  const [mode, setMode] = useState<"intraday" | "auction">(() =>
+    isMorningAuction ? "auction" : "intraday"
+  );
+
+  useEffect(() => {
+    if (activeView === "auction" || isMorningAuction) {
+      setMode("auction");
+    }
+  }, [activeView, isMorningAuction]);
+
+  const auction = mode === "auction";
 
   const focusCodeSet = useMemo(() => {
     const set = new Set<string>(watchlist);
@@ -37,10 +66,29 @@ export function AlertsRail() {
 
   return (
     <aside className="alerts-rail" aria-label="盘中异动雷达流">
-      <div className="alerts-head">
+      <div className="alerts-head" style={{ flexWrap: "wrap", rowGap: 6 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span className="status-pip pip-up pulse-dot" />
-          <strong style={{ fontSize: 12 }}>异动雷达</strong>
+          <span className={`status-pip ${auction ? "pip-gold" : "pip-up"} pulse-dot`} />
+          <div className="seg-group" role="tablist" aria-label="雷达模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!auction}
+              className={`seg-btn ${!auction ? "active" : ""}`}
+              onClick={() => setMode("intraday")}
+            >
+              盘中
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={auction}
+              className={`seg-btn ${auction ? "active" : ""}`}
+              onClick={() => setMode("auction")}
+            >
+              竞价
+            </button>
+          </div>
         </div>
         <div className="seg-group">
           <button
@@ -60,12 +108,25 @@ export function AlertsRail() {
         </div>
       </div>
 
+      {auction && activeView !== "auction" && (
+        <div className="alerts-subbar">
+          <span className="muted">同花顺集合竞价异动</span>
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => setActiveView("auction")}
+          >
+            完整竞价台 <ArrowUpRight size={11} />
+          </button>
+        </div>
+      )}
+
       <div className="alerts-scroll">
-        {visibleAlerts.length === 0 ? (
+        {auction ? <AuctionRail focusOnly={filter === "focus"} /> : selectedDate ? <div className="empty-state">复盘模式 · 实时异动已隐藏</div> : visibleAlerts.length === 0 ? (
           <div className="empty-state">
             <span>暂无盘中异动推送</span>
             <span style={{ fontSize: 10.5 }}>
-              交易时段由 Go L1 Delta 与东财流实时推送
+              交易时段自动更新
             </span>
           </div>
         ) : (
@@ -98,7 +159,9 @@ export function AlertsRail() {
               <div
                 key={a.id}
                 className="alert-row"
-                onClick={() => jumpToFocusStock(a.code)}
+                role="button"
+                data-stock-code={a.code} data-stock-name={a.name}
+                {...rowAction(() => jumpToFocusStock(a.code))}
               >
                 <div className="alert-top">
                   <span className={`alert-type ${textCls}`}>

@@ -1,0 +1,29 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	p "github.com/stockadvisor/server-go/internal/provider"
+	"os"
+	"time"
+)
+
+func main() {
+	t := p.NewTDXProvider(nil, 4*time.Second)
+	e := p.NewEastMoneyProvider("", "", 300*time.Millisecond)
+	for _, s := range []string{"600519", "002005", "000001"} {
+		for i, f := range []func() any{func() any {
+			v, err := t.FetchStockTicks(context.Background(), s, "2026-12-24", 150, 500000)
+			fmt.Println(s, len(v), err)
+			return v
+		}, func() any {
+			v, err := e.FetchStockTicks(context.Background(), s, "2026-12-24", 150, 500000)
+			fmt.Println(s, len(v), err)
+			return v
+		}} {
+			b, _ := json.Marshal(f())
+			os.WriteFile(fmt.Sprintf("%s-%d.json", s, i), b, 0600)
+		}
+	}
+}

@@ -125,3 +125,50 @@ erDiagram
 - 调用已鉴权 GET /api/v1/focus，检查 tags 含 rolling 的记录及触发信息。trigger_reason 取 limit_up、broken、gain_5d 或 gain_10d，天数跟随配置。同日触板与涨幅并存时优先展示触板。
 - SQLite 保存触发、日线、分笔和原业务表。五档按采样批次追加到库旁 focus/YYYY-MM-DD/books.jsonl.gz。15:45 调度的 Python Worker 在推荐前导出同目录 Parquet，可单独运行 `.venv/bin/python focus_archive.py --date 2026-12-18`。daily、books、ticks、minutes 只在有对应数据时生成。保留原始流水和 SQLite 分笔供回放，不自动删除。
 - 分钟数据来自已取得的分笔。历史盘口缺口、分笔漏采和源端同秒相同成交无法靠聚合恢复。现有推荐模型未改变训练样本或标签。
+
+## D2.1 设计确认
+2026-12-23 本会话用户明确修改上一版可选过滤方案，「我们的焦点票，把st都排除」。已确认范围为焦点成员，见 [S6](specs/rolling-focus/spec.md)。沿用 D1 的采集、换日及持久化流程，无新增外部交互或生命周期。D2.1 为防止清单被替换后 S6 失效，保留当日 ST 代码。
+```mermaid
+flowchart LR
+ B_IN[实时或回放候选] --> B_ST{已识别 ST}
+ B_ST -->|是| B_SKIP[排除焦点]
+ B_ST -->|否| B_KEEP2[保留原资格]
+```
+|路径|允许|MUST NOT|
+|---|---|---|
+|B_ST 是|排除含自选及滚动的 ST|删除自选或原始行情|
+|B_ST 否|沿用原筛选|缺名称推断为 ST|
+```mermaid
+flowchart LR
+ D_L[清单与行情及市场池] -->|名称| D_ST[实时焦点筛选]
+ D_L -->|替换前的 ST 代码及上海日期| D_R[同日归档] -->|名称| D_P[回放筛选]
+ D_ST -->|合格成员| D_LIST[焦点列表]
+ D_P -->|合格成员| D_LIST
+```
+|节点|允许|MUST NOT|
+|---|---|---|
+|D_ST|按代码排除|按需查股重新入池|
+|D_P|使用当日证据|套用未来名称|
+
+1. B_ST、D_ST 用 model/limit_rules.go:IsSTStock，store/hot.go:rebuildFocusLocked 统一过滤，MUST NOT 通过自选、分笔或按需查询绕过。单独查行情不改变资格。
+2. D_P 在 store/replay.go:GetFocusListByDate 使用同日池及同日清单，MUST NOT 删除原始记录。仅实施 S6，不增加任务、重试或外部存储。
+
+测试矩阵见 [验收](verification.md)。
+
+3. D_R 在 store/universe.go:SaveUniverse 替换清单的同一事务保留 hub_st_daily，MUST NOT 跨日期套用或在回滚时丢失旧清单。S6 增补检查换日后仍排除。
+```mermaid
+erDiagram
+ hub_stock_universe ||..o{ hub_st_daily : "替换前按上海日期保留 ST"
+ hub_stock_universe {
+ string code PK
+ string name
+ string updated_at
+ }
+ hub_st_daily {
+ string trade_date PK
+ string code PK
+ }
+```
+|节点|允许|MUST NOT|
+|---|---|---|
+|hub_st_daily|同日同码一次|推断无记录者为 ST|

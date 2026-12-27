@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { Maximize2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart } from "echarts/charts";
 import {
@@ -47,7 +48,36 @@ export function getThemeColors() {
   };
 }
 
-export function EChart({ option, style, className, themeKey }: EChartProps) {
+export function EChart(props: EChartProps) {
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const expand = () => {
+    setExpanded(true);
+    dialog.current?.showModal();
+  };
+  return (
+    <div className={`chart-frame ${props.className ?? ""}`}
+         style={{ position: "relative", width: "100%", height: "100%", minHeight: 170, ...props.style }}
+         onDoubleClick={e => { if (e.target instanceof HTMLCanvasElement && !expanded) expand(); }}>
+      <ChartCanvas option={props.option} themeKey={props.themeKey} />
+      <button type="button" className="chart-expand" title="放大图表（也可双击）" aria-label="放大图表" onClick={expand}>
+        <Maximize2 size={14} />
+      </button>
+      <dialog className="chart-dialog" role="dialog" aria-label="放大图表" ref={dialog}
+        onClose={() => setExpanded(false)}
+        onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>
+        {expanded && <>
+          <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+            <X size={14} /> 退出放大 · Esc
+          </button>
+          <ChartCanvas option={props.option} themeKey={props.themeKey} />
+        </>}
+      </dialog>
+    </div>
+  );
+}
+
+function ChartCanvas({ option, themeKey }: EChartProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<ECharts | null>(null);
 
@@ -57,12 +87,20 @@ export function EChart({ option, style, className, themeKey }: EChartProps) {
     const chart = echarts.init(el);
     chartRef.current = chart;
 
+    let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      chart.resize();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (!chart.isDisposed()) {
+          chart.resize();
+        }
+      });
     });
     ro.observe(el);
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       ro.disconnect();
       chart.dispose();
       chartRef.current = null;
@@ -78,8 +116,7 @@ export function EChart({ option, style, className, themeKey }: EChartProps) {
   return (
     <div
       ref={hostRef}
-      className={className}
-      style={{ width: "100%", height: "100%", minHeight: 170, ...style }}
+      style={{ width: "100%", height: "100%", minHeight: 0 }}
     />
   );
 }

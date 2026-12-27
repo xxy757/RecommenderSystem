@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -209,4 +211,25 @@ func (h *WSHub) writePump(c *wsClient) {
 			}
 		}
 	}
+}
+
+// Selected returns explicit stock subscriptions only. Wildcards don't schedule work.
+func (h *WSHub) Selected() []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	seen := map[string]bool{}
+	var out []string
+	for c := range h.clients {
+		c.mu.RLock()
+		for ch := range c.subs {
+			code, ok := strings.CutPrefix(ch, "focus:")
+			if ok && len(code) == 6 && !seen[code] {
+				seen[code] = true
+				out = append(out, code)
+			}
+		}
+		c.mu.RUnlock()
+	}
+	sort.Strings(out)
+	return out
 }

@@ -12,6 +12,8 @@ export class HubWSManager {
   private ws: WebSocket | null = null;
   private wantedChannels = new Set<string>([
     "market_overview",
+    "focus_updates",
+    "insights_changed",
     "sentiment",
     "alerts",
     "sectors_concept",

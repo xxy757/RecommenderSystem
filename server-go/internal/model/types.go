@@ -299,6 +299,7 @@ type FocusStockState struct {
 	NetLargeYuan   float64     `json:"net_large_yuan"`
 	LargeOrderCnt  int         `json:"large_order_count"`
 	SealHistory    []SealPoint `json:"seal_history,omitempty"`
+	TicksFetchedAt string      `json:"ticks_fetched_at,omitempty"`
 	RecentTicks    []FocusTick `json:"recent_ticks,omitempty"`
 	UpdatedAt      time.Time   `json:"updated_at"`
 }

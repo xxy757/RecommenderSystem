@@ -25,3 +25,12 @@
 - 截至 12 月 22 日收盘，voice-screen 部署前后 882 只股票代码、主触发原因、最近日期及到期日逐项相同。使用冷库独立按代码和类别取 12 月 8 日至 22 日最后触发日期，757 条与接口一致。历史信号反映曾触发，不作为收盘封板结论。12 月 18 日复盘仅核对原有归档行，未混入后续日期。
 - Mac Chrome 1280×800 实连 Hub。882 行均有标签且无横向溢出。列表和详情可显示多条件，筛选涨停 496、炸板 263、累涨 466 只。炸板包含冷库 261 只及当期标签额外 2 只，三个集合可交叉。5 日及 10 日累涨共 634 条。截图在本机 data/remote-sync/focus-labels/labels-chrome-1280.png。
 - Go indicators、store、engine、api 的 race 测试、go vet、项目 Chrome 模拟回归 8 组、前端与 Tauri 构建、架构检查、OpenSpec 严格校验及 5 张 Mermaid 图渲染通过。新版应用启动后服务端有 1 条 WS 连接。未进行交易时段压力验收。
+
+|场景及层级|图路径|实现|证据|
+|---|---|---|---|
+|S6 实时与按需|B_ST D_ST|rebuildFocusLocked、UpdateFocusStockData|TestFocusExcludeST、TestFocusExcludeSTOnFirstBook 通过，覆盖自选、滚动、换日、按需、首笔和普通股|
+|S6 归档|D_P|GetFocusListByDate|TestReplayExcludeST 通过，覆盖同日过滤、跨日清单替换、未来隔离和原池保留|
+
+2026-12-23 macOS，S6 修复前实时返回 6 只、复盘 3 只，各预期 1 只。修复后定向测试和 Go 全套通过，OpenSpec 严格校验通过，Mermaid CLI 渲染 8 图。未部署。缺少当日名称和 ST 记录的旧数据不推断身份。
+
+服务器只读抽查，2026-12-22 按当日 hub_stock_universe 名称核对 hub_focus_ticks 的 182 个不同代码，其中 14 只 ST。东财 hub_limit_pools 涨停 32 只，同花顺 limit-up-pool 36 只含 5 只 ST，非 ST 差集仅东财 603360。未写入生产或补采历史。

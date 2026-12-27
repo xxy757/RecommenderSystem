@@ -245,11 +245,28 @@ function makeMinuteResp(code, date, mode, available = true) {
   const mid = Number(((preClose + base) / 2).toFixed(2));
   const points = [
     {
+      time: "09:15",
+      price: Number((preClose * 1.005).toFixed(2)),
+      avg_price: 0,
+      volume_lots: 0,
+      amount_yuan: 0,
+      phase: "open_auction",
+    },
+    {
+      time: "09:26",
+      price: Number((preClose * 1.01).toFixed(2)),
+      avg_price: Number((preClose * 1.01).toFixed(2)),
+      volume_lots: 420,
+      amount_yuan: Math.round(420 * 100 * preClose * 1.01),
+      phase: "open_auction",
+    },
+    {
       time: "09:30",
       price: Number((preClose * 1.01).toFixed(2)),
       avg_price: Number((preClose * 1.005).toFixed(2)),
       volume_lots: 1200,
       amount_yuan: Math.round(1200 * 100 * preClose * 1.01),
+      phase: "continuous",
     },
     {
       time: "10:30",
@@ -257,6 +274,7 @@ function makeMinuteResp(code, date, mode, available = true) {
       avg_price: mid,
       volume_lots: 800,
       amount_yuan: Math.round(800 * 100 * mid),
+      phase: "continuous",
     },
     {
       time: "14:00",
@@ -264,6 +282,15 @@ function makeMinuteResp(code, date, mode, available = true) {
       avg_price: Number(((mid + base) / 2).toFixed(2)),
       volume_lots: 650,
       amount_yuan: Math.round(650 * 100 * base),
+      phase: "continuous",
+    },
+    {
+      time: "15:00",
+      price: base,
+      avg_price: Number(((mid + base) / 2).toFixed(2)),
+      volume_lots: 300,
+      amount_yuan: Math.round(300 * 100 * base),
+      phase: "close_auction",
     },
   ];
   return {
@@ -457,6 +484,8 @@ function wsDecodeFrames(bufferState, chunk) {
 // Mock server
 // ---------------------------------------------------------------------------
 const state = {
+  boardReady: false,
+  followedSeats: new Map(),
   delayLiveAFocus: true,
   liveAGate: createGate(),
   pendingLiveA: 0,
@@ -498,10 +527,50 @@ function createMockServer() {
       res.writeHead(status, {
         "Content-Type": "application/json; charset=utf-8",
         "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
         "Cache-Control": "no-store",
       });
       res.end(body);
     };
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      });
+      res.end();
+      return;
+    }
+
+    if (pathname === "/api/v1/seats/followed") {
+      return sendJson({ items: [...state.followedSeats.values()] });
+    }
+    if (pathname.startsWith("/api/v1/seats/followed/")) {
+      const seatId = decodeURIComponent(pathname.slice("/api/v1/seats/followed/".length));
+      if (req.method === "DELETE") {
+        state.followedSeats.delete(seatId);
+        return sendJson({ status: "removed", seat_id: seatId });
+      }
+      if (req.method === "PUT") {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const parsed = raw ? JSON.parse(raw) : {};
+        const now = new Date().toISOString();
+        const prev = state.followedSeats.get(seatId);
+        const item = {
+          seat_id: seatId,
+          seat_kind: parsed.seat_kind || (seatId.startsWith("hm:") ? "hot_money" : "dept"),
+          seat_name: parsed.seat_name || prev?.seat_name || seatId,
+          note: parsed.note ?? prev?.note ?? "",
+          created_at: prev?.created_at || now,
+          updated_at: now,
+        };
+        state.followedSeats.set(seatId, item);
+        return sendJson({ status: "saved", item });
+      }
+    }
 
     const waitReplayGateIfAny = async (date) => {
       if (!date) return;
@@ -517,6 +586,94 @@ function createMockServer() {
     };
     function addPending(date, delta) {
       state.pendingByDate.set(date, (state.pendingByDate.get(date) || 0) + delta);
+    }
+
+    if (pathname.startsWith("/api/v1/insights/")) {
+      const kind = pathname.split("/").pop();
+      const requested = url.searchParams.get("date") || EFF_DATE;
+      const stock = { code: "000002", name: "DESK_STOCK", price: 11, pct: 3, amount: 100000 };
+      const views = {
+        dragon: {
+          day: state.boardReady ? EFF_DATE : D1,
+          boards: ["all", "org", "hot_money"],
+          items: [
+            {
+              ...stock,
+              days: 1,
+              net: 52000000,
+              buy: 88000000,
+              sell: 36000000,
+              org: 15000000,
+              org_buy: 20000000,
+              org_sell: 5000000,
+              buyers: 1,
+              sellers: 1,
+              money: 31000000,
+              themes: ["样本概念"],
+              traders: ["宁波桑田路"],
+              trader_details: [{ name: "宁波桑田路", net: 31000000 }],
+              seats_ready: true,
+              buy_seats: [
+                { id: "T000029774", name: "开源证券股份有限公司西安西大街证券营业部", short_name: "开源证券西安西大街", net: 42000000, both: false },
+                { id: "THS59", name: "机构专用", short_name: "机构专用", net: null, both: false },
+              ],
+              sell_seats: [
+                { id: "T004759358", name: "中信证券股份有限公司上海分公司", short_name: "中信证券上海分公司", net: -18000000, both: false },
+              ],
+            },
+          ],
+        },
+        seats: {
+          day: state.boardReady ? EFF_DATE : D1,
+          items: [
+            {
+              id: "T000029774",
+              kind: "dept",
+              name: "开源证券股份有限公司西安西大街证券营业部",
+              short_name: "开源证券西安西大街",
+              total_count: 1358,
+              classic: { code: "000002", name: "DESK_STOCK", pattern: "5天5板" },
+              today_count: 1,
+              today_net: 42000000,
+              recent_net: 120000000,
+              win_rate: 62.5,
+              avg_next_pct: 2.35,
+              limit_up_rate: 70.0,
+              next_samples: 8,
+              peers: [{ id: "T004759358", name: "中信证券上海分公司", short_name: "中信证券上海分公司", count: 2 }],
+              ops: [
+                { day: state.boardReady ? EFF_DATE : D1, code: "000002", name: "DESK_STOCK", days: 1, net: 42000000, pct: 10.0, next_pct: null, limit_up: true },
+                { day: D2, code: "000001", name: "LIVE_A", days: 1, net: 26000000, pct: 9.98, next_pct: 3.12, limit_up: true },
+              ],
+            },
+            {
+              id: "hm:宁波桑田路",
+              kind: "hot_money",
+              name: "宁波桑田路",
+              short_name: "宁波桑田路",
+              total_count: 300,
+              classic: null,
+              today_count: 1,
+              today_net: 31000000,
+              recent_net: 90000000,
+              win_rate: 58.0,
+              avg_next_pct: 1.9,
+              limit_up_rate: 65.0,
+              next_samples: 12,
+              peers: [],
+              ops: [
+                { day: state.boardReady ? EFF_DATE : D1, code: "000002", name: "DESK_STOCK", days: 1, net: 31000000, pct: 10.0, next_pct: null, limit_up: true },
+              ],
+            },
+          ],
+        },
+        auction: { day: requested, final: true, items: [stock], events: [
+          { ...stock, label: "竞价抢筹", time: 1797816300000, type: "68713" }
+        ] },
+        pulse: { day: requested, items: [{ ...stock, up: true, broken: false }] },
+        sectors: { day: requested, items: [{ id: "THS", name: "同题材样本", codes: ["000002"], kind: "cn_concept" }] }
+      };
+      return sendJson({trade_date: requested, views: requested === EFF_DATE ? [views[kind]] : [], dates: []});
     }
 
     if (pathname === "/health") {
@@ -1474,7 +1631,7 @@ async function main() {
       "initial app shell and live date loaded",
       `document.querySelector('.top-date-input') && document.querySelector('.top-date-input').value === ${JSON.stringify(
         EFF_DATE
-      )} && document.body.innerText.includes('STOCKADVISOR')`,
+      )} && document.querySelector('.brand-text')?.textContent === 'StockAdvisor'`,
       12000
     );
     // Dismiss any potential error banners? Not needed for mock.
@@ -1687,7 +1844,14 @@ async function main() {
       "11:44:55",
       88.88
     );
+    resumedDetail.ticks_fetched_at = EFF_DATE + "T11:44:59+08:00";
     mock.ws("focus:000002", resumedDetail);
+    mock.ws("focus_updates", {trade_date: EFF_DATE, membership:false, items:[
+      {code:"000001", price:10, pct:7.34, net:8120000, seal:1800000, open:1, tags:"limit_up"}
+    ]});
+    await waitExpr("unselected stock list and selected tick fetch time update together",
+      `Array.from(document.querySelectorAll(".focus-row")).some(el=>el.innerText.includes("7.34%")) &&
+        document.body.innerText.includes("11:44:59")`);
     await waitExpr(
       "live WS frame applied to live DOM",
       `document.body.innerText.includes('88.88') && document.body.innerText.includes('11:44:55') && document.body.innerText.includes('LIVE_RESUMED_B')`
@@ -1913,6 +2077,75 @@ async function main() {
       "Recommender 4-curve backtest & A/B KPIs rendered; 0% -> 0.15% cost_bps toggle re-fetched and updated (+5.20% -> +4.75%); T+1 open-to-close & unbuyable column verified with zero browser errors"
     );
 
+    // Verify redesigned 7-entry navigation, Buy5/Sell5 seat details, Seat Tracking & persistence
+    await waitExpr("7 primary nav items rendered", "document.querySelectorAll('.nav-rail .nav-group:first-child .nav-item').length === 7");
+    await evaluate(`document.querySelector('.nav-rail button[title*="集合竞价"]').click()`);
+    await waitExpr("no live events on missing historical date", "document.querySelector('[data-testid=\"auction-workbench\"]')?.innerText.includes('暂无竞价数据')");
+    await clickButtonByText("回实时");
+    await waitExpr("auction event visible", "document.querySelector('.desk-grid')?.innerText.includes('竞价抢筹')");
+
+    // Open Dragon workbench via top-level nav
+    await evaluate(`document.querySelector('.nav-rail button[title*="龙虎榜"]').click()`);
+    await waitExpr("prior board explicitly dated", "document.querySelector('.desk-caption')?.innerText.includes('待发布')");
+    state.boardReady = true;
+    mock.ws("insights_changed", "dragon " + EFF_DATE + " 2");
+    await waitExpr("board automatically published with buy5/sell5 seats", "document.querySelector('.desk-caption')?.innerText.includes('盘后') && document.querySelector('[data-testid=\"seat-breakdown\"]')?.innerText.includes('开源证券西安西大街')");
+
+    // Click seat name in Buy5 -> drills straight into Seat Tracker for that seat
+    await evaluate(`document.querySelector('.seat-name-btn').click()`);
+    await waitExpr("seat tracker shows daily timeline and stats", "document.querySelector('[data-testid=\"seat-tracker\"]')?.innerText.includes('开源证券西安西大街') && document.querySelector('[data-testid=\"seat-tracker\"]')?.innerText.includes('次日 +3.12%')");
+
+    // Follow seat + add custom note -> persists to mock server SQLite API
+    await clickButtonByText("添加备注");
+    await evaluate(`(() => { const inp = document.querySelector('.seat-note-form input'); const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(inp, '主攻连板席位'); inp.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await clickButtonByText("保存");
+    await waitExpr("seat note persisted and shown", "document.querySelector('[data-testid=\"seat-tracker\"]')?.innerText.includes('主攻连板席位') && document.querySelector('[data-testid=\"seat-tracker\"]')?.innerText.includes('我的关注 (1)')");
+
+    // Switch to Hot Money tab inside Seat Tracker
+    await clickButtonByText("知名游资 (1)");
+    await waitExpr("hot money seat shown", "document.querySelector('[data-testid=\"seat-tracker\"]')?.innerText.includes('宁波桑田路')");
+
+    // Click stock in Seat Tracker daily ops -> jumps to FocusMonitor & shows Buy5/Sell5 in stock Dragon tab
+    await evaluate(`document.querySelector('.seat-op-row').click()`);
+    await waitExpr("jumped to focus monitor from seat op", "document.querySelector('[data-testid=\"focus-chart-tabs\"]') !== null");
+    await evaluate(`document.querySelector('[data-testid=\"chart-tab-dragon\"]').click()`);
+    await waitExpr("focus stock dragon tab displays buy5/sell5", "document.querySelector('[data-testid=\"stock-dragon-board\"]')?.innerText.includes('买入前五营业部') && document.querySelector('[data-testid=\"stock-dragon-board\"]')?.innerText.includes('开源证券西安西大街')");
+
+    // Open CommandPalette and search for tracked seat
+    await evaluate(`document.querySelector('.cmdk-trigger').click()`);
+    await waitExpr("cmdk shows followed seat and new workbenches", "document.querySelector('.cmdk-dialog')?.innerText.includes('集合竞价异动与终态') && document.querySelector('.cmdk-dialog')?.innerText.includes('开源证券西安西大街')");
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+
+    // Unified Sectors workbench: in-page tab switching without overlay
+    await evaluate(`document.querySelector('.nav-rail button[title*="板块"]').click()`);
+    await waitExpr("sector linkage default tab renders members", "document.querySelector('.sectors-desk aside')?.innerText.includes('DESK_STOCK') && document.querySelector('.sectors-desk tbody tr td:nth-child(3)')?.innerText === '1'");
+    await clickButtonByText("主力资金流");
+    await waitExpr("sector flow tab renders in-place", "document.body.innerText.includes('板块主力资金流排行') && !document.querySelector('.insight-desk')");
+
+    assert(consoleErrors.length === 0, "insights browser errors");
+    pass("THS", "7-entry nav, auction, Buy5/Sell5 seats, seat tracker + follow/note persistence, Focus stock dragon seats, CmdK seat search, and unified sectors tabs verified");
+    await evaluate(`document.querySelector('.nav-rail button[title*="集合竞价"]').click()`);
+    const stockRow = "document.querySelector('.stage tr[data-stock-code]')";
+    await waitExpr("auction stock row", `Boolean(${stockRow})`);
+    const code = await evaluate(stockRow + ".dataset.stockCode");
+    await evaluate(`${stockRow}.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1
+    }))`);
+    await waitExpr("menu anchored inside screen for the clicked stock", `(() => {
+      const menu = document.querySelector('.stock-menu');
+      if (!menu || !menu.innerText.includes(${JSON.stringify(code)})) return false;
+      const box = menu.getBoundingClientRect();
+      return box.right <= innerWidth && box.bottom <= innerHeight;
+    })()`);
+    await clickButtonByText("查看日 K");
+    await waitExpr("same stock K chart", `document.querySelector('.focus-header-strip')?.dataset.stockCode === ${JSON.stringify(code)}
+      && !!document.querySelector('[data-testid="chart-tab-kline"][aria-selected="true"]')`);
+    await evaluate(`document.querySelector('[aria-label="后退"]').click()`);
+    await waitExpr("back to auction", "!!document.querySelector('[data-testid=auction-workbench]')");
+    await evaluate(`document.querySelector('[aria-label="前进"]').click()`);
+    await waitExpr("forward to stock", "!!document.querySelector('.focus-header-strip')");
+    assert(consoleErrors.length === 0, "stock menu browser errors");
+    pass("UX", "Stock menu viewport bounds, selected stock K chart and workspace back/forward");
     console.log("\nALL REPLAY ISOLATION SCENARIOS PASSED");
     console.log(JSON.stringify({ passed: results.length, results }, null, 2));
   } finally {

@@ -1,0 +1,88 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StockAdvisor · 竞价与龙虎榜设计预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f7;color:#182437;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#142236;color:white;padding:14px max(3vw,calc((100% - 1220px)/2));display:flex;justify-content:space-between;align-items:center;gap:15px}header b{letter-spacing:2px}header span{color:#c7d4e3;font-size:12px}main{max-width:1260px;margin:26px auto;padding:0 20px}h1{font-size:25px;letter-spacing:-.5px;margin:0}small,.note,footer{color:#5f7086;font-size:13px}nav,.flex,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.flex{justify-content:space-between}nav{margin:20px 0 14px;border-bottom:1px solid #ccd5de;gap:25px}button,select,input{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #c8d2df;border-radius:6px;padding:6px 12px}input{cursor:text;width:195px}button.tab{padding:9px 1px;background:transparent;font-weight:600;border:0;border-bottom:3px solid transparent;border-radius:0}.tab[aria-selected=true]{border-color:#9a6117;color:#865415}
+article,aside{padding:18px 20px;background:white;border:1px solid #dde3eb;border-radius:9px;min-width:0}section{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:14px}h2{font-size:16px;margin:0 0 6px}h3{font-size:15px;margin:14px 0 5px}p{margin:7px 0 12px}.up{color:#c52638}.down{color:#00815a}strong{font-size:19px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:13px}td,th{padding:10px 8px;border-bottom:1px solid #ebeff4}th{background:#f4f7fa;color:#526279;font-weight:500;position:sticky;top:0;z-index:1}td:first-child,th:first-child{text-align:left}tbody tr:hover,tr.chosen{background:#fff6e9}tbody tr{cursor:pointer}tr.base{background:#f3f7fb;font-weight:600}.scroll{max-height:510px;overflow:auto;margin-top:12px}hr{border:0;border-top:1px solid #e1e6ec;margin:16px 0}.line{height:7px;background:#edf0f4;margin:7px 0 12px;border-radius:3px;overflow:hidden}.line i{display:block;height:100%;background:#456b9d}.line i.gold{background:#ba8032}.k{font-size:12px;color:#596b83}.tag{display:inline-block;color:#8b5615;background:#fcf2df;margin:3px;padding:2px 6px;font-size:12px;border-radius:3px}.pick{border:none;padding:0;background:none;font-weight:550}.muted{color:#768499}footer{margin:12px 2px}a{color:#285887}.question{background:#f1f5fb;padding:12px;border-left:3px solid #507ab4;margin-top:15px}.tools{margin:10px 0}.right{margin-left:auto}#meta{margin-top:6px}
+@media(max-width:920px){section{grid-template-columns:1fr}main{padding:0 10px}header{padding:12px}article,aside{padding:13px}nav{gap:16px}h1{font-size:22px}}
+</style>
+<header><b>STOCKADVISOR</b><span>设计预览 · 真实历史样本 · 离线可用</span></header>
+<main><div class="flex"><div><h1>竞价与龙虎榜</h1><div class="note">同花顺 · 2026 年 12 月 21 日至 25 日 · 服务器留存数据</div></div><select id="date" aria-label="交易日"></select></div>
+<nav><button class="tab" id="signals">竞价异动对照</button><button class="tab" id="board">龙虎榜明细</button><button class="tab" id="pairs">竞价快照验证</button><button class="tab" id="layout">软件入口设计</button></nav>
+<div id="content"></div>
+<footer>红涨绿跌。行情和榜单为历史数据，界面是独立交互预览，不会修改焦点池、订阅或交易设置。<a href="./README.md">查看计算口径与采集状态</a></footer></main>
+<script type="application/json" id="source">%%DATA%%</script>
+<script>
+const d=JSON.parse(document.getElementById("source").textContent),$=id=>document.getElementById(id),ds=Object.keys(d.days).reverse();
+const e=v=>String(v??'—').replace(/[&<>"]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[x]));
+const color=n=>n>0?'up':n<0?'down':'muted',fmt=(n,unit='',digits=2)=>n==null?'—':Number(n).toFixed(digits)+unit;
+const cash=n=>n==null?'—':(n>0?'+':'')+fmt(n/10000,'',1);
+let selectedRange='1',page=0,chosen='竞价抢筹',stock='000158',key=4,range='1',query='';
+function setPage(v){
+ page=v;const day=$('date').value;$('date').hidden=v>=2;
+ ['signals','board','pairs','layout'].forEach((id,i)=>$(id).setAttribute('aria-selected',String(i===v)));
+ $('date').innerHTML=(v===0?'<option value="">最近 5 个交易日</option>':'')+ds.map(dt=>'<option>'+dt+'</option>').join('');
+ $('date').value=day|| (v===0?'':ds[0]);render()
+}
+const bar=(text,v,gold=false)=>'<div class="flex"><span>'+e(text)+'</span><b>'+fmt(v,'%')+'</b></div><div class="line"><i class="'+(gold?'gold':'')+'" style="width:'+v+'%"></i></div>';
+function render(){
+ if(page===2){
+ const pairs=[['全市场',5575,13.35,-3.114],['高开',1922,14.88,-3.394],['平开或低开',3653,12.54,-3.004],['竞价抢筹',122,28.69,-2.974],['抢筹且高开',63,39.68,-1.125],['抢筹且平开或低开',59,16.95,-4.336],['抢筹且竞价金额 ≥ 1,000 万',49,24.49,-1.771]];
+ $('content').innerHTML=`<section><article><h2>同样出现抢筹，最终匹配价有何区别？</h2>
+ <p class="note">12 月 25 日 · 竞价终态与日线开盘价核对一致的 5,575 只股票。高开以竞价涨跌幅大于 0 为界。</p>
+ <div class="scroll"><table><thead><tr><th>分组</th><th>股票数</th><th>收盘高于开盘</th><th>开收涨跌中位数</th></tr></thead><tbody>
+ ${pairs.map(([name,n,p,v],i)=>'<tr class="'+(i===4?'chosen':'')+'" style="cursor:default"><td>'+name+'</td><td>'+n+'</td><td>'+fmt(p,'%')+'</td><td class="'+color(v)+'">'+fmt(v,'%',3)+'</td></tr>').join('')}
+ </tbody></table></div><h3>把两种数据放在同一行</h3><p>竞价异动回答“发生了什么”，终态快照回答“最后匹配在什么位置”。同股多条抢筹只计一次，金额条件与开盘条件可重叠。</p>
+ <div class="question">这是单日回看。抢筹与高开同时出现的 63 只中，仍有 38 只收盘没有高于开盘。样本用来安排盯盘顺序，不作为买入规则。</div></article>
+ <aside><div class="k">12 月 25 日 · 000158</div><h2>常山北明</h2><hr><span class="tag">09:25 抢筹 × 2</span><p>两条信号的竞价金额相同，不应相加。</p><p class="k">竞价金额</p><strong>7,705.41 万</strong><p>竞价涨跌幅 <span class="down">−1.248%</span><br>开盘 18.20 元 → 收盘 16.59 元</p><strong class="down">−8.85%</strong><p class="note">当日开盘至收盘</p>
+ <button id="example">查看该股盘后龙虎榜 →</button></aside></section>`;
+ $('example').onclick=()=>{stock='000158';range='1';query='000158';$('date').value=ds[0];setPage(1);$('date').value=ds[0];render()};return;
+ }
+ if(page===3){$('content').innerHTML=`<article><h2>在原有工作台完成一次复盘</h2><p class="note">以下为拟议入口。盘前、盘中、盘后各有一个默认动作。</p>
+ <h3>09:15 至 09:25　焦点 → 竞价</h3><p>左边按股票归并异动，中间对照最新匹配价、金额、未匹配量和同板块强度。右边保留每次异动时间线。终态到达前标“暂定”，没有快照时单独标“待更新”。</p>
+ <h3>盘中　异动雷达 → 查看依据</h3><p>每条异动关联价格、成交额变化、同题材涨停数、异动解读、公告时间。原始标签和系统推算分列，允许切换仅焦点。点击回到该股分时。</p>
+ <h3>盘后　情绪 → 龙虎榜</h3><p>全市场榜单支持按机构净额、游资净额、所属题材和焦点池过滤。缺数显示最后可用日。选中一只股票，直达“焦点 → 龙虎榜”。</p>
+ <h3>次日　焦点 → 分时旁的龙虎榜页签</h3><p>默认只显示当时已经发布的最近一榜，查看上榜区间、净额、机构、游资和近五日记录。进入历史日期后不显示后来补发的结论。</p>
+ <button onclick="setPage(1)">试用个股榜单 →</button></article>`;return}
+ const day=$('date').value;
+ if(page===1){boardView(day);return}
+ const data=day?d.days[day].stats:d.total,base=data['全市场'],labels=['全市场','无异动','有异动','竞价抢筹','竞价砸盘','急速上涨','急速下跌','涨停试盘','跌停试盘','大幅高开','大幅低开','大买单试盘','大卖单试盘','涨停撤单','买一剩余大','卖一剩余大'].filter(k=>data[k]?.[0]);
+ if(!labels.includes(chosen))chosen='有异动';
+ const a=data[chosen],hit=x=>100*x[3]/x[0];
+ $('content').innerHTML=`<section><article><h2>哪些异动更容易出现在涨停池里？</h2>
+ <p class="note">${day?d.days[day].n:d.n} 条事件，按股票和交易日去重。选择一行与全市场比较，切换右上角日期查看单日差异。</p>
+ <div class="scroll"><table><thead><tr><th>异动类型</th><th>股票日</th><th>收盘高于开盘</th><th>开收涨跌中位数</th><th>收盘涨停</th><th>占比</th></tr></thead><tbody>${labels.map((k,i)=>{const [n,r,m,u]=data[k];return '<tr data-row="'+i+'" class="'+(k===chosen?'chosen':i===0?'base':'')+'"><td><button class="pick">'+e(k)+'</button></td><td>'+n.toLocaleString()+'</td><td>'+fmt(r,'%')+'</td><td class="'+color(m)+'">'+fmt(m,'%',3)+'</td><td>'+u+'</td><td>'+fmt(100*u/n,'%')+'</td></tr>'}).join('')}</tbody></table></div></article>
+ <aside><div class="k">当前对照 · ${day||'五日汇总'}</div><h2>${e(chosen)}</h2><hr><h3>收盘高于开盘的比例</h3>${bar(chosen,a[1],true)+bar('全市场',base[1])}
+ <h3>进入收盘涨停池的比例</h3><strong>${fmt(hit(a),'%')}</strong>　<span class="note">全市场 ${fmt(hit(base),'%')}</span>
+ <h3>开盘到收盘的涨跌幅中位数</h3><strong class="${color(a[2])}">${fmt(a[2],'%',3)}</strong><p class="note">全市场 ${fmt(base[2],'%',3)}</p>
+ <div class="question">${a[0]<30?'样本不足 30 个股票日，单个样本就会明显影响结果。':'同一股票可同时出现在多组。涨停池包含开盘即封板的股票，入池不代表可以买到。'}</div>
+ <p class="note">五天样本仅用于确定界面和验证优先级。收盘高于开盘也不等于实际策略胜率。</p></aside></section>`;
+ document.querySelectorAll('[data-row]').forEach(r=>r.onclick=()=>{chosen=labels[+r.dataset.row];render()})
+}
+function boardView(day){
+ const all=d.rank.filter(r=>r[0]===day);
+ const list=all.filter(r=>(range==='all'||String(r[3])===range)&&(!query||[r[1],r[2],...r[7]].join(' ').includes(query))).sort((a,b)=>(b[key]??-Infinity)-(a[key]??-Infinity));
+ const curr=list.find(r=>r[1]===stock&&String(r[3])===selectedRange)||list.find(r=>r[1]===stock)||list[0];
+ if(curr)stock=curr[1];
+ const name=curr?curr[2]+' · '+curr[1]:'无匹配股票';
+ const groups=d.boards[day]?.[0];
+ $('content').innerHTML=`<section><article><h2>情绪 / 龙虎榜　<span class="note">${new Set(all.map(r=>r[1])).size} 只 A 股 · ${all.length} 条上榜记录 · ${groups} 个游资分组</span></h2>
+ <div class="tools"><select id="range" aria-label="上榜区间">${[['1','单日榜'],['3','3 日榜'],['10','10 日榜'],['30','30 日榜'],['all','全部区间']].map(([v,n])=>'<option value="'+v+'" '+(range===v?'selected':'')+'>'+n+'</option>').join('')}</select>
+ <select id="key" aria-label="净额排序">${['榜单净额','机构净额','游资净额'].map((n,j)=>'<option value="'+(4+j)+'" '+(4+j===key?'selected':'')+'>'+n+' ↓</option>').join('')}</select>
+ <input id="query" placeholder="代码、名称或概念 + 回车" aria-label="筛选股票或概念" value="${e(query)}"><button id="clear">重置</button></div>
+ <div class="k">${list.length} 条 · 金额单位为万元，缺失为 —，多区间不相加。</div>
+ <div class="scroll" id="table"><table><thead><tr><th>股票</th><th>区间</th><th>榜单净额</th><th>机构净额</th><th>游资净额</th></tr></thead><tbody>
+ ${list.map((r,i)=>'<tr data-i="'+i+'" class="'+(r===curr?'chosen':'')+'"><td><button class="pick">'+e(r[2])+'</button> <span class="k">'+e(r[1])+'</span></td><td>'+e(r[3])+' 日</td>'+[4,5,6].map(k=>'<td class="'+color(r[k])+'">'+cash(r[k])+'</td>').join('')+'</tr>').join('')}
+ </tbody></table>${list.length?'':'<p>没有符合条件的记录，试试其他区间或重置。</p>'}</div></article>
+ <aside><div class="k">焦点 / 龙虎榜</div><h2>${e(name)}</h2>
+ ${curr?curr[7].map(s=>'<span class="tag">'+e(s)+'</span>').join(''):''}
+ <hr>${curr?'<div class="k">'+e(day)+' · '+curr[3]+' 日榜净额</div><strong class="'+color(curr[4])+'">'+cash(curr[4])+' 万</strong><p>机构 '+cash(curr[5])+' 万<br>游资 '+cash(curr[6])+' 万</p>':''}
+ <h3>五日样本中的上榜记录</h3>
+ ${curr?d.rank.filter(r=>r[1]===stock&&r[0]<=day).map(r=>'<div class="flex"><span>'+r[0].slice(5)+' · '+r[3]+' 日</span><span class="'+color(r[4])+'">'+cash(r[4])+' 万</span></div>').join(''):'—'}
+ <p class="note">仅展示所选日期及以前的数据。机构和游资字段可能缺失，不可合计推算总额。</p>
+ <div class="question">${stock==='000158'&&curr&&curr[1]===stock&&day==='2026-12-25'?'当日两条“竞价抢筹”均发生在 09:25，竞价涨幅 −1.248%，开盘 18.20 元，收盘 16.59 元。龙虎榜资金数据仅可用于盘后解释。':'选中列表中的股票，查看该股此前上榜日期。不同区间的买卖金额可能重叠。'}</div></aside></section>`;
+ $('range').onchange=ev=>{range=ev.target.value;render()};$('key').onchange=ev=>{key=+ev.target.value;render()};$('query').onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing){query=ev.target.value.trim();render()}};$('clear').onclick=()=>{range='1';query='';key=4;stock='000158';render()};
+ document.querySelectorAll('[data-i]').forEach(x=>x.onclick=()=>{let pos=$('table').scrollTop;stock=list[+x.dataset.i][1];selectedRange=String(list[+x.dataset.i][3]);render();$('table').scrollTop=pos})
+}
+$('date').onchange=render;['signals','board','pairs','layout'].forEach((k,i)=>$(k).onclick=()=>setPage(i));setPage(0)
+</script></html>

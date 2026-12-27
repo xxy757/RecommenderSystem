@@ -34,15 +34,16 @@ HUB_LISTEN_ADDR=0.0.0.0:8080
 HUB_API_TOKEN=${HUB_API_TOKEN}
 HUB_ALLOWED_ORIGINS=${HUB_ALLOWED_ORIGINS:-tauri://localhost,http://localhost:1420,http://127.0.0.1:1420}
 HUB_DB_PATH=/data/db/state.db
+HUB_INSIGHTS_DIR=/data/db/insights
 HUB_ENABLE_SCHEDULER=true
 HUB_ENABLE_WORKER=false
 HUB_LOG_FILE=/data/logs/hub.log
 HUB_LOG_QUIET_STDOUT=true
 HUB_BACKUP_DIR=/data/backups
 HUB_BACKUP_KEEP_DAYS=14
-HUB_L1_INTERVAL_SEC=${HUB_L1_INTERVAL_SEC:-60}
+HUB_L1_INTERVAL_SEC=${HUB_L1_INTERVAL_SEC:-6}
 HUB_L2_INTERVAL_SEC=${HUB_L2_INTERVAL_SEC:-30}
-HUB_L3_INTERVAL_SEC=${HUB_L3_INTERVAL_SEC:-5}
+HUB_L3_INTERVAL_SEC=${HUB_L3_INTERVAL_SEC:-2}
 HUB_LARGE_ORDER_YUAN=${HUB_LARGE_ORDER_YUAN:-500000}
 HUB_FOCUS_DAYS=${HUB_FOCUS_DAYS:-10}
 HUB_SHORT_DAYS=${HUB_SHORT_DAYS:-5}
@@ -118,6 +119,7 @@ fi
 "
     write_remote_config
     ssh "$REMOTE_HOST" 'cd /opt/svc-hub && docker compose up -d --force-recreate'
+    ssh "$REMOTE_HOST" 'if test -f /etc/systemd/system/stock-insights.path; then systemctl restart stock-insights.path; fi'
     echo "==> svc-hub started."
     ;;
 
@@ -134,6 +136,9 @@ fi
 set -euo pipefail
 if [[ -f /opt/svc-hub/docker-compose.yml ]]; then
   (cd /opt/svc-hub && docker compose down --timeout 15) || true
+fi
+if test -f /etc/systemd/system/stock-insights.path; then
+  systemctl stop stock-insights.path
 fi
 if mountpoint -q '$VAULT_MNT'; then
   sync

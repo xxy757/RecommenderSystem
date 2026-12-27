@@ -1,0 +1,57 @@
+a-share-index/catalog/ths-index-list 4 848 848
+a-share-index/constituents/ths-index-list-by-stock 56 5589 5589
+a-share-index/constituents/ths-stock-list 1 2249 2249
+a-share-index/prices/historical-batch 145 1441 1431
+a-share-index/prices/snapshot 28 1429 1429
+a-share/auction/short-term-benchmark 5 30 24
+a-share/auction/snapshot 56 5589 5589
+a-share/calendar/trading-days 1 242 0
+a-share/financials/balance-sheets-batch 97 970 970
+a-share/financials/cash-flow-statements-batch 97 970 970
+a-share/financials/income-statements-batch 97 970 970
+a-share/financials/indicators 1 0 0
+a-share/ipo/calendar-list 6 4 4
+a-share/prices/snapshot 1 5589 5589
+a-share/special-data/abnormal-monitor-list 27 783 574
+a-share/special-data/anomaly-analysis-list 1 0 0
+a-share/special-data/anomaly-analysis-stock 1 0 0
+a-share/special-data/auction-opportunity-dates 1 0 0
+a-share/special-data/auction-stock-opportunities 206 4098 1882
+a-share/special-data/dragon-tiger-department-classic-record 274 0 0
+a-share/special-data/dragon-tiger-department-history 277 5342 1462
+a-share/special-data/dragon-tiger-list 10 0 0
+a-share/special-data/dragon-tiger-stock-institution 69 77 0
+a-share/special-data/hot-stock-list 2 200 121
+a-share/special-data/hot-stock-list-history 5 150 53
+a-share/special-data/hot-stock-rank-trend 1 359 1
+a-share/special-data/limit-up-ladder 1 30 0
+a-share/special-data/limit-up-statistics 5 0 0
+a-share/special-data/skyrocket-list 2 200 178
+a-share/valuations/snapshot 56 5589 5589
+meta/tickers/list 2 7020 7020
+news/anomaly/analysis 5 3641 0
+news/article/detail 60 0 0
+news/flash/list 3 60 0
+news/flash/refresh 3 1 0
+news/notice/detail 69 0 0
+news/notice/list 69 1380 0
+news/stock/timeline-list 67 6700 0
+news/topic/hot-list 147 1473 0
+miss indices 1431 ['000510.CSI', '000860.CSI']
+seats 277 277 mapping Counter({'cn_concept': 70748, 'tszs': 30847, 'industry': 5585, 'region': 5574})
+time [('竞价抢筹', 1180, '09:25:00', '09:25:03'), ('竞价砸盘', 449, '09:25:00', '09:25:02'), ('急速上涨', 718, '09:20:03', '09:25:02'), ('大幅低开', 168, '09:25:00', '09:25:02'), ('急速下跌', 283, '09:20:03', '09:25:01'), ('买一剩余大', 33, '09:25:00', '09:25:02'), ('大幅高开', 63, '09:25:00', '09:25:02'), ('卖一剩余大', 3, '09:25:00', '09:25:01'), ('跌停试盘', 804, '09:15:00', '09:19:44'), ('涨停试盘', 225, '09:15:00', '09:19:21'), ('涨停撤单', 18, '09:18:30', '09:19:26'), ('大卖单试盘', 93, '09:15:03', '09:19:21'), ('大买单试盘', 61, '09:15:03', '09:19:48')]
+st [('false', 24), ('true', 5)]
+dragon securities (3481,)
+竞价抢筹 全部 122 28.69 -2.974
+竞价抢筹 高开 63 39.68 -1.125
+竞价抢筹 平低开 59 16.95 -4.336
+竞价抢筹 金额领先 49 24.49 -1.771
+竞价砸盘 全部 56 19.64 -4.193
+竞价砸盘 高开 18 44.44 -0.759
+竞价砸盘 平低开 38 7.89 -4.966
+竞价砸盘 金额领先 19 15.79 -5.213
+全部 全部 5575 13.35 -3.114
+全部 高开 1922 14.88 -3.394
+全部 平低开 3653 12.54 -3.004
+全部 金额领先 198 21.21 -2.801
+example [('000158.SZ', '常山北明', ['竞价抢筹', '竞价抢筹'], -1.248, 77054086, -8.846), ('000560.SZ', '我爱我家', ['竞价抢筹', '竞价抢筹'], -0.365, 4746651.0, -4.029), ('000572.SZ', '海马汽车', ['竞价砸盘', '竞价砸盘', '竞价砸盘'], -1.3333, 4212080.0, -7.095), ('000573.SZ', '粤宏远Ａ', ['竞价抢筹', '竞价抢筹', '竞价抢筹'], 2.5815, 71353540.0, -4.636)]

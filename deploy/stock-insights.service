@@ -1,0 +1,17 @@
+[Unit]
+Description=Process StockAdvisor market data requests
+ConditionPathIsMountPoint=/mnt/svc-vault
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/svc-vault/db/history
+ExecStart=/usr/bin/setpriv --reuid=65532 --regid=65532 --clear-groups /mnt/svc-vault/db/history/runtime/bin/python -u server_insights.py
+TimeoutStartSec=90min
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/mnt/svc-vault/db /mnt/svc-vault/logs
+PrivateTmp=yes
+StandardOutput=append:/mnt/svc-vault/logs/insights.log
+StandardError=inherit

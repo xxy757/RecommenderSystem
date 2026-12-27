@@ -501,3 +501,99 @@ func TestFailoverChartDataModes(t *testing.T) {
 		t.Fatalf("both-fail kline error = %v", err)
 	}
 }
+
+func TestTencentStarBoardShareToLotNormalization(t *testing.T) {
+	// Real STAR board (688835) sample where Tencent returns shares (股) for total/minute volume
+	// while orderbook bid/ask levels remain in lots (手).
+	mux := http.NewServeMux()
+	mux.HandleFunc("/appstock/app/minute/query", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"data":{"sh688835":{"data":{"date":"20261225","data":["0930 265.00 16659 4414635.00","0931 263.90 62614 16477789.00","1500 256.57 1741638 463251729.00","1505 256.57 1741638 463251729.00"]},"qt":{"sh688835":["1","高凯技术","688835","256.57","268.00"]}}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tp := NewTencentProvider("http://unused")
+	tp.SetIFZQBaseURL(srv.URL)
+	pts, preClose, dt, _, err := tp.FetchMinute(context.Background(), "688835")
+	if err != nil {
+		t.Fatalf("FetchMinute 688835: %v", err)
+	}
+	if preClose != 268.00 || dt != "2026-12-25" {
+		t.Fatalf("meta mismatch: preClose=%v dt=%q", preClose, dt)
+	}
+	// 15:05 post-close fixed-price row must be filtered out (> 15:00).
+	if len(pts) != 3 {
+		t.Fatalf("expected 3 minute points (<= 15:00), got %d: %+v", len(pts), pts)
+	}
+	if pts[0].VolumeLots != 167 || pts[0].AvgPrice != 265.00 {
+		t.Fatalf("STAR 09:30 normalization mismatch: %+v (want lots=167 avg=265.00)", pts[0])
+	}
+	if pts[1].VolumeLots != 459 || pts[1].AvgPrice != 263.16 {
+		t.Fatalf("STAR 09:31 normalization mismatch: %+v (want lots=459 avg=263.16)", pts[1])
+	}
+	if pts[2].Phase != "close_auction" || pts[2].AvgPrice < 260 || pts[2].AvgPrice > 270 {
+		t.Fatalf("STAR 15:00 mismatch: %+v", pts[2])
+	}
+
+	// Verify parseTencentBody converts STAR total/outer/inner from shares -> lots, leaving bids/asks in lots.
+	qtLine := `v_sh688835="1~高凯技术~688835~256.57~268.00~265.00~1741638~871954~869684~256.57~3~256.56~20~256.50~2~256.35~2~256.31~4~256.60~4~256.66~2~256.99~2~257.00~16~257.28~5~~20261225150000~-11.43~-4.26~277.00~256.56~~1741638~46325~9.27~0~0~0~0~0~48.19~90.00~0~321.60~214.40~1.2";`
+	qs := parseTencentBody(qtLine)
+	if len(qs) != 1 {
+		t.Fatalf("parseTencentBody len=%d", len(qs))
+	}
+	if qs[0].VolumeLots != 17416 || qs[0].OuterVolLots != 8720 || qs[0].InnerVolLots != 8697 {
+		t.Fatalf("STAR live quote vol normalization mismatch: vol=%d outer=%d inner=%d", qs[0].VolumeLots, qs[0].OuterVolLots, qs[0].InnerVolLots)
+	}
+	if qs[0].Bids[0].VolumeLots != 3 || qs[0].Asks[0].VolumeLots != 4 {
+		t.Fatalf("STAR live quote orderbook lots must not be scaled: bid1=%d ask1=%d", qs[0].Bids[0].VolumeLots, qs[0].Asks[0].VolumeLots)
+	}
+}
+
+func TestEastMoneyFetchMinuteWithCallAuctionAndIsolatedBreaker(t *testing.T) {
+	var gotIscr, gotSecid string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/qt/stock/trends2/get", func(w http.ResponseWriter, r *http.Request) {
+		gotIscr = r.URL.Query().Get("iscr")
+		gotSecid = r.URL.Query().Get("secid")
+		_, _ = w.Write([]byte(`{"data":{"code":"688835","preClose":268.0,"trends":[
+			"2026-12-25 09:15,268.00,268.00,268.00,268.00,0,0.00,268.000",
+			"2026-12-25 09:20,272.00,270.00,272.00,269.89,0,0.00,268.000",
+			"2026-12-25 09:26,265.00,265.00,265.00,265.00,167,4414635.00,265.000",
+			"2026-12-25 09:31,263.96,263.90,264.00,260.01,460,12063154.00,263.165",
+			"2026-12-25 14:58,257.32,257.32,257.32,257.32,2,51464.00,266.083",
+			"2026-12-25 15:00,257.32,256.57,257.32,256.57,177,4529743.00,265.986"
+		]}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	em := NewEastMoneyProvider(srv.URL, srv.URL, time.Millisecond)
+	// Trip eastmoney_hub breaker; FetchMinute uses minuteBreaker and MUST still succeed!
+	for i := 0; i < 4; i++ {
+		em.breaker.RecordFailure(errors.New("hub eof"), time.Millisecond)
+	}
+	if err := em.breaker.Allow(); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("expected hub breaker open, got %v", err)
+	}
+
+	pts, preClose, dt, src, err := em.FetchMinute(context.Background(), "688835")
+	if err != nil {
+		t.Fatalf("EastMoney FetchMinute failed despite isolated breaker: %v", err)
+	}
+	if gotIscr != "1" || gotSecid != "1.688835" {
+		t.Fatalf("query params mismatch: iscr=%q secid=%q", gotIscr, gotSecid)
+	}
+	if preClose != 268.0 || dt != "2026-12-25" || src != "eastmoney" || len(pts) != 6 {
+		t.Fatalf("unexpected response: preClose=%v dt=%q src=%q len=%d", preClose, dt, src, len(pts))
+	}
+	// Unmatched 09:15 & 09:20 virtual auction must have AvgPrice=0 and phase="open_auction".
+	if pts[0].Time != "09:15" || pts[0].Phase != "open_auction" || pts[0].AvgPrice != 0 {
+		t.Fatalf("09:15 virtual auction mismatch: %+v", pts[0])
+	}
+	if pts[2].Time != "09:26" || pts[2].Phase != "open_auction" || pts[2].VolumeLots != 167 || pts[2].AvgPrice != 265.0 {
+		t.Fatalf("09:26 open match mismatch: %+v", pts[2])
+	}
+	if pts[4].Time != "14:58" || pts[4].Phase != "close_auction" || pts[5].Time != "15:00" || pts[5].Phase != "close_auction" {
+		t.Fatalf("close auction phase mismatch: %+v %+v", pts[4], pts[5])
+	}
+}

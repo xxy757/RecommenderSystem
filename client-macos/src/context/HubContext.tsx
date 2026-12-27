@@ -26,11 +26,12 @@ import { HubWSManager, type WSStatus } from "../services/ws";
 import type {
   AlertEvent,
   FocusStockState,
+  FollowedSeat,
   MarketOverview,
+  NavWorkbenchId,
   SectorInfo,
   SentimentPoint,
   SystemHealth,
-  WorkbenchId,
 } from "../types/api";
 
 export type SentimentVersion = "market.sentiment.v2" | "market.sentiment.v1";
@@ -51,8 +52,34 @@ interface HubContextValue {
   connError: string | null;
   refreshHealthAndCore: () => Promise<void>;
 
-  activeView: WorkbenchId;
-  setActiveView: (v: WorkbenchId) => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  goBack: () => void;
+  goForward: () => void;
+  activeView: NavWorkbenchId;
+  setActiveView: (v: NavWorkbenchId) => void;
+  sectorTab: "linkage" | "flow";
+  setSectorTab: (tab: "linkage" | "flow") => void;
+  dragonTab: "board" | "seats";
+  setDragonTab: (tab: "board" | "seats") => void;
+  selectedSeatId: string;
+  setSelectedSeatId: (id: string) => void;
+  dragonStockCode: string;
+  setDragonStockCode: (code: string) => void;
+  openSeatTracker: (seatId?: string) => void;
+  openDragonBoard: (stockCode?: string) => void;
+  followedSeats: FollowedSeat[];
+  followedSeatMap: Map<string, FollowedSeat>;
+  toggleFollowSeat: (seat: {
+    seat_id: string;
+    seat_kind: "dept" | "hot_money";
+    seat_name: string;
+    note?: string;
+  }) => Promise<void>;
+  saveSeatNote: (
+    seat: { seat_id: string; seat_kind: "dept" | "hot_money"; seat_name: string },
+    note: string
+  ) => Promise<void>;
   selectedDate: string; // "" means live / effective trade date
   setSelectedDate: (d: string) => void;
   isReplayMode: boolean;
@@ -70,7 +97,9 @@ interface HubContextValue {
 
   selectedFocusCode: string;
   setSelectedFocusCode: (code: string) => void;
-  jumpToFocusStock: (code: string) => void;
+  chartTab: FocusChartTab;
+  setChartTab: (tab: FocusChartTab) => void;
+  jumpToFocusStock: (code: string, tab?: FocusChartTab) => void;
   toggleWatchlist: (code: string) => Promise<void>;
 
   toast: string | null;
@@ -84,12 +113,47 @@ function isReplayResponseFor(responseDate: string, reqDate: string, mode?: strin
   return responseDate === reqDate;
 }
 
+type FocusChartTab = "minute" | "kline" | "seal" | "dragon";
+
 export function HubProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [token, setToken] = useState<string>("");
   const [tokenLoaded, setTokenLoaded] = useState<boolean>(false);
 
-  const [activeView, setActiveView] = useState<WorkbenchId>("market");
+  const [history, setHistory] = useState<{ views: NavWorkbenchId[]; index: number }>({
+    views: ["market"], index: 0,
+  });
+  const activeView = history.views[history.index];
+  const setActiveView = useCallback((view: NavWorkbenchId) => {
+    setHistory(h => {
+      if (h.views[h.index] === view) return h;
+      const views = [...h.views.slice(0, h.index + 1), view].slice(-50);
+      return { views, index: views.length - 1 };
+    });
+  }, []);
+  const goBack = useCallback(() => {
+    setHistory(h => h.index > 0 ? { ...h, index: h.index - 1 } : h);
+  }, []);
+  const goForward = useCallback(() => {
+    setHistory(h => h.index + 1 < h.views.length ? { ...h, index: h.index + 1 } : h);
+  }, []);
+  const [sectorTab, setSectorTab] = useState<"linkage" | "flow">("linkage");
+  const [dragonTab, setDragonTab] = useState<"board" | "seats">("board");
+  const [selectedSeatId, setSelectedSeatId] = useState<string>("");
+  const [dragonStockCode, setDragonStockCode] = useState<string>("");
+  const [followedSeats, setFollowedSeats] = useState<FollowedSeat[]>([]);
+
+  const openSeatTracker = useCallback((seatId?: string) => {
+    if (seatId) setSelectedSeatId(seatId);
+    setDragonTab("seats");
+    setActiveView("dragon");
+  }, []);
+
+  const openDragonBoard = useCallback((stockCode?: string) => {
+    if (stockCode) setDragonStockCode(stockCode);
+    setDragonTab("board");
+    setActiveView("dragon");
+  }, []);
   const [selectedDate, setSelectedDateState] = useState<string>("");
   const [selectedFocusCode, setSelectedFocusCode] = useState<string>("");
   const [sentimentVersion, setSentimentVersion] = useState<SentimentVersion>(
@@ -123,6 +187,8 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
   settingsRef.current = settings;
   const watchlistRef = useRef(watchlist);
   watchlistRef.current = watchlist;
+  const followedSeatsRef = useRef(followedSeats);
+  followedSeatsRef.current = followedSeats;
   const selectedFocusCodeRef = useRef(selectedFocusCode);
   selectedFocusCodeRef.current = selectedFocusCode;
   const selectedDateRef = useRef(selectedDate);
@@ -189,7 +255,29 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  // A slow REST bootstrap must not overwrite WS updates received while it ran.
+  const focusSequence = useRef(0);
+  const focusFrames = useRef(new Map<string, number>());
+  const acceptFocusList = useCallback((rows: FocusStockState[], started: number, keepOrder = false) => {
+    const newer = new Set(rows.filter(s => (focusFrames.current.get(s.code) ?? 0) > started).map(s => s.code));
+    setLiveFocusList(prev => {
+      const incoming = new Map(rows.map(s => [s.code, s]));
+      if (newer.size) {
+        for (const s of prev) if (newer.has(s.code)) incoming.set(s.code, s);
+      }
+      if (!keepOrder) return [...incoming.values()];
+      const result: FocusStockState[] = [];
+      for (const s of prev) {
+        const fresh = incoming.get(s.code);
+        if (fresh) result.push(fresh);
+        incoming.delete(s.code);
+      }
+      return [...result, ...incoming.values()];
+    });
+  }, []);
+
   const fetchCoreData = useCallback(async () => {
+    const started = focusSequence.current;
     const api = apiRef.current;
     const t0 = performance.now();
     try {
@@ -205,12 +293,13 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const [ov, sent, al, wl, fl] = await Promise.all([
+      const [ov, sent, al, wl, fl, fs] = await Promise.all([
         api.getMarketOverview(),
         api.getSentimentIntraday(),
         api.getAlerts(80),
         api.getWatchlist(),
         api.getFocusList(),
+        api.getFollowedSeats().catch(() => ({ items: [] })),
       ]);
       setAuthError(null);
       // Only live slots are refreshed here; replay slots remain isolated.
@@ -218,7 +307,8 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
       setLiveIntradaySentiment(sent.points ?? []);
       setAlerts(al.items ?? []);
       setWatchlist(wl.codes ?? []);
-      setLiveFocusList(fl.items ?? []);
+      setFollowedSeats(fs.items ?? []);
+      acceptFocusList(fl.items ?? [], started);
       if (fl.items?.length && !selectedFocusCodeRef.current) {
         setSelectedFocusCode(fl.items[0].code);
       }
@@ -248,9 +338,11 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     const offReconn = ws.onReconnected(() => {
       // Gap-fill missed minutes immediately after reconnect (C-2)
       void fetchCoreData();
-      showToast("WebSocket 已自动重连并补齐当日实时曲线");
+      showToast("WebSocket 已重连，正在刷新行情");
     });
 
+    let loadingPool = false;
+    let closed = false;
     const offMsg = ws.onMessage((env) => {
       // Incoming WS frames ONLY update live slots, never replay state.
       if (env.channel === "market_overview" && env.data) {
@@ -298,8 +390,31 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
         setLiveConceptSectors(env.data as SectorInfo[]);
       } else if (env.channel === "sectors_industry" && Array.isArray(env.data)) {
         setLiveIndustrySectors(env.data as SectorInfo[]);
+      } else if (env.channel === "focus_updates" && env.data) {
+        const { items, membership } = env.data as {
+          items: {code: string; price: number; pct: number; seal: number; net: number; open: number; tags: string}[];
+          membership: boolean;
+        };
+        const seq = ++focusSequence.current;
+        for (const r of items) focusFrames.current.set(r.code, seq);
+        const byCode = new Map(items.map(r => [r.code, r]));
+        setLiveFocusList(prev => prev.map(stock => {
+          const r = byCode.get(stock.code);
+          if (!r) return stock;
+          return { ...stock, bid1_seal_yuan: r.seal, net_large_yuan: r.net, open_count: r.open,
+            tags: r.tags ? r.tags.split(",") : [],
+            quote: stock.quote && r.price > 0 ? { ...stock.quote, price: r.price, pct_change: r.pct } : stock.quote };
+        }));
+        if (membership && !loadingPool) {
+          loadingPool = true;
+          void apiRef.current.getFocusList().then(fl => {
+            if (closed) return;
+            acceptFocusList(fl.items, seq, true);
+          }).catch(() => {}).finally(() => { loadingPool = false; });
+        }
       } else if (env.channel.startsWith("focus:") && env.data) {
         const updated = env.data as FocusStockState;
+        focusFrames.current.set(updated.code, ++focusSequence.current);
         setLiveFocusList((prev) => {
           const idx = prev.findIndex((x) => x.code === updated.code);
           if (idx < 0) return [updated, ...prev];
@@ -325,6 +440,7 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     }, 15000);
 
     return () => {
+      closed = true;
       offStatus();
       offReconn();
       offMsg();
@@ -438,7 +554,9 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     void updateTraySummary(true, label);
   }, [settings.traySummaryEnabled, liveOverview]);
 
-  const jumpToFocusStock = useCallback((code: string) => {
+  const [chartTab, setChartTab] = useState<FocusChartTab>("minute");
+  const jumpToFocusStock = useCallback((code: string, tab: FocusChartTab = "minute") => {
+    setChartTab(tab);
     setSelectedFocusCode(code);
     setActiveView("focus");
   }, []);
@@ -457,10 +575,71 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
           showToast(`已加入 L3 自选关注池：${code}`);
         }
         // Refresh live focus list so tags reflect watchlist change
+        const started = focusSequence.current;
         const fl = await apiRef.current.getFocusList();
-        setLiveFocusList(fl.items ?? []);
+        acceptFocusList(fl.items ?? [], started, true);
       } catch (err) {
         showToast(err instanceof Error ? `自选操作失败：${err.message}` : "自选操作失败");
+      }
+    },
+    [showToast]
+  );
+
+  const followedSeatMap = useMemo(
+    () => new Map(followedSeats.map((s) => [s.seat_id, s])),
+    [followedSeats]
+  );
+
+  const toggleFollowSeat = useCallback(
+    async (seat: {
+      seat_id: string;
+      seat_kind: "dept" | "hot_money";
+      seat_name: string;
+      note?: string;
+    }) => {
+      const existing = followedSeatsRef.current.find((x) => x.seat_id === seat.seat_id);
+      try {
+        if (existing) {
+          await apiRef.current.removeFollowedSeat(seat.seat_id);
+          setFollowedSeats((prev) => prev.filter((x) => x.seat_id !== seat.seat_id));
+          showToast(`已取消关注席位：${seat.seat_name || seat.seat_id}`);
+        } else {
+          const res = await apiRef.current.upsertFollowedSeat(seat.seat_id, {
+            seat_kind: seat.seat_kind,
+            seat_name: seat.seat_name,
+            note: seat.note ?? "",
+          });
+          setFollowedSeats((prev) => [
+            res.item,
+            ...prev.filter((x) => x.seat_id !== res.item.seat_id),
+          ]);
+          showToast(`已关注席位：${seat.seat_name || seat.seat_id}`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? `席位关注操作失败：${err.message}` : "席位关注操作失败");
+      }
+    },
+    [showToast]
+  );
+
+  const saveSeatNote = useCallback(
+    async (
+      seat: { seat_id: string; seat_kind: "dept" | "hot_money"; seat_name: string },
+      note: string
+    ) => {
+      try {
+        const res = await apiRef.current.upsertFollowedSeat(seat.seat_id, {
+          seat_kind: seat.seat_kind,
+          seat_name: seat.seat_name,
+          note: note.trim(),
+        });
+        setFollowedSeats((prev) => [
+          res.item,
+          ...prev.filter((x) => x.seat_id !== res.item.seat_id),
+        ]);
+        showToast("已保存席位备注");
+      } catch (err) {
+        showToast(err instanceof Error ? `保存备注失败：${err.message}` : "保存备注失败");
       }
     },
     [showToast]
@@ -489,8 +668,26 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     authError,
     connError,
     refreshHealthAndCore: fetchCoreData,
+    canGoBack: history.index > 0,
+    canGoForward: history.index + 1 < history.views.length,
+    goBack,
+    goForward,
     activeView,
     setActiveView,
+    sectorTab,
+    setSectorTab,
+    dragonTab,
+    setDragonTab,
+    selectedSeatId,
+    setSelectedSeatId,
+    dragonStockCode,
+    setDragonStockCode,
+    openSeatTracker,
+    openDragonBoard,
+    followedSeats,
+    followedSeatMap,
+    toggleFollowSeat,
+    saveSeatNote,
     selectedDate,
     setSelectedDate,
     isReplayMode,
@@ -506,6 +703,8 @@ export function HubProvider({ children }: { children: React.ReactNode }) {
     liveIndustrySectors,
     selectedFocusCode,
     setSelectedFocusCode,
+    chartTab,
+    setChartTab,
     jumpToFocusStock,
     toggleWatchlist,
     toast,

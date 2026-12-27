@@ -1,20 +1,22 @@
 # StockAdvisor · 个人股票数据中台、实时看盘与量化研究平台
 
+[下载最新正式版](https://github.com/xxy757/RecommenderSystem/releases/latest) · [更新记录](CHANGELOG.md) · [开发与发布约定](AGENTS.md)
+
 > **纯监控、研究与辅助分析系统 —— 绝不自动下单。**
 
 StockAdvisor 已从早期的单一 Python 盘后涨停推荐工具，演进为**数据层与代码层严格分层解耦**的个人股票数据中台与智能研究平台：
 
 - **基础数据与实时采集底座（Go `server-go/`）**：全市场 A 股清单（同花顺官方 API + `hub_stock_universe` 持久化缓存）、L1 全市场实时快照（腾讯）、L2 板块/资金流/四池/异动（东财）、L3 滚动 10 日强势股焦点池分笔与封单轨迹；内置版本化快照发布、质量判定与单调度引擎。
 - **独立纯计算指标层（Go `internal/indicators/` + Python `app/indicators/`）**：版本化综合情绪指标（`market.sentiment.v2` 默认区分缺失 `null` 与真实零分 `0.0/冰点`，与 `v1` 共存可回退）与跨端统一可配置滚动规则（`focus.rolling.v1`），共享跨语言黄金测试集。
-- **轻量桌面看盘客户端（macOS `client-macos/`）**：Tauri v2 + React 19 + TypeScript + ECharts，五大工作台（全市场总览 / 市场情绪 / 题材板块 / 涨停焦点 L3 / AI 推荐），实时与历史复盘状态彻底隔离（`reqSeq` + `AbortController` + 零只读副作用）。
-- **本地量化研究与 ML/LLM 流水线（Python `app/`）**：真实交易日历 T+1 标签与跟踪、`--from-hub` 零 AKShare 复用中台数据、70/10/20 三段式时间隔离 LightGBM 训练与截止日模型选择、DeepSeek 终审推荐；历史 10 年日 K + DuckDB/Parquet 回放库留在本机。
+- **轻量桌面看盘客户端（macOS `client-macos/`）**：Tauri v2 + React 19 + TypeScript + ECharts，七大工作台（总览 / 竞价 / 情绪 / 板块 / 焦点 / 龙虎 / 荐股），实时与历史复盘状态彻底隔离（`reqSeq` + `AbortController` + 零只读副作用）。
+- **本地量化研究与 ML/LLM 流水线（Python `app/`）**：真实交易日历 T+1 标签与跟踪、`--from-hub` 零 AKShare 复用中台数据、70/10/20 三段式时间隔离 LightGBM 训练与截止日模型选择、DeepSeek 终审推荐；基础行情从服务器获取，研究和模型计算留在本机。
 - **架构防漂移门禁（`tools/architecture/`）**：自动化检查 Go / Python / TypeScript 跨层依赖、数据写入归属、公开契约与公式快照、时序一致性及运行时 SQLite 写权限隔离。
 
 ---
 
 ## 一、整体架构与方案 A 加密部署拓扑
 
-当前生产采用 **方案 A（采集与策略物理分离）**：云服务器仅运行经 `garble` 混淆编译的无 Shell 静态 Go 采集容器与 LUKS2 加密数据卷，所有 Python 源码、ML 模型、DeepSeek 提示词与历史研究数据仅留在你的 Mac 本机。
+服务器加密卷统一保存基础数据。Go 容器维护实时 SQLite，宿主机按需采集同花顺历史数据到 DuckDB。Mac 保留策略、模型和研究副本。见[历史库操作](deploy/README.md#服务器历史基础库)。
 
 ```mermaid
 flowchart LR
@@ -27,6 +29,7 @@ flowchart LR
     subgraph VPS["云服务器 voice-screen (4C8G · Rocky Linux 10)"]
         GO["Docker: svc-hub (FROM scratch)<br/>garble 混淆 Go 静态二进制<br/>仅绑 127.0.0.1:18080 · 无日志 stdout"]
         LUKS[("LUKS2 加密卷 /mnt/svc-vault<br/>db/state.db (SQLite WAL)<br/>backups/state-YYYY-MM-DD.db<br/>logs/hub.log (轮转 JSON)<br/>config/runtime.cfg")]
+        HIST[历史采集] -->|日线、三池、天梯| HDB[(加密卷 market.duckdb)]
         GO <--> LUKS
     end
 
@@ -40,6 +43,7 @@ flowchart LR
         SYNC --> PY
     end
 
+    HT -->|历史 API| HIST
     HT & TX & EM --> GO
     TUN <-->|SSH 加密转发| GO
 ```

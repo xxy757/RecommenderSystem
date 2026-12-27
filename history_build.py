@@ -29,7 +29,7 @@ from history_source import (
 )
 
 
-def bars(db, root, end):
+def base_tables(db, root, end, daily_file="daily-k"):
     # All dates below are Shanghai session dates. Preserve the original files untouched.
     db.execute(
         """
@@ -38,7 +38,7 @@ def bars(db, root, end):
                thscode, open_price, high_price, low_price, close_price, volume, turnover
         FROM read_parquet(?) WHERE date_ms<=? AND adjusted='none' AND "interval"='1d'
     """,
-        [str(dump_file(root, "daily-k")), midnight(end)],
+        [str(dump_file(root, daily_file)), midnight(end)],
     )
     bad = db.execute("""SELECT count(*)-count(DISTINCT (trade_date,thscode)),
         count(*) FILTER (WHERE close_price IS NULL OR close_price<=0 OR high_price<low_price)
@@ -65,6 +65,10 @@ def bars(db, root, end):
     """,
         [str(dump_file(root, "adjustment-factors")), midnight(end)],
     )
+
+
+def bars(db, root, end):
+    base_tables(db, root, end)
     db.execute("""
         CREATE OR REPLACE TABLE returns AS
         WITH prices AS (

@@ -1,4 +1,4 @@
-"""Read public HiThink market data into a local directory, resuming completed files."""
+"""Collect HiThink data on the server and persist it in the history database."""
 
 import argparse
 import hashlib
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import duckdb
 import requests
-from dotenv import load_dotenv
+import subprocess
 
 ROOT = Path(__file__).resolve().parent / "data/history"
 SH = timezone(timedelta(hours=8))
@@ -126,6 +126,7 @@ class Source:
             status = r.status_code
         except (requests.RequestException, ValueError) as error:
             status, code, data = 0, type(error).__name__, {}
+        self.local.result = (status, code)
         record = [path, params, status, code, round(1000 * (time.monotonic() - start))]
         with self.lock:
             log_root = self.batch_dir or self.root
@@ -299,19 +300,11 @@ def collect_history(src, end):
 
 
 if __name__ == "__main__":
-    load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--end", required=True, type=date.fromisoformat)
-    parser.add_argument("--interval", type=float, default=0.22)
-    parser.add_argument("--revision", default="v1")
     args = parser.parse_args()
-    collect_history(
-        Source(
-            ROOT,
-            os.environ["HITHINK_API_KEY"],
-            args.interval,
-            batch_end=args.end.isoformat(),
-            revision=args.revision,
-        ),
-        args.end.isoformat(),
-    )
+    subprocess.run([
+        "ssh", os.getenv("DEPLOY_HOST", "voice-screen"),
+        "mountpoint -q /mnt/svc-vault && cd /mnt/svc-vault/db/history && "
+        "flock -n update.lock runtime/bin/python server_history.py --end " + args.end.isoformat(),
+    ], check=True)

@@ -30,12 +30,13 @@ func runSafe(name string, fn func()) {
 // Scheduler is the single trading-calendar-aware orchestration loop for the entire platform.
 // Replaces both legacy scheduler.py and FastAPI's embedded BackgroundScheduler.
 type Scheduler struct {
-	cfg       config.Config
-	cal       *calendar.Calendar
-	hot       *store.HotStore
-	cold      *store.ColdStore
-	collector *engine.Collector
-	pyWorker  *worker.PythonWorker
+	lastInsight, viewVersion string
+	cfg                      config.Config
+	cal                      *calendar.Calendar
+	hot                      *store.HotStore
+	cold                     *store.ColdStore
+	collector                *engine.Collector
+	pyWorker                 *worker.PythonWorker
 }
 
 // New constructs the single hub scheduler.
@@ -73,9 +74,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 
 	var (
-		l1Running atomic.Bool
-		l2Running atomic.Bool
-		l3Running atomic.Bool
+		l1Running                 atomic.Bool
+		l2Running                 atomic.Bool
+		l3Running                 atomic.Bool
+		ticksRunning, slowRunning atomic.Bool
 	)
 
 	// Run one non-blocking initial warm-up snapshot so desktop clients have fresh data immediately.
@@ -99,7 +101,11 @@ func (s *Scheduler) Run(ctx context.Context) {
 			if l3Running.CompareAndSwap(false, true) {
 				func() {
 					defer l3Running.Store(false)
-					s.collector.RefreshL3Focus(warmCtx, day)
+					if s.cfg.EnableScheduler && s.cal.IsIntradayActive(now) {
+						s.collector.RefreshFocusBooks(warmCtx, day)
+					} else {
+						s.collector.RefreshL3Focus(warmCtx, day)
+					}
 				}()
 			}
 			fetched, skipped, errs := s.collector.BackfillFocusKlines(warmCtx, 320)
@@ -119,7 +125,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
-	startupAt := time.Now()
+	startupAt := time.Now().Truncate(time.Second)
 	var (
 		lastArchiveDay string
 		lastWorkerDay  string
@@ -139,7 +145,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 			slog.Info("scheduler stopped")
 			return
 		case t := <-ticker.C:
-			lt := t.In(calendar.ShanghaiLoc)
+			lt := t.In(calendar.ShanghaiLoc).Truncate(time.Second)
 			today := lt.Format("2006-01-02")
 			phase := s.cal.Phase(lt)
 			eff := s.cal.EffectiveTradeDate(lt)
@@ -149,6 +155,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 			}
 			s.hot.SetPhase(eff, string(phase))
 
+			s.syncInsights(lt)
 			if !s.cal.IsTradingDay(lt) {
 				continue
 			}
@@ -164,8 +171,25 @@ func (s *Scheduler) Run(ctx context.Context) {
 				})
 			}
 			if s.cal.IsIntradayActive(lt) {
-				if time.Since(lastL1) >= l1Every && l1Running.CompareAndSwap(false, true) {
-					lastL1 = time.Now()
+				for _, slow := range []bool{false, true} {
+					running := &ticksRunning
+					if slow {
+						if lt.Second()%2 != 0 {
+							continue
+						}
+						running = &slowRunning
+					}
+					if running.CompareAndSwap(false, true) {
+						go runSafe("live_ticks", func() {
+							defer running.Store(false)
+							sub, cancel := context.WithTimeout(ctx, 5*time.Second)
+							defer cancel()
+							s.collector.RefreshLiveTicks(sub, eff, slow)
+						})
+					}
+				}
+				if lt.Sub(lastL1) >= l1Every && l1Running.CompareAndSwap(false, true) {
+					lastL1 = lt
 					go runSafe("refresh_l1", func() {
 						defer l1Running.Store(false)
 						cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -173,8 +197,8 @@ func (s *Scheduler) Run(ctx context.Context) {
 						_ = s.collector.RefreshL1(cCtx)
 					})
 				}
-				if time.Since(lastL2) >= l2Every && l2Running.CompareAndSwap(false, true) {
-					lastL2 = time.Now()
+				if lt.Sub(lastL2) >= l2Every && l2Running.CompareAndSwap(false, true) {
+					lastL2 = lt
 					day := today
 					go runSafe("refresh_l2", func() {
 						defer l2Running.Store(false)
@@ -183,14 +207,14 @@ func (s *Scheduler) Run(ctx context.Context) {
 						s.collector.RefreshL2(cCtx, day)
 					})
 				}
-				if time.Since(lastL3) >= l3Every && l3Running.CompareAndSwap(false, true) {
-					lastL3 = time.Now()
+				if lt.Sub(lastL3) >= l3Every && l3Running.CompareAndSwap(false, true) {
+					lastL3 = lt
 					day := today
 					go runSafe("refresh_l3_focus", func() {
 						defer l3Running.Store(false)
 						cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 						defer cancel()
-						s.collector.RefreshL3Focus(cCtx, day)
+						s.collector.RefreshFocusBooks(cCtx, day)
 					})
 				}
 			}

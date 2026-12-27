@@ -293,7 +293,6 @@ export function SentimentPage() {
             盘中分钟级情绪联动曲线
           </h2>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span className="badge gold">图例支持点击开关</span>
             <span className="badge mono">{sentimentVersion === "market.sentiment.v1" ? "v1 对照" : "v2"}</span>
             <span className="badge mono">
               {selectedDate ? `复盘 ${selectedDate}` : `${activeIntraday.length} 分钟点`}

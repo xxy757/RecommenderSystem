@@ -1,0 +1,32 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/stockadvisor/server-go/internal/model"
+	p "github.com/stockadvisor/server-go/internal/provider"
+	"net/http"
+	"net/http/httptest"
+	"os"
+)
+
+func main() {
+	var rows []model.FocusTick
+	if err := json.NewDecoder(os.Stdin).Decode(&rows); err != nil {
+		panic(err)
+	}
+	var details []string
+	for _, r := range rows {
+		details = append(details, fmt.Sprintf("%s,%.2f,%d,%d,%s", r.TickTime, r.Price, r.VolumeLots, r.TradeCount, map[string]string{"B": "1", "S": "2", "N": "4"}[r.Side]))
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"code": "000001", "details": details}})
+	}))
+	defer s.Close()
+	v, err := p.NewEastMoneyProvider(s.URL, "", 0).FetchStockTicks(context.Background(), "000001", "2026-12-24", 150, 500000)
+	if err != nil {
+		panic(err)
+	}
+	json.NewEncoder(os.Stdout).Encode(v)
+}

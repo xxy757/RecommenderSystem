@@ -35,6 +35,15 @@ func (s *ColdStore) SaveUniverse(ctx context.Context, records []UniverseRecord) 
 	}
 	defer tx.Rollback()
 
+	// Keep the old roster's ST identities for replay when the roster is replaced.
+	// Match the four name prefixes in model.IsSTStock.
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO hub_st_daily(trade_date,code)
+ SELECT date(updated_at,'+8 hours'),code FROM hub_stock_universe
+ WHERE trim(name) LIKE 'ST%' OR trim(name) LIKE '*ST%'
+ OR trim(name) LIKE 'SST%' OR trim(name) LIKE 'S*ST%'`); err != nil {
+		return err
+	}
+
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hub_stock_universe`); err != nil {
 		return err
 	}

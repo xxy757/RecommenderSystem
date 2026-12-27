@@ -90,6 +90,15 @@ func main() {
 	hot := store.NewHotStore(effDate, 0)
 	wsHub := api.NewWSHub(cfg.AllowedOrigins)
 	collector := engine.NewCollector(quoteProv, hubProv, hot, cold, cal, wsHub, cfg.LargeOrderThreshold)
+	collector.Selected = wsHub.Selected
+	if tdxMode != provider.FailoverOff {
+		collector.FastTicks = tdxProv
+		collector.PriorityTicks = provider.NewTDXProvider(cfg.TDXHosts, time.Duration(cfg.TDXTimeoutMs)*time.Millisecond)
+	}
+	if tdxMode != provider.FailoverTDXOnly {
+		collector.SlowTicks = emProv
+		collector.AuctionMinutes = emProv
+	}
 	collector.Rules = store.FocusRules{RuleVersion: "focus.rolling.v1", Hold: cfg.FocusHold, Gains: []store.GainRule{{Days: cfg.ShortDays, Percent: cfg.ShortGain}, {Days: cfg.LongDays, Percent: cfg.LongGain}}}
 	collector.SentimentVersion = cfg.SentimentVersion
 	collector.SentimentSTScope = cfg.SentimentSTScope

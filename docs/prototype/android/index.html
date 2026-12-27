@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StockAdvisor · 小米端交互草案</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080c12;color:#eef4ff;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums;--blue:#89baff;--dim:#98a9bd;--line:#243040}
+article{margin:auto;max-width:420px;background:#101721;display:flex;flex-direction:column;height:100dvh}
+@media(min-width:500px){article{height:min(880px,95dvh);margin:2.5vh auto;border:1px solid var(--line);border-radius:25px;overflow:hidden}}
+header,footer,.flex,nav,.tabs,.row{display:flex;align-items:center;justify-content:space-between}
+header,footer{padding:0 17px;background:#182331;color:var(--dim);font-size:12px}header{min-height:40px}footer{min-height:33px}a{color:var(--blue)}main{padding:0 16px 16px;overflow:auto;flex:1}
+button{background:none;border:none;font:inherit;color:inherit;cursor:pointer;padding:0;min-height:44px}h1{font-size:24px;margin:18px 0 12px}h2{font-size:17px;margin:21px 0 8px}small,.muted{color:var(--dim);font-size:12px;display:block}strong{font-size:17px;display:block}.up{color:#ff767e}.down{color:#42d6ab}.blue{color:var(--blue)}.warn{color:#ffca74}
+.box{background:#182331;padding:14px;border-radius:13px;margin:8px 0 14px}.tabs button{font-size:14px;color:var(--dim);flex:1}.tabs .on{color:var(--blue);box-shadow:inset 0 -2px var(--blue)}.row{border-bottom:1px solid var(--line);width:100%;padding:13px 0;text-align:left}.row.muted{display:flex}.row>span:first-child{flex:1}.row>span+span{text-align:right;width:24%}.row b{font-size:16px}.tag{font-size:11px;color:var(--blue);background:#22364e;border-radius:4px;padding:3px 5px;display:inline-block;margin-top:5px}
+nav{border-top:1px solid var(--line);padding:6px 0}nav button{flex:1;color:var(--dim);font-size:13px}nav svg{display:block;margin:3px auto;width:22px;height:22px}nav .on{color:var(--blue)}.big{font-size:30px}.bar{display:flex;gap:3px;margin:10px 0}.bar i{height:6px;border-radius:2px}p{color:#c6d3e2}svg{width:100%}
+</style>
+<article><header><b>StockAdvisor　/　模拟数据</b><button id="network"></button></header>
+<main></main><nav></nav><footer>交互草案 · 不连接行情服务<a href="design.md">审核方案 ↗</a></footer></article>
+<script>
+const stocks=[
+['远岚科技','示例 01','涨停 · 4板','26.40','+10.00','3.26亿','今日涨停，连续 4 个交易日封板。'],
+['星湾材料','示例 02','涨停 · 2板','18.15','+10.00','1.08亿','今日涨停，连续 2 个交易日封板。'],
+['云杉智造','示例 03','炸板','12.86','+7.17','—','今日触及涨停后打开，当前未封板。'],
+['南屿电子','示例 04','5日累涨 ≥ 30%','32.10','+4.22','—','12/23 触发 5 日累计涨幅条件，仍在跟踪期内。'],
+['澄川能源','示例 05','涨停 12/22','9.51','−2.36','—','12/22 曾涨停，今日未涨停。'],
+['林谷装备','示例 06','炸板','22.33','+6.08','—','今日炸板，当前未封板。']]
+let page=0,filter=0,stock=-1,offline=false,pos=0
+const main=document.querySelector('main'),nav=document.querySelector('nav'),net=document.querySelector('#network')
+const labels=['焦点','市场','AI 推荐'],icons=['M3 19V9m6 10V4m6 15v-7m6 7V6','M2 12h5l4-9 4 18 3-9h4','M5 3h14v18H5zM8 8h8M8 12h8M8 16h4']
+const color=s=>s[4][0]=='+'?'up':'down'
+const metrics=a=>'<div class="box flex">'+a.map(([x,y,c])=>'<div><small>'+x+'</small><strong class="'+c+'">'+y+'</strong></div>').join('')+'</div>'
+function pool(){
+let ids=[[0,1,2,3,4,5],[0,1],[2,5],[3],[0,4]][filter]
+return '<div class="flex"><h1>焦点池</h1><small>12/24 · '+ids.length+' 只</small></div>'+metrics([['市场情绪','72 / 100','blue'],['全市涨停','64','up'],['全市炸板','21','warn']])+
+'<div class="tabs">'+['全部','今涨停','今炸板','累涨','自选'].map((x,i)=>'<button class="'+(filter===i?'on':'')+'" onclick="filter='+i+';render()">'+x+'</button>').join('')+'</div><div class="row muted"><span>名称 / 入池原因</span><span>最新价</span><span>涨跌幅</span></div>'+ids.map(i=>{
+const s=stocks[i];return `<button class="row item" onclick="pos=main.scrollTop;stock=${i};render()"><span><b>${s[0]}</b> <small style="display:inline">${s[1]}</small><br><em style="font-style:normal" class="tag">${s[2]}</em></span><span class="${color(s)}"><b>${s[3]}</b></span><span class="${color(s)}"><b>${s[4]}%</b><small>${i<2?'封 '+s[5]:''}</small></span></button>`}).join('')}
+function detail(){
+const s=stocks[stock],p=+s[3],book=stock<2
+return `<button class="blue" onclick="stock=-1;render();main.scrollTop=pos">‹ 返回焦点池</button><div class="flex"><h1>${s[0]}</h1><small>${s[1]}</small></div>
+<b class="big ${color(s)}">${s[3]}</b>　<b class="${color(s)}">${s[4]}%</b><p>${s[6]}</p>
+<h2>今日分时</h2><div class="box"><svg viewBox="0 0 320 118"><path d="M0 15H320M0 60H320M0 105H320" stroke="#344352"/><path d="${book?'M0 103L18 78 30 85 38 45 50 58 66 15H320':stock===4?'M0 42L42 58 60 36 112 78 162 71 215 89 254 74 320 95':'M0 95L40 81 64 91 116 32 145 15 198 15 212 59 267 48 320 51'}" fill="none" stroke="currentColor" class="${color(s)}" stroke-width="2"/></svg><div class="flex muted"><span>09:30</span><span>11:30</span><span>14:36</span></div></div>
+<div class="flex"><h2>五档盘口</h2><small>买一封单 ${s[5]}</small></div>
+${[0,1,2,3,4].map(i=>`<div class="row"><span>买 ${i+1}　<b class="${color(s)}">${(p-i*.01).toFixed(2)}</b></span><span>卖 ${i+1}</span><span>${book?'—':(p+(i+1)*.01).toFixed(2)}</span></div>`).join('')}`}
+function market(){return '<h1>市场概览</h1><small>12/24 · 盘中</small><h2>涨跌分布</h2><div class="box"><div class="flex"><b class="up">上涨 3,126</b><b class="down">下跌 2,012</b></div><div class="bar"><i style="flex:3126;background:#ff767e"></i><i style="flex:96;background:#8694ae"></i><i style="flex:2012;background:#42d6ab"></i></div><small>平盘 96</small></div>'+metrics([['情绪','72 / 100','blue'],['涨停','64','up'],['跌停','9','down'],['炸板','21','warn']])+'<h2>领涨概念</h2>'+['工业自动化','新材料','光通信'].map((x,i)=>'<div class="row"><b>'+x+'</b><b class="up">+'+[4.32,3.87,2.16][i]+'%</b></div>').join('')}
+function ai(){return '<h1>AI 推荐</h1><div class="box"><b class="warn">12/24 暂无结果</b><p>最近已同步交易日为 12/23。</p></div><h2>12/23 · 历史推荐</h2>'+[0,3].map((i,j)=>'<div class="box"><strong>'+stocks[i][0]+'</strong><p>'+['连续封板，封单较上午增加。','近期累计涨幅达到跟踪条件。'][j]+'</p><small>示例理由 · 非真实推荐</small></div>').join('')}
+function render(){
+net.innerHTML=offline?'<span class="warn">离线 · 点击恢复</span>':'<span class="down">● 在线</span> · 模拟断网'
+main.innerHTML='<div style="margin-top:10px" class="'+(offline?'warn':'muted')+'">'+(offline?'连接中断 · 保留上次快照 12/24 14:36:08':'快照时间 12/24 14:36:08')+'</div>'+(stock>=0?detail():[pool,market,ai][page]())
+nav.innerHTML=labels.map((x,i)=>`<button class="${page===i?'on':''}" onclick="page=${i};stock=-1;render()"><svg viewBox="0 0 24 24"><path d="${icons[i]}" stroke="currentColor" stroke-width="2" fill="none"/></svg>${x}</button>`).join('')
+main.scrollTop=0}
+net.onclick=()=>{offline=!offline;render()};render()
+</script></html>

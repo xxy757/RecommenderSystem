@@ -5,15 +5,20 @@ import (
 	"strings"
 )
 
+// IsSTStock reports whether a stock name belongs to the ST / *ST / SST / S*ST risk-warning family.
+func IsSTStock(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	return strings.HasPrefix(upper, "ST") ||
+		strings.HasPrefix(upper, "*ST") ||
+		strings.HasPrefix(upper, "SST") ||
+		strings.HasPrefix(upper, "S*ST")
+}
+
 // LimitThresholdPct returns the exact A-share limit-up / limit-down percentage threshold
 // (with a tiny rounding tolerance) for a stock based on its board and ST status.
 // Fixes the legacy hardcoded ±9.8% / -9.9% bug across ST, ChiNext, STAR, and BSE.
 func LimitThresholdPct(code, name string) float64 {
-	upper := strings.ToUpper(strings.TrimSpace(name))
-	if strings.HasPrefix(upper, "ST") ||
-		strings.HasPrefix(upper, "*ST") ||
-		strings.HasPrefix(upper, "SST") ||
-		strings.HasPrefix(upper, "S*ST") {
+	if IsSTStock(name) {
 		return 4.8
 	}
 

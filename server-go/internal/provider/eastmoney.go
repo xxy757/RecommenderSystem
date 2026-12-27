@@ -50,14 +50,14 @@ var EastMoneyAlertNames = map[int]string{
 // EastMoneyProvider wraps EastMoney Push2/Push2Ex endpoints with pacing and circuit breaking
 // to avoid IP bans on domestic cloud VPS hosts.
 type EastMoneyProvider struct {
-	push2Base                string
-	push2ExBase              string
-	minInterval              time.Duration
-	rateMu                   sync.Mutex
-	lastReqAt                time.Time
-	client                   *http.Client
-	breaker                  *CircuitBreaker
-	poolBreaker, tickBreaker *CircuitBreaker
+	push2Base                               string
+	push2ExBase                             string
+	minInterval                             time.Duration
+	rateMu                                  sync.Mutex
+	lastReqAt                               time.Time
+	client                                  *http.Client
+	breaker                                 *CircuitBreaker
+	poolBreaker, tickBreaker, minuteBreaker *CircuitBreaker
 }
 
 // NewEastMoneyProvider creates a rate-limited EastMoney hub data provider.
@@ -83,9 +83,10 @@ func NewEastMoneyProvider(push2Base, push2ExBase string, minInterval time.Durati
 				IdleConnTimeout:     60 * time.Second,
 			},
 		},
-		breaker:     NewCircuitBreaker("eastmoney_hub", 3, 60*time.Second),
-		poolBreaker: NewCircuitBreaker("eastmoney_pools", 3, time.Minute),
-		tickBreaker: NewCircuitBreaker("eastmoney_ticks", 3, time.Minute),
+		breaker:       NewCircuitBreaker("eastmoney_hub", 3, 60*time.Second),
+		poolBreaker:   NewCircuitBreaker("eastmoney_pools", 3, time.Minute),
+		tickBreaker:   NewCircuitBreaker("eastmoney_ticks", 3, time.Minute),
+		minuteBreaker: NewCircuitBreaker("eastmoney_minute", 3, 45*time.Second),
 	}
 }
 
@@ -583,9 +584,9 @@ func (p *EastMoneyProvider) FetchStockTicks(ctx context.Context, code string, tr
 
 		side := "N"
 		switch sideCode {
-		case "1":
-			side = "B"
 		case "2":
+			side = "B"
+		case "1":
 			side = "S"
 		}
 		amount := Round2(price * float64(volLots) * 100.0)
@@ -689,6 +690,92 @@ func asInt(v any) int {
 	return int(asFloat(v))
 }
 
+// FetchMinute pulls intraday minute bars including morning (09:15-09:29) and closing (14:57-15:00)
+// call auction trajectories via EastMoney trends2 (iscr=1), isolated on its own circuit breaker.
+func (p *EastMoneyProvider) FetchMinute(ctx context.Context, code string) ([]model.MinutePoint, float64, string, string, error) {
+	code = strings.TrimSpace(code)
+	if len(code) != 6 {
+		return nil, 0, "", "", fmt.Errorf("eastmoney minute: invalid stock code %q", code)
+	}
+	for i := 0; i < 6; i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return nil, 0, "", "", fmt.Errorf("eastmoney minute: invalid stock code %q", code)
+		}
+	}
+	q := url.Values{
+		"fields1": {"f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13"},
+		"fields2": {"f51,f52,f53,f54,f55,f56,f57,f58"},
+		"iscr":    {"1"},
+		"ndays":   {"1"},
+		"secid":   {EastMoneySecID(code)},
+		"ut":      {eastMoneyUT},
+	}
+	var resp struct {
+		Data *struct {
+			Code     string   `json:"code"`
+			PreClose float64  `json:"preClose"`
+			Trends   []string `json:"trends"`
+		} `json:"data"`
+	}
+	endpoint := p.push2Base + "/api/qt/stock/trends2/get?" + q.Encode()
+	if err := p.doJSON(ctx, endpoint, &resp, p.minuteBreaker); err != nil {
+		return nil, 0, "", "", err
+	}
+	if resp.Data == nil || len(resp.Data.Trends) == 0 {
+		return nil, 0, "", "", fmt.Errorf("eastmoney minute: empty trends for %s", code)
+	}
+	tradeDate := ""
+	points := make([]model.MinutePoint, 0, len(resp.Data.Trends))
+	hasMatchedTrade := false
+	for _, line := range resp.Data.Trends {
+		parts := strings.Split(line, ",")
+		if len(parts) < 8 {
+			continue
+		}
+		ts := strings.TrimSpace(parts[0])
+		if len(ts) < 16 {
+			continue
+		}
+		if tradeDate == "" {
+			tradeDate = ts[:10]
+		}
+		hhmm := ts[11:16]
+		if hhmm < "09:15" || hhmm > "15:00" {
+			continue
+		}
+		price := parseFloat(parts[2]) // close of this minute slot
+		if price <= 0 {
+			price = parseFloat(parts[1])
+		}
+		if price <= 0 {
+			continue
+		}
+		volLots := parseInt64(parts[5])
+		amountYuan := Round2(parseFloat(parts[6]))
+		avgPrice := Round2(parseFloat(parts[7]))
+		if volLots > 0 || amountYuan > 0 {
+			hasMatchedTrade = true
+		}
+		// During 09:15-09:25 unmatched virtual auction, EastMoney puts preClose in avgPrice;
+		// zero it out so the chart does not plot a misleading VWAP line before any trade executes.
+		if hhmm <= "09:25" && !hasMatchedTrade && volLots == 0 && amountYuan == 0 {
+			avgPrice = 0
+		}
+		points = append(points, model.MinutePoint{
+			Time:       hhmm,
+			Price:      price,
+			AvgPrice:   avgPrice,
+			VolumeLots: volLots,
+			AmountYuan: amountYuan,
+			Phase:      model.MinutePhase(hhmm),
+		})
+	}
+	if len(points) == 0 {
+		return nil, 0, "", "", fmt.Errorf("eastmoney minute: no valid points for %s", code)
+	}
+	return points, Round2(resp.Data.PreClose), tradeDate, "eastmoney", nil
+}
+
 func (p *EastMoneyProvider) DetailHealths() []model.ProviderHealth {
-	return []model.ProviderHealth{p.poolBreaker.Health(), p.tickBreaker.Health()}
+	return []model.ProviderHealth{p.poolBreaker.Health(), p.tickBreaker.Health(), p.minuteBreaker.Health()}
 }

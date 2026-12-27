@@ -84,6 +84,10 @@ func NewHandler(
 	mux.HandleFunc("GET /api/v1/alerts", s.handleAlerts)
 
 	// Focus pool: limit-up / broken / watchlist full ticks & 5-level book (L3)
+	mux.HandleFunc("GET /api/v1/insights/{kind}", s.handleInsights)
+	mux.HandleFunc("GET /api/v1/seats/followed", s.handleFollowedSeatsGet)
+	mux.HandleFunc("PUT /api/v1/seats/followed/{id}", s.handleFollowedSeatUpsert)
+	mux.HandleFunc("DELETE /api/v1/seats/followed/{id}", s.handleFollowedSeatDelete)
 	mux.HandleFunc("GET /api/v1/focus", s.handleFocusList)
 	mux.HandleFunc("GET /api/v1/focus/{code}", s.handleFocusDetail)
 	mux.HandleFunc("GET /api/v1/watchlist", s.handleWatchlistGet)
@@ -123,7 +127,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, model.SystemHealth{
 		Service:        "StockAdvisor Data Hub (Go)",
-		Version:        "0.4.1",
+		Version:        "0.5.0",
 		Status:         "ok",
 		TradeDate:      s.cal.EffectiveTradeDate(now),
 		Phase:          string(s.cal.Phase(now)),

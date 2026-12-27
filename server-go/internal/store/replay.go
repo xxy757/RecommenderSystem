@@ -318,6 +318,28 @@ func (s *ColdStore) GetFocusListByDate(ctx context.Context, tradeDate string) ([
 		}
 	}
 
+	excluded := map[string]bool{}
+	if s.tableExists(ctx, "hub_st_daily") {
+		rows, err := s.queryMapRows(ctx, "SELECT code FROM hub_st_daily WHERE trade_date = ?", tradeDate)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			excluded[rowStringValue(row, "code")] = true
+		}
+	}
+	// The universe is replaceable. Only use names observed on the replay date.
+	if s.tableExists(ctx, "hub_stock_universe") {
+		rows, err := s.queryMapRows(ctx, "SELECT code,name FROM hub_stock_universe WHERE date(updated_at,'+8 hours') = ?", tradeDate)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if model.IsSTStock(rowStringValue(row, "name")) {
+				excluded[rowStringValue(row, "code")] = true
+			}
+		}
+	}
 	poolByCode := map[string]map[string]any{}
 	if s.tableExists(ctx, "hub_limit_pools") {
 		rows, err := s.queryMapRows(ctx, `SELECT * FROM hub_limit_pools WHERE trade_date = ?`, tradeDate)
@@ -325,6 +347,9 @@ func (s *ColdStore) GetFocusListByDate(ctx context.Context, tradeDate string) ([
 			return nil, err
 		}
 		for _, row := range rows {
+			if model.IsSTStock(rowStringValue(row, "stock_name", "name")) {
+				excluded[rowStringValue(row, "stock_code")] = true
+			}
 			poolType := rowStringValue(row, "pool_type")
 			if poolType != string(model.PoolLimitUp) && poolType != string(model.PoolBroken) {
 				continue
@@ -351,6 +376,9 @@ func (s *ColdStore) GetFocusListByDate(ctx context.Context, tradeDate string) ([
 
 	codes := make([]string, 0, len(codeSet))
 	for code := range codeSet {
+		if excluded[code] {
+			continue
+		}
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)

@@ -1,8 +1,11 @@
+import { rowAction } from "../../components/rowAction";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { Play, Terminal } from "lucide-react";
 import { EChart, getThemeColors } from "../../components/EChart";
+import { TwoPaneSplit } from "../../components/SplitPane";
 import { useHub } from "../../context/HubContext";
+import { DEFAULT_PANEL_LAYOUTS } from "../../services/layout";
 import { sendDesktopNotification } from "../../services/native";
 import type {
   BacktestStrategyMetrics,
@@ -273,11 +276,16 @@ export function RecommenderPage() {
         },
       },
       legend: {
+        type: "scroll",
         top: 0,
         left: 0,
         right: 4,
         itemWidth: 14,
         itemHeight: 8,
+        pageIconSize: 10,
+        pageIconColor: c.textSecondary,
+        pageIconInactiveColor: c.borderStrong,
+        pageTextStyle: { color: c.textMuted, fontSize: 10 },
         textStyle: { color: c.textSecondary, fontSize: 10 },
         selected: hasRaw ? { "纯模型 Top-3 (原始)": false } : undefined,
       },
@@ -393,8 +401,15 @@ export function RecommenderPage() {
         </div>
       )}
 
-      <div className="alpha-layout">
-        {/* Left: DeepSeek AI Recommendations */}
+      <TwoPaneSplit
+        storageKey="alpha"
+        defaultRatio={DEFAULT_PANEL_LAYOUTS.alpha}
+        minLeft={280}
+        minRight={340}
+        className="alpha-layout"
+        handleLabel="调整 AI 精选推荐与模型回测宽度"
+        testIdPrefix="alpha"
+        left={
         <div className="panel featured">
           <div className="panel-head">
             <h2 className="panel-title">DeepSeek AI 精选推荐</h2>
@@ -428,7 +443,9 @@ export function RecommenderPage() {
                 <div
                   className="rec-item"
                   key={`${r.trade_date}-${r.stock_code}-${i}`}
-                  onClick={() => jumpToFocusStock(r.stock_code)}
+                  role="button"
+                  data-stock-code={r.stock_code} data-stock-name={r.stock_name}
+                  {...rowAction(() => jumpToFocusStock(r.stock_code))}
                 >
                   <div className="rec-head">
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -449,11 +466,11 @@ export function RecommenderPage() {
             )}
           </div>
         </div>
-
-        {/* Right: Top-20 / Tracking Table + Net Value Chart */}
+        }
+        right={
         <div className="alpha-right">
           <div className="panel">
-            <div className="panel-head">
+            <div className="panel-head panel-head-wrap">
               <div className="seg-group">
                 <button
                   type="button"
@@ -489,7 +506,10 @@ export function RecommenderPage() {
                     </thead>
                     <tbody>
                       {predictions.map((p) => (
-                        <tr key={`${p.trade_date}-${p.stock_code}`} onClick={() => jumpToFocusStock(p.stock_code)}>
+                        <tr key={`${p.trade_date}-${p.stock_code}`}
+                          data-stock-code={p.stock_code} data-stock-name={p.stock_name}
+                          {...rowAction(() => jumpToFocusStock(p.stock_code))}
+                        >
                           <td className="mono muted">{p.rank}</td>
                           <td>
                             <strong>{p.stock_name}</strong>{" "}
@@ -517,7 +537,10 @@ export function RecommenderPage() {
                   </thead>
                   <tbody>
                     {tracking!.details.map((d, idx) => (
-                      <tr key={`${d.rec_date}-${d.stock_code}-${idx}`} onClick={() => jumpToFocusStock(d.stock_code)}>
+                      <tr key={`${d.rec_date}-${d.stock_code}-${idx}`}
+                        data-stock-code={d.stock_code} data-stock-name={d.stock_name}
+                        {...rowAction(() => jumpToFocusStock(d.stock_code))}
+                      >
                         <td className="mono muted">{d.rec_date}</td>
                         <td>
                           <strong>{d.stock_name}</strong>{" "}
@@ -549,7 +572,7 @@ export function RecommenderPage() {
           </div>
 
           <div className="panel" data-testid="backtest-panel">
-            <div className="panel-head">
+            <div className="panel-head panel-head-wrap">
               <h2 className="panel-title">组合净值与双基准对照（T+1 开盘可买）</h2>
               <div className="seg-group" role="tablist" aria-label="回测交易成本口径">
                 <button
@@ -651,7 +674,8 @@ export function RecommenderPage() {
             </div>
           </div>
         </div>
-      </div>
+        }
+      />
     </>
   );
 }

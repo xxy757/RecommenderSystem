@@ -81,6 +81,7 @@ export interface MinutePoint {
   avg_price: number;
   volume_lots: number;
   amount_yuan: number;
+  phase?: "open_auction" | "continuous" | "close_auction" | string;
 }
 
 export interface IntradayMinuteResp {
@@ -311,6 +312,7 @@ export interface FocusStockState {
   net_large_yuan: number;
   large_order_count: number;
   seal_history?: SealPoint[];
+  ticks_fetched_at?: string;
   recent_ticks?: FocusTick[];
   updated_at: string;
 }
@@ -552,6 +554,19 @@ export interface WatchlistResp {
   codes: string[];
 }
 
+export interface FollowedSeat {
+  seat_id: string;
+  seat_kind: "dept" | "hot_money";
+  seat_name: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FollowedSeatsResp {
+  items: FollowedSeat[];
+}
+
 export interface RecommendationsTodayResp {
   trade_date: string;
   recommendations: RecommendationItem[];
@@ -569,3 +584,5 @@ export interface WSEnvelope<T = unknown> {
 }
 
 export type WorkbenchId = "market" | "sentiment" | "sectors" | "focus" | "alpha" | "settings";
+
+export type NavWorkbenchId = WorkbenchId | "auction" | "dragon";

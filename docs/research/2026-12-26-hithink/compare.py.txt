@@ -1,0 +1,61 @@
+import json,collections,datetime,statistics,duckdb
+db=duckdb.connect("market.duckdb",read_only=True,config={'threads':2,'memory_limit':'900MB'})
+def query(q,*params):return db.execute(q,params).fetchall()
+def extra(endpoint):
+ for (raw,) in query("select payload from source_files where starts_with(path,'extra/2026-12-26/') and ends_with(payload->>'endpoint',?)",endpoint):
+  j=json.loads(raw);yield j['data']
+def stats(codes,bars,ups):
+ vals=[bars[x] for x in codes if x in bars]
+ if not vals:return [0,None,None,0]
+ return [len(vals),round(100*sum(n>0 for n in vals)/len(vals),2),round(statistics.median(vals),3),len(codes&ups&bars.keys())]
+days=collections.defaultdict(list)
+pages=collections.defaultdict(list)
+for data in extra('/auction-stock-opportunities'):
+ dt=data['trade_date']
+ if not '2026-12-21'<=dt<='2026-12-25':continue
+ meta=data['pagination']
+ pages[dt].append(meta['page'])
+ days[dt].extend(data['item'])
+ assert meta['total'] is not None
+ if (dt,'total') in pages:assert pages[dt,'total']==meta['total']
+ pages[dt,'total']=meta['total']
+results={'days':{},'samples':{},'rank':[]}
+allbars={};allups=set();signals=collections.defaultdict(set)
+for dt,items in sorted(days.items()):
+ if pages[dt,'total']!=len(items) or sorted(pages[dt])!=list(range(1,1+len(pages[dt]))):
+  print('incomplete',dt,file=__import__('sys').stderr);continue
+ bars={(dt,k):ret for k,ret in query('select thscode,(close_price/open_price-1)*100 from bars where trade_date=? and open_price>0 and close_price>0 and volume>0',dt)}
+ ups={(dt,k) for k, in query("select thscode from pools where kind='limit-up' and trade_date=?",dt)}
+ allbars.update(bars);allups.update(ups)
+ groups=collections.defaultdict(set)
+ groups['全市场']=set(bars)
+ for r in items:
+  key=(dt,r['thscode'])
+  groups['有异动'].add(key)
+  name=r['warn_name'] or r['warn_type']
+  groups[name].add(key)
+  if name=='竞价抢筹':
+   tm=datetime.datetime.fromtimestamp(r['warn_timestamp']/1000,datetime.timezone(datetime.timedelta(hours=8)))
+   assert tm.date().isoformat()==dt
+   if tm.minute>=20:groups['抢筹·09:20后'].add(key)
+   if tm.minute>=25:groups['抢筹·09:25后'].add(key)
+ groups['抢筹·仅09:20前']=groups['竞价抢筹']-groups['抢筹·09:20后']
+ groups['无异动']=groups['全市场']-groups['有异动']
+ groups['抢筹与砸盘均有']=groups['竞价抢筹']&groups['竞价砸盘']
+ for name,g in groups.items():signals[name].update(g)
+ results['days'][dt]={'n':len(items),'stocks':len(groups['有异动']),'stats':{name:stats(g,bars,ups) for name,g in groups.items()}}
+results['total']={name:stats(g,allbars,allups) for name,g in signals.items()}
+results['n']=sum(d['n'] for d in results['days'].values())
+results['dragon']=query("""select count(*),sum(json_array_length(detail,'$.stock_items')),count(distinct trade_date),max(trade_date) from dragons where trade_date<='2026-12-25'""")[0]
+results['drows']=query("""select trade_date,detail->>'stock_count',json_array_length(detail,'$.stock_items') from dragons where trade_date<='2026-12-25' order by trade_date desc limit 5""")
+results['dbars']=query("""with a as (select d.trade_date, v.value->>'thscode' as code, (v.value->>'org_net_value')::double as net,(v.value->>'net_value')::double as val from dragons d,json_each(detail,'$.stock_items') v where d.trade_date<'2026-12-25' and v.value->>'range_days'='1'), b as(select a.*,100*(z.close_price/z.open_price-1) as ret from a join sessions s using(trade_date) join sessions t on t.n=s.n+1 join bars z on z.trade_date=t.trade_date and z.thscode=a.code and z.volume>0 and z.open_price>0 and z.close_price>0) select case when net>0 then '机构净买入' when net<0 then '机构净卖出' when net=0 then '机构净额为零' else '无机构净额字段' end grp,count(*),round(100*avg((ret>0)::int),2),round(median(ret),3) from b group by 1 order by 2 desc""")
+latest=str(results['dragon'][-1])
+for dt,raw in query("select trade_date,detail from dragons where trade_date<='2026-12-25' order by trade_date desc limit 5"):
+ d=json.loads(raw)
+ for r in d["stock_items"]:
+  if not r.get("thscode"):continue
+  results['rank'].append([str(dt),r['ticker'],r['name'],r.get('range_days'),r.get('net_value'),r.get('org_net_value'),r.get('hot_money_net_value'),[x['name'] for x in r.get('concept_list') or []]])
+results['boards']={d['trade_date']:[len(d.get('hot_money_items',[])),sum(len(v.get('rows',[]))for v in d.get('hot_money_items',[]))] for d in extra('/dragon-tiger-list') if d['board_type']=='hot_money'}
+results['auctions']=list(collections.Counter((s.get('data_status'),s.get('auction_phase')) for s in extra('/auction/snapshot')).items())
+results['matches']=query("""with a as(select value->>'thscode' as code, (value->>'open_price')::double as price, (value->>'auction_price')::double as bid from (select payload from source_files where path like 'extra/2026-12-26/a-share/auction/snapshot/%') t,json_each(t.payload,'$.data.item')) select count(*),count(distinct code),count(*) filter(where a.bid>0),count(*) filter(where abs(a.price-b.open_price)<0.001),count(*)filter(where abs(a.bid-b.open_price)<0.001) from a left join bars b on a.code=b.thscode and b.trade_date=?""",latest)
+print(json.dumps(results,ensure_ascii=False,default=str))

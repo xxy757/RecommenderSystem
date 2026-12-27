@@ -1,4 +1,6 @@
 import {
+  ChevronLeft,
+  ChevronRight,
   PanelRight,
   Search,
   Sun,
@@ -9,6 +11,8 @@ import { useHub } from "../context/HubContext";
 import { isTauriEnv } from "../services/native";
 import { fmtPct, fmtYi, pctClass, phaseLabel } from "../utils/format";
 
+import "./Chrome.css";
+
 interface TopBarProps {
   onOpenCmdK: () => void;
   onToggleHealth: () => void;
@@ -17,6 +21,10 @@ interface TopBarProps {
 
 export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) {
   const {
+    goBack,
+    goForward,
+    canGoBack,
+    canGoForward,
     settings,
     updateSettings,
     overview,
@@ -36,14 +44,14 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
     if (wsStatus === "connected") {
       return {
         pip: "pip-ok pulse-dot",
-        label: healthLatencyMs !== null ? `WS ${healthLatencyMs}ms` : "WS 在线",
+        label: "在线",
       };
     }
     if (wsStatus === "reconnecting") {
-      return { pip: "pip-warn pulse-dot", label: `重连中 (#${wsReconnectAttempt})` };
+      return { pip: "pip-warn pulse-dot", label: "重连中" };
     }
     if (wsStatus === "connecting") {
-      return { pip: "pip-tech pulse-dot", label: "连接中..." };
+      return { pip: "pip-tech pulse-dot", label: "连接中" };
     }
     return { pip: "pip-muted", label: "未连接" };
   })();
@@ -60,21 +68,32 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
       <div className="topbar-left" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
           <div className="brand-mark" aria-hidden="true">
-            <TrendingUp size={12} strokeWidth={2} />
+            <TrendingUp size={17} strokeWidth={2.2} />
           </div>
-          <span className="brand-text">STOCKADVISOR</span>
+          <span className="brand-text">StockAdvisor</span>
         </div>
 
-        <div className="ticker-strip">
+        <div className="view-history">
+          <button type="button" className="top-btn icon-only" disabled={!canGoBack}
+            onClick={goBack} title="后退 (⌘[)" aria-label="后退">
+            <ChevronLeft size={17} />
+          </button>
+          <button type="button" className="top-btn icon-only" disabled={!canGoForward}
+            onClick={goForward} title="前进 (⌘])" aria-label="前进">
+            <ChevronRight size={17} />
+          </button>
+        </div>
+
+        <div className="ticker-strip" data-tauri-drag-region>
           {indices.length > 0 ? (
             indices.map((idx) => (
               <div className="ticker-item" key={idx.symbol || idx.code}>
                 <span className="t-name">
-                  {idx.name.replace("指数", "").replace("成指", "")}
+                  {idx.name}
                 </span>
                 <span className="t-val mono">
                   {idx.price > 0
-                    ? idx.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    ? idx.price.toFixed(2)
                     : "—"}
                 </span>
                 <span className={`mono ${pctClass(idx.pct_change)}`}>
@@ -84,7 +103,7 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
             ))
           ) : (
             <span className="muted mono" style={{ fontSize: 11 }}>
-              {health ? `${phaseLabel(health.phase)} · 等待行情快照` : "等待连接 Go 数据中台"}
+              {health ? `${phaseLabel(health.phase)} · 等待行情快照` : "正在连接行情服务"}
             </span>
           )}
           {overview && overview.total_amount_yi > 0 && (
@@ -101,16 +120,18 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
           className="cmdk-trigger"
           type="button"
           onClick={onOpenCmdK}
-          title="全局跳股、板块或切换工作台 (⌘K)"
+          title="全局跳股、席位或切换工作台 (⌘K)"
         >
-          <Search size={12} />
-          <span>跳股 / 工作台</span>
+          <Search size={14} />
+          <span>搜股票、席位</span>
           <span className="kbd">⌘K</span>
         </button>
 
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+        <div className="date-switch">
+          {isReplayMode && <span className="gold">复盘</span>}
           <input
             type="date"
+            aria-label="行情日期"
             className={`top-date-input ${isReplayMode ? "is-replay" : ""}`}
             value={selectedDate || effectiveDate}
             max={effectiveDate || undefined}
@@ -141,11 +162,20 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
         <button
           className={`top-btn ${healthOpen ? "active" : ""}`}
           type="button"
-          onClick={onToggleHealth}
-          title="查看 Go 数据中台 /health 与各源延迟"
+          id="health-toggle"
+          aria-expanded={healthOpen}
+          aria-controls={healthOpen ? "health-details" : undefined}
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleHealth();
+          }}
+          title={wsStatus === "reconnecting"
+            ? `正在第 ${wsReconnectAttempt} 次重连，点击查看行情源状态`
+            : healthLatencyMs === null ? "查看行情源状态" : `行情服务延迟 ${healthLatencyMs} ms，点击查看行情源状态`}
         >
           <span className={`status-pip ${hasDegradedProvider ? "pip-warn" : wsBadge.pip}`} />
-          <span className="mono">{wsBadge.label}</span>
+          <span>{wsBadge.label}</span>
         </button>
 
         <button
@@ -154,10 +184,10 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
           onClick={() =>
             updateSettings((s) => ({ ...s, theme: s.theme === "dark" ? "light" : "dark" }))
           }
-          title={settings.theme === "dark" ? "切换为研报日间版 (Light)" : "切换为黑曜石终端 (Dark)"}
+          title={settings.theme === "dark" ? "切换至浅色外观" : "切换至深色外观"}
           aria-label="切换深浅色主题"
         >
-          {settings.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          {settings.theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
 
         <button
@@ -168,8 +198,9 @@ export function TopBar({ onOpenCmdK, onToggleHealth, healthOpen }: TopBarProps) 
           }
           title="展开/收起右侧盘中异动雷达 (⌘\)"
           aria-label="切换异动雷达"
+          aria-pressed={settings.alertsRailOpen}
         >
-          <PanelRight size={14} />
+          <PanelRight size={16} />
         </button>
       </div>
     </header>
